@@ -467,6 +467,14 @@ Lethal.POP_GROW = 0.12
 Lethal.POP_SETTLE = 0.22
 Lethal.POP_REST = 1.26
 Lethal.WEIGHT_CAP = 120
+Lethal.PRIOR_SECONDS = 10
+Lethal.PLAYER_SLOT = 16
+Lethal.TICKS = {
+    Rip = 2, Rake = 3, Lacerate = 3, ["Pounce Bleed"] = 3, Moonfire = 3, ["Insect Swarm"] = 2,
+    Garrote = 3, Rupture = 2, Rend = 3, ["Deep Wound"] = 3, ["Serpent Sting"] = 3,
+    Corruption = 3, ["Curse of Agony"] = 2, Immolate = 3, ["Siphon Life"] = 3, ["Unstable Affliction"] = 3,
+    ["Shadow Word: Pain"] = 3, ["Devouring Plague"] = 3, ["Vampiric Touch"] = 3, ["Flame Shock"] = 3,
+}
 Lethal.ART = {
     skull = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8",
     tomb = "Interface\\AddOns\\SoundAlerter\\Textures\\lethal_tomb",
@@ -486,12 +494,50 @@ function Lethal.DescRate(text)
     return amount / seconds, direct and amount / (amount + direct) or 1
 end
 
-function Lethal.Learn(rates, name, damage, seconds)
-    if type(name) ~= "string" or type(damage) ~= "number" or type(seconds) ~= "number" or damage <= 0 or seconds <= 0 then return nil end
-    local entry = rates[name]
+function Lethal.Describe(text, name, info)
+    local points = info.points
+    for n in pairs(points) do points[n] = nil end
+    info.rate, info.share, info.combo, info.interval = nil, 1, false, Lethal.TICKS[name]
+    if type(text) ~= "string" then return info end
+    for n, amount, seconds in text:gmatch("(%d+) points?%s*:%s*(%d+)[%a ]-damage over (%d+%.?%d*) sec") do
+        n, amount, seconds = tonumber(n), tonumber(amount), tonumber(seconds)
+        if n and amount and seconds and amount > 0 and seconds > 0 then
+            points[n] = amount / seconds
+            info.combo = true
+        end
+    end
+    local rate, share = Lethal.DescRate(text)
+    info.rate, info.share = rate, share or 1
+    if not info.interval then
+        local every = tonumber(text:match("every (%d+%.?%d*) sec"))
+        if every and every > 0 then info.interval = every end
+    end
+    return info
+end
+
+function Lethal.DescFor(info, points)
+    if not info then return nil end
+    return info.combo and points and info.points[points] or info.rate
+end
+
+function Lethal.Slot(versusPlayer, points)
+    return (versusPlayer and Lethal.PLAYER_SLOT or 0) + (points or 0)
+end
+
+function Lethal.Learn(rates, name, slot, damage, seconds, prior)
+    if type(name) ~= "string" or type(slot) ~= "number" or type(damage) ~= "number" or type(seconds) ~= "number" or damage <= 0 or seconds <= 0 then return nil end
+    local byName = rates[name]
+    if not byName then
+        byName = {}
+        rates[name] = byName
+    end
+    local entry = byName[slot]
     if not entry then
         entry = { damage = 0, seconds = 0 }
-        rates[name] = entry
+        if type(prior) == "number" and prior > 0 then
+            entry.damage, entry.seconds = prior * Lethal.PRIOR_SECONDS, Lethal.PRIOR_SECONDS
+        end
+        byName[slot] = entry
     end
     entry.damage, entry.seconds = entry.damage + damage, entry.seconds + seconds
     if entry.seconds > Lethal.WEIGHT_CAP then
@@ -501,8 +547,28 @@ function Lethal.Learn(rates, name, damage, seconds)
     return entry.damage / entry.seconds
 end
 
-function Lethal.Rate(rates, name, fallback)
-    local entry = rates and rates[name]
+function Lethal.Spread(rates, name, damage, parts, priors)
+    local weighted, plain = 0, 0
+    for slot, seconds in pairs(parts) do
+        plain = plain + seconds
+        local prior = priors[slot]
+        if weighted and prior then weighted = weighted + seconds * prior else weighted = nil end
+    end
+    local total = weighted or plain
+    if total <= 0 or type(damage) ~= "number" or damage <= 0 then return false end
+    for slot, seconds in pairs(parts) do
+        if seconds > 0 then
+            local prior = priors[slot]
+            local part = weighted and seconds * prior or seconds
+            Lethal.Learn(rates, name, slot, damage * part / total, seconds, prior)
+        end
+    end
+    return true
+end
+
+function Lethal.Rate(rates, name, slot, fallback)
+    local byName = rates and rates[name]
+    local entry = byName and byName[slot]
     if entry and entry.seconds > 0 then return entry.damage / entry.seconds end
     return fallback
 end
@@ -521,9 +587,13 @@ function Lethal.MeterByName(spells, nameOf, out)
     return out
 end
 
-function Lethal.Remaining(rate, expiration, now)
+function Lethal.Remaining(rate, expiration, now, interval)
     if not rate or not expiration or expiration <= now then return 0 end
-    return rate * (expiration - now)
+    local left = expiration - now
+    if interval and interval > 0 then
+        return rate * interval * math.ceil(left / interval - 1e-6)
+    end
+    return rate * left
 end
 
 SA_TrackerLethal = Lethal

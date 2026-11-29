@@ -1294,6 +1294,7 @@ function Proximity:Consider(unit, allySpotted)
     if not guid then return false end
     if not byName and not guid:find("^Player%-") then return false end
     if not cooledDown(p, guid, now) then return false end
+    if SoundAlerter:IsHushed(guid) then return false end
 
     local unitName, secondName = UnitName(unit)
     local _, unitClass = UnitClass(unit)
@@ -1345,7 +1346,7 @@ end
 function Proximity:ConsiderShared(guid, unitClass, unitName, unitLevel, sender)
     local p = settings()
     local now = GetTime()
-    if not open(p, now) or not bandAllows(p, "Spotted") or not cooledDown(p, guid, now) then return false end
+    if not open(p, now) or not bandAllows(p, "Spotted") or not cooledDown(p, guid, now) or SoundAlerter:IsHushed(guid) then return false end
     alerted[guid] = now
     SA_Plates.ClearPending(guid)
     fire(p, guid, unitName, unitClass, unitLevel or -1, "Spotted", nil, nil, "Spotted by " .. sender, true)

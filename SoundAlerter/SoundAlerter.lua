@@ -984,7 +984,11 @@ function SoundAlerter:RecordPlayerInterrupt(spellID)
     if not SA_Interrupt.IsInterrupt(spellID) then return end
     self:ScheduleInterruptReady(spellID)
     local announcement = interrupts:Cast("you", spellID, GetTime())
-    if announcement then self:AnnounceEnemyInterrupt(announcement) end
+    if announcement and emitter:Open("interrupt") then self:AnnounceEnemyInterrupt(announcement) end
+end
+
+function SoundAlerter:WatchKicks(key, fn)
+    interrupts:Watch(key, fn)
 end
 
 function SoundAlerter:AnnounceSelfInterrupted(announcement)
@@ -1719,8 +1723,9 @@ end
 function SoundAlerter:UNIT_SPELLCAST_INTERRUPTED(event, unit, castGUID, spellID, interruptedBy)
     if unit ~= "player" and unit ~= "target" and unit ~= "focus" and unit ~= "mouseover" then return end
     castStartedAt[unit] = nil
-    if not emitter:Open("interrupt") then return end
-    if sadb.debugmode then
+    local open = emitter:Open("interrupt")
+    if not open and (unit == "player" or not interrupts:Watched()) then return end
+    if open and sadb.debugmode then
         self:ProbeValue("interrupted " .. unit .. " spell/by", spellID, interruptedBy)
         if interruptedBy ~= nil and not issecretvalue(interruptedBy) then
             self:ProbeValue("interrupted " .. unit .. " by is player", interruptedBy == UnitGUID("player"))
@@ -1742,10 +1747,11 @@ function SoundAlerter:UNIT_SPELLCAST_INTERRUPTED(event, unit, castGUID, spellID,
         return
     end
     facts.isEnemy = UnitExists(unit) and Plain(UnitIsEnemy("player", unit)) == true or false
-    facts.name = SafeUnitName(unit)
+    facts.name = open and SafeUnitName(unit) or nil
     facts.byPlayer = InterrupterIsPlayer(interruptedBy)
     local announcement, readable, reason = interrupts:Interrupted(facts, now, sadb)
     facts.hidden = nil
+    if not open then return end
     if readable then
         spellAlerts:Custom("SPELL_INTERRUPT", nil, unit, readable)
     end

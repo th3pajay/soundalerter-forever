@@ -57,9 +57,15 @@ local viewNames = {}
 local mirrored = {}
 local skullIcons = {}
 local lethalStart = {}
+local lethalSlotAt = {}
+local castPoints = {}
 local fightSeconds = {}
+local fightMixed = {}
 local meterTotals = {}
-local descRates, descShares = {}, {}
+local priors = {}
+local descInfo = {}
+local descStamp = 0
+local targetPlayer = false
 
 local function OnDriverUpdate(_, elapsed)
     SpellTracker:OnUpdate(elapsed)
@@ -95,6 +101,11 @@ end
 local function TargetDead()
     if not UnitIsDead then return false end
     return Game.Readable(UnitIsDead("target")) == true
+end
+
+local function TargetIsPlayer()
+    if not UnitIsPlayer then return false end
+    return Game.Readable(UnitIsPlayer("target")) == true
 end
 
 local function trackTimed(index)
@@ -504,10 +515,13 @@ function SpellTracker:SetLethalEvents(needed)
     if needed then
         pcall(container.RegisterUnitEvent, container, "UNIT_HEALTH", "target")
         container:RegisterEvent("PLAYER_REGEN_ENABLED")
+        container:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+        targetPlayer = TargetIsPlayer()
         self:RefreshSkullMax()
     else
         container:UnregisterEvent("UNIT_HEALTH")
         container:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        container:UnregisterEvent("PLAYER_EQUIPMENT_CHANGED")
     end
 end
 
@@ -538,6 +552,8 @@ function SpellTracker:OnEvent(event, ...)
         self:OnTargetChanged()
     elseif event == "PLAYER_REGEN_ENABLED" then
         self:CloseFight()
+    elseif event == "PLAYER_EQUIPMENT_CHANGED" then
+        descStamp = descStamp + 1
     elseif event == "PLAYER_ENTERING_WORLD" then
         self.targetKey = TargetKey()
         self:RefreshAllTrackers()
@@ -552,6 +568,16 @@ function SpellTracker:OnTargetChanged()
     local oldKey, newKey = self.targetKey, TargetKey()
     self.targetKey = newKey
     self.retargetAt = GetTime()
+    if self.lethalEvents then
+        targetPlayer = TargetIsPlayer()
+        if oldKey ~= newKey then
+            for index in pairs(lethalStart) do
+                local entry = entryByIndex[index]
+                if entry and entry.name then fightMixed[entry.name] = true end
+            end
+            for index in pairs(castPoints) do castPoints[index] = nil end
+        end
+    end
     for index in pairs(landDeadline) do
         if entryByIndex[index] and entryByIndex[index].unit == "target" then landDeadline[index] = nil end
     end
@@ -616,8 +642,14 @@ function SpellTracker:OnComboPoints()
     if points == nil then return end
     if self.comboPoints and points < self.comboPoints then
         self.comboDropTime = GetTime()
+        self.comboSpent = self.comboPoints
     end
     self.comboPoints = points
+end
+
+function SpellTracker:SpentPoints(now)
+    if self.comboSpent and self.comboDropTime and self.comboDropTime >= now - FINISHER_DROP_LEEWAY then return self.comboSpent end
+    return self.comboPoints
 end
 
 function SpellTracker:CheckFinisher(trackerIndex, spellID, castTime)
@@ -717,6 +749,10 @@ function SpellTracker:OnTrackedCast(spellID)
         if decision then
             if config.unit == "target" and View.State(config.name) == false then
                 landDeadline[trackerIndex] = now + LAND_WINDOW
+            end
+            if config.unit == "target" and self.lethalEvents then
+                if lethalStart[trackerIndex] then self:EndLethal(trackerIndex, now) end
+                castPoints[trackerIndex] = Game.IsFinisher(spellID) and self:SpentPoints(now) or nil
             end
             self:UpdateTracker(trackerIndex, trackedID, decision)
             if config.unit == "target" and self.comboPoints ~= nil and Game.IsFinisher(spellID) then
@@ -865,7 +901,10 @@ function SpellTracker:UpdateTracker(trackerIndex, spellID, decision, unit, auraI
 
     if decision.expiration then
         trackTimed(trackerIndex)
-        if config.unit == "target" and not lethalStart[trackerIndex] and InCombatLockdown() then lethalStart[trackerIndex] = GetTime() end
+        if config.unit == "target" and self.lethalEvents and not lethalStart[trackerIndex] and InCombatLockdown() then
+            lethalStart[trackerIndex] = GetTime()
+            lethalSlotAt[trackerIndex] = Lethal.Slot(targetPlayer, castPoints[trackerIndex])
+        end
     else
         untrackTimed(trackerIndex)
     end
@@ -924,6 +963,7 @@ function SpellTracker:HideTracker(trackerIndex)
     untrackTimed(trackerIndex)
     landDeadline[trackerIndex] = nil
     if lethalStart[trackerIndex] then self:EndLethal(trackerIndex, GetTime()) end
+    castPoints[trackerIndex] = nil
     self.state:Hide(trackerIndex)
     self:RefreshBorder(trackerIndex)
     if #skullIcons > 0 then self:RefreshLethal(GetTime()) end
@@ -1384,10 +1424,16 @@ function SpellTracker:ApplyViewLinks()
     self:SetLethalEvents(#skullIcons > 0)
 end
 
-local function DescRate(name, spellID)
-    local rate = descRates[name]
-    if rate ~= nil then return rate or nil, descShares[name] end
-    local id = spellID
+local function DescInfo(name, spellID)
+    local info = descInfo[name]
+    if info and info.stamp == descStamp then return info end
+    if not info then
+        info = { points = {} }
+        descInfo[name] = info
+    end
+    info.stamp = descStamp
+    local id = spellID or info.spellID
+    info.spellID = id
     if C_Spell and C_Spell.GetSpellInfo then
         local ok, info = pcall(C_Spell.GetSpellInfo, name)
         if ok and type(info) == "table" and Game.Readable(info.spellID) then id = info.spellID end
@@ -1397,25 +1443,27 @@ local function DescRate(name, spellID)
         local ok, value = pcall(C_Spell.GetSpellDescription, id)
         if ok then text = Game.Readable(value) end
     end
-    local share
-    rate, share = Lethal.DescRate(text)
-    descRates[name], descShares[name] = rate or false, share or 1
-    return rate, share or 1
+    return Lethal.Describe(text, name, info)
 end
 
 function SpellTracker:LethalRates()
     local char = self.addon.db1.char
-    char.lethalRates = char.lethalRates or {}
-    return char.lethalRates
+    char.lethalLearn = char.lethalLearn or {}
+    return char.lethalLearn
 end
 
 function SpellTracker:RefreshLethal(now)
     local rates = self:LethalRates()
     local total = 0
     for _, entry in pairs(trackedSpellsByUnit.target) do
-        local expiration = entry.name and self.state:Expiration(entry.trackerIndex)
+        local name = entry.name
+        local index = entry.trackerIndex
+        local expiration = name and self.state:Expiration(index)
         if expiration then
-            total = total + Lethal.Remaining(Lethal.Rate(rates, entry.name, (DescRate(entry.name, entry.spellID))), expiration, now)
+            local points = castPoints[index]
+            local info = DescInfo(name, entry.spellID)
+            local rate = Lethal.Rate(rates, name, Lethal.Slot(targetPlayer, points), Lethal.DescFor(info, points))
+            total = total + Lethal.Remaining(rate, expiration, now, info.interval)
         end
     end
     total = math.floor(total + 0.5)
@@ -1450,7 +1498,19 @@ function SpellTracker:EndLethal(index, now)
     local record = self.state.records[index]
     local duration = record and record.predictedDuration
     if duration and seconds > duration then seconds = duration end
-    if seconds > 0 then fightSeconds[entry.name] = (fightSeconds[entry.name] or 0) + seconds end
+    if seconds <= 0 then return end
+    local parts = fightSeconds[entry.name]
+    if not parts then
+        parts = {}
+        fightSeconds[entry.name] = parts
+    end
+    local slot = lethalSlotAt[index] or 0
+    parts[slot] = (parts[slot] or 0) + seconds
+    self.fightHas = true
+end
+
+local function ReadMeterLater()
+    SpellTracker:ReadMeter()
 end
 
 function SpellTracker:CloseFight()
@@ -1459,9 +1519,13 @@ function SpellTracker:CloseFight()
         self:EndLethal(index, now)
         if self.state:IsActive(index) then lethalStart[index] = now end
     end
-    if next(fightSeconds) and not self.meterPending then
+    descStamp = descStamp + 1
+    if self.meterPending then return end
+    if self.fightHas then
         self.meterPending = true
-        C_Timer.After(METER_DELAY, function() SpellTracker:ReadMeter() end)
+        C_Timer.After(METER_DELAY, ReadMeterLater)
+    else
+        for name in pairs(fightMixed) do fightMixed[name] = nil end
     end
 end
 
@@ -1477,16 +1541,22 @@ function SpellTracker:ReadMeter()
         if ok and type(source) == "table" then
             local totals = Lethal.MeterByName(source.combatSpells, MeterName, meterTotals)
             local rates = self:LethalRates()
-            for name, active in pairs(fightSeconds) do
+            for name, parts in pairs(fightSeconds) do
                 local damage = totals[name]
-                if damage then
-                    local _, share = DescRate(name)
-                    Lethal.Learn(rates, name, damage * (share or 1), active)
+                if damage and not fightMixed[name] and next(parts) then
+                    local info = DescInfo(name)
+                    for slot in pairs(priors) do priors[slot] = nil end
+                    for slot in pairs(parts) do priors[slot] = Lethal.DescFor(info, slot % Lethal.PLAYER_SLOT) end
+                    Lethal.Spread(rates, name, damage * info.share, parts, priors)
                 end
             end
         end
     end
-    for name in pairs(fightSeconds) do fightSeconds[name] = nil end
+    for _, parts in pairs(fightSeconds) do
+        for slot in pairs(parts) do parts[slot] = nil end
+    end
+    for name in pairs(fightMixed) do fightMixed[name] = nil end
+    self.fightHas = nil
 end
 
 
@@ -1497,6 +1567,8 @@ function SpellTracker:Reload()
     self.state:SetKnownDurations(self.db.knownDurations)
     self.db.animQuality = FX:SetQuality(self.db.animQuality)
     if not Lethal.ART[self.db.skullArt] then self.db.skullArt = "skull" end
+    local char = self.addon and self.addon.db1 and self.addon.db1.char
+    if char then char.lethalRates = nil end
 
     self:MigrateIconSettings()
     self:UpdateContainerVisibility()

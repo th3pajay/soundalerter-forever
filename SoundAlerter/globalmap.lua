@@ -199,6 +199,51 @@ function SA_GlobalMap.Group(list, count, groupOf, groups)
     for k = total + 1, #groups do groups[k] = nil end
     return total
 end
+
+local MENU_MEMBERS = 10
+SA_GlobalMap.MENU_MEMBERS = MENU_MEMBERS
+
+function SA_GlobalMap.ClickAction(button, shift, ctrl, onWorldMap)
+    if button == "RightButton" then return "menu" end
+    if button ~= "LeftButton" then return nil end
+    if ctrl then return "watch" end
+    if shift then return "waypoint" end
+    if onWorldMap then return nil end
+    return "map"
+end
+
+function SA_GlobalMap.ChatChannel(instanceGroup, raid, group)
+    if instanceGroup then return "BATTLEGROUND" end
+    if raid then return "RAID" end
+    if group then return "PARTY" end
+    return nil
+end
+
+function SA_GlobalMap.ReportLine(record, zoneName, className, age)
+    local level = type(record.level) == "number" and record.level >= 0 and tostring(record.level) or "??"
+    local where = zoneName ~= "" and zoneName or "unknown zone"
+    return string.format("Enemy %s (%s %s) at %s %d, %d, %s", record.name or "?", level, className or "?", where, record.cx, record.cy, SA_GlobalMap.Ago(age))
+end
+
+local function ByLastSeen(a, b) return a.lastSeen > b.lastSeen end
+
+function SA_GlobalMap.CellMembers(records, lead, now, out, hidden)
+    local count = 0
+    local mapID, cx, cy = lead.mapID, lead.cx, lead.cy
+    for _, record in pairs(records) do
+        if record.mapID == mapID and record.cx == cx and record.cy == cy and now - record.lastSeen < GONE_AGE and not (hidden and hidden(record.guid)) then
+            count = count + 1
+            out[count] = record
+        end
+    end
+    for i = count + 1, #out do out[i] = nil end
+    if count > 1 then table.sort(out, ByLastSeen) end
+    if count > MENU_MEMBERS then
+        for i = MENU_MEMBERS + 1, count do out[i] = nil end
+        count = MENU_MEMBERS
+    end
+    return count
+end
 end
 
 do
@@ -256,6 +301,10 @@ local LIT_SCALE = 1.5
 local zoneData = { kind = "zone", rows = {}, tiles = { {}, {}, {} }, mix = mix }
 local worldData = { kind = "world", rows = {}, tiles = { {}, {}, {} }, mix = worldMix }
 local groups, groupOf, groupDistance, order, swatchParts, worldSizes = {}, {}, {}, {}, {}, {}
+local hush, HushActive = SA_Hush.shared, SA_Hush.Active
+local MarkMenu = {}
+local HINT_PIN = "Click: map  Shift: waypoint  Ctrl: watch  Right: actions"
+local HINT_MAP = "Shift-click: waypoint  Ctrl-click: watch  Right-click: actions"
 
 local function ClassColor(class)
     local colors = RAID_CLASS_COLORS
@@ -365,6 +414,8 @@ local function ShowTip(owner)
     if tier.tip >= 3 then
         GameTooltip:AddLine("Via " .. (SOURCE_TEXT[record.source] or "?") .. ", first seen " .. M.Ago(now - record.firstSeen), 0.6, 0.65, 0.7)
     end
+    if SoundAlerter:StampWatched(record) then GameTooltip:AddLine("On your watchlist", WATCH_COLOR.r, WATCH_COLOR.g, WATCH_COLOR.b) end
+    GameTooltip:AddLine(owner.onWorldMap and HINT_MAP or HINT_PIN, 0.55, 0.58, 0.64)
     GameTooltip:Show()
 end
 
@@ -410,6 +461,8 @@ local function NewMarker(parent)
     mark.arc:Hide()
     mark:SetScript("OnEnter", ShowTip)
     mark:SetScript("OnLeave", HideTip)
+    mark:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    mark:SetScript("OnClick", MarkMenu.Click)
     return mark
 end
 
@@ -523,6 +576,7 @@ end
 
 local function NewDot()
     local dot = NewMarker(layer)
+    dot.onWorldMap = true
     dot.ring = MarkTexture(dot, "ARTWORK", 0, CELL.PULSE)
     dot.ring:SetBlendMode("ADD")
     dot.ring:SetAllPoints(dot)
@@ -920,7 +974,7 @@ end
 local function DrawDots(store, host, canvas, now, tier, stitched)
     local count = 0
     for _, record in pairs(store.records) do
-        if now - record.lastSeen < M.GONE_AGE and (stitched or record.mapID == host) then
+        if now - record.lastSeen < M.GONE_AGE and (stitched or record.mapID == host) and (hush.count == 0 or not HushActive(hush, record.guid, now)) then
             count = count + 1
             ordered[count] = record
         end
@@ -1318,7 +1372,7 @@ local function GatherNearby(store, zone, now)
     nextGather, gatherZone = now + GATHER_EVERY, zone
     local count = 0
     for _, record in pairs(store.records) do
-        if record.mapID == zone and now - record.lastSeen < M.GONE_AGE then
+        if record.mapID == zone and now - record.lastSeen < M.GONE_AGE and (hush.count == 0 or not HushActive(hush, record.guid, now)) then
             count = count + 1
             nearby[count] = record
         end
@@ -1414,6 +1468,10 @@ local function AttachPins()
         DrawPins()
     end)
     pinFrame:SetScript("OnHide", HidePins)
+end
+
+function SoundAlerter:RefreshGlobalMarks()
+    forceDraw, nextGather, sincePin = true, 0, tier.pinEvery
 end
 
 function SoundAlerter:UpdateGlobalMap()
@@ -1820,5 +1878,174 @@ function SoundAlerter:ToggleEnemyFinder()
     window:Show()
 end
 
+local CHANNEL_LIST = { BATTLEGROUND = { "BATTLEGROUND" }, RAID = { "RAID" }, PARTY = { "PARTY" } }
+
+local function Say(text)
+    SoundAlerter:Print(text)
+end
+
+local function HiddenGuid(guid)
+    return hush.count > 0 and HushActive(hush, guid, GetTime())
+end
+
+local function ColoredName(record)
+    local color = ClassColor(record.class)
+    return string.format("|cff%02x%02x%02x%s|r", math.floor(color.r * 255 + 0.5), math.floor(color.g * 255 + 0.5), math.floor(color.b * 255 + 0.5), record.name or "?")
+end
+
+function MarkMenu.Live(guid)
+    local store = SoundAlerter:GlobalSightStore()
+    local record = store and store.records[guid]
+    if not record then Say("That sighting has expired.") end
+    return record
+end
+
+function MarkMenu.Channel()
+    local inGroup = IsInGroup and IsInGroup() or false
+    local instance = inGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) or false
+    return M.ChatChannel(instance, inGroup and IsInRaid and IsInRaid() or false, inGroup)
+end
+
+function MarkMenu.watch(guid)
+    local record = MarkMenu.Live(guid)
+    if record and record.name then SoundAlerter:ToggleWatchName(record.name) end
+end
+
+function MarkMenu.waypoint(guid)
+    local record = MarkMenu.Live(guid)
+    if not record then return end
+    local map = C_Map
+    local create = UiMapPoint and UiMapPoint.CreateFromCoordinates
+    if not (map and map.SetUserWaypoint and create) then
+        Say("Waypoints are not available on this client.")
+        return
+    end
+    local mapID = record.mapID
+    if map.CanSetUserWaypointOnMap then
+        local ok, can = pcall(map.CanSetUserWaypointOnMap, mapID)
+        if not (ok and can) then
+            Say("The game allows no waypoint in " .. Enemy.Where(mapID) .. ".")
+            return
+        end
+    end
+    local made, point = pcall(create, mapID, (record.cx + 0.5) / 100, (record.cy + 0.5) / 100)
+    local ok, set = false, false
+    if made and point then ok, set = pcall(map.SetUserWaypoint, point) end
+    if not ok or set == false then
+        Say("The waypoint could not be placed.")
+        return
+    end
+    if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true) end
+    Say("Waypoint set on " .. (record.name or "the enemy") .. "'s last spot: " .. Enemy.Where(mapID, record.cx, record.cy) .. ".")
+end
+
+function MarkMenu.map(guid)
+    local record = MarkMenu.Live(guid)
+    if not record then return end
+    if InCombatLockdown() then
+        Say("Addons cannot open the world map in combat; press M.")
+        return
+    end
+    if OpenWorldMap then OpenWorldMap(record.mapID) end
+end
+
+function MarkMenu.tell(guid)
+    local record = MarkMenu.Live(guid)
+    if not record then return end
+    local channel = MarkMenu.Channel()
+    if not channel then
+        Say("You are not in a group.")
+        return
+    end
+    local line = M.ReportLine(record, ZoneName(record.mapID), Enemy.ClassName(record.class), GetTime() - record.lastSeen)
+    local sent = SoundAlerter:SendChat(line, CHANNEL_LIST[channel])
+    if sent == nil then
+        Say("Too many chat lines; try again in a moment.")
+    elseif not sent then
+        Say("Chat is locked right now; try again after combat.")
+    end
+end
+
+function MarkMenu.find(guid)
+    local record = MarkMenu.Live(guid)
+    if not record then return end
+    if not SoundAlerter:IsEnemyFinderOpen() then SoundAlerter:ToggleEnemyFinder() end
+    if Enemy.window then Enemy.window:SearchFor(record.name or "") end
+end
+
+function MarkMenu.hide(guid)
+    local record = MarkMenu.Live(guid)
+    if record then SoundAlerter:HushGuid(guid, record.name) end
+end
+
+function MarkMenu.copy(guid)
+    local record = MarkMenu.Live(guid)
+    if not (record and record.name) then return end
+    local util = ChatFrameUtil
+    local open = util and util.OpenChat or ChatFrame_OpenChat
+    if not open then
+        Say(record.name)
+        return
+    end
+    open(record.name)
+    local active = util and util.GetActiveWindow and util.GetActiveWindow() or (ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow())
+    if active and active.HighlightText then active:HighlightText() end
+end
+
+local function AddActions(root, record, channel)
+    local guid = record.guid
+    root:CreateCheckbox("Watch", function()
+        local store = SoundAlerter:GlobalSightStore()
+        local live = store and store.records[guid]
+        return live and SoundAlerter:StampWatched(live) and true or false
+    end, function() MarkMenu.watch(guid) end)
+    root:CreateButton("Set waypoint", function() MarkMenu.waypoint(guid) end)
+    local tell = root:CreateButton(channel and "Tell group" or "Tell group (not in a group)", function() MarkMenu.tell(guid) end)
+    if not channel then tell:SetEnabled(false) end
+    root:CreateButton("Find in Enemy Finder", function() MarkMenu.find(guid) end)
+    root:CreateButton("Hide for " .. SA_Hush.SECONDS / 60 .. " min", function() MarkMenu.hide(guid) end)
+    root:CreateButton("Copy name", function() MarkMenu.copy(guid) end)
+end
+
+function MarkMenu.Open(mark, lead)
+    if not (MenuUtil and MenuUtil.CreateContextMenu) then
+        Say("The actions menu is not available on this client.")
+        return
+    end
+    local store = SoundAlerter:GlobalSightStore()
+    if not store then return end
+    local members = {}
+    local count = M.CellMembers(store.records, lead, GetTime(), members, HiddenGuid)
+    if count == 0 then members[1], count = lead, 1 end
+    local channel = MarkMenu.Channel()
+    local hidden = SoundAlerter:HushCount()
+    GameTooltip:Hide()
+    MenuUtil.CreateContextMenu(mark, function(_, root)
+        if count == 1 then
+            root:CreateTitle(ColoredName(members[1]))
+            AddActions(root, members[1], channel)
+        else
+            root:CreateTitle(count .. " enemies here")
+            for i = 1, count do AddActions(root:CreateButton(ColoredName(members[i])), members[i], channel) end
+        end
+        if hidden > 0 then
+            root:CreateDivider()
+            root:CreateButton("Show hidden enemies (" .. hidden .. ")", function() SoundAlerter:ClearHushed() end)
+        end
+    end)
+end
+
+function MarkMenu.Click(mark, button)
+    local record = mark.record
+    if not (record and record.guid) then return end
+    local action = M.ClickAction(button, IsShiftKeyDown(), IsControlKeyDown(), mark.onWorldMap)
+    if action == "menu" then
+        MarkMenu.Open(mark, record)
+    elseif action then
+        MarkMenu[action](record.guid)
+    end
+end
+
+SA_GlobalMap.MarkMenu = MarkMenu
 SA_GlobalMap.Enemy = Enemy
 end

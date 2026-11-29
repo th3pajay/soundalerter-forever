@@ -79,6 +79,63 @@ end
 end
 
 do
+SA_Hush = { SECONDS = 900, LIMIT = 64 }
+
+function SA_Hush.New()
+    return { ends = {}, count = 0, version = 0 }
+end
+
+local function Drop(state, guid)
+    state.ends[guid] = nil
+    state.count = state.count - 1
+    state.version = state.version + 1
+end
+
+function SA_Hush.Add(state, guid, now)
+    if type(guid) ~= "string" then return false end
+    local ends = state.ends
+    if ends[guid] == nil then
+        if state.count >= SA_Hush.LIMIT then
+            local oldest, at
+            for key, value in pairs(ends) do
+                if not at or value < at then oldest, at = key, value end
+            end
+            Drop(state, oldest)
+        end
+        state.count = state.count + 1
+    end
+    ends[guid] = now + SA_Hush.SECONDS
+    state.version = state.version + 1
+    return true
+end
+
+function SA_Hush.Active(state, guid, now)
+    if state.count == 0 or guid == nil then return false end
+    local ends = state.ends[guid]
+    if not ends then return false end
+    if now < ends then return true end
+    Drop(state, guid)
+    return false
+end
+
+function SA_Hush.Prune(state, now)
+    if state.count == 0 then return end
+    for guid, ends in pairs(state.ends) do
+        if now >= ends then Drop(state, guid) end
+    end
+end
+
+function SA_Hush.Clear(state)
+    if state.count == 0 then return end
+    for guid in pairs(state.ends) do state.ends[guid] = nil end
+    state.count = 0
+    state.version = state.version + 1
+end
+
+SA_Hush.shared = SA_Hush.New()
+end
+
+do
 local SoundAlerter = SoundAlerter
 
 local Plain, SafeUnitName, SafeUnitClass = SA_COMPAT.Plain, SA_COMPAT.SafeUnitName, SA_COMPAT.SafeUnitClass
@@ -89,6 +146,7 @@ local WATCH_SPACING = 60
 local MATCH_LIMIT = 400
 local KEY_LIMIT = 512
 local watchAlertAt = {}
+local hush, HushActive = SA_Hush.shared, SA_Hush.Active
 local cache = { namesText = nil, guildsText = nil, names = {}, guilds = {} }
 local state = { version = 0, active = false }
 local matchKind, matchCount = {}, 0
@@ -220,11 +278,35 @@ function SoundAlerter:ToggleWatchName(name)
     return result
 end
 
+function SoundAlerter:IsHushed(guid)
+    if hush.count == 0 then return false end
+    return HushActive(hush, guid, GetTime())
+end
+
+function SoundAlerter:HushGuid(guid, name)
+    if not SA_Hush.Add(hush, guid, GetTime()) then return false end
+    self:Print(string.format("%s hidden for %d minutes: no icon, toast or voice.", tostring(name or "Enemy"), SA_Hush.SECONDS / 60))
+    if self.RefreshGlobalMarks then self:RefreshGlobalMarks() end
+    return true
+end
+
+function SoundAlerter:HushCount()
+    SA_Hush.Prune(hush, GetTime())
+    return hush.count
+end
+
+function SoundAlerter:ClearHushed()
+    SA_Hush.Clear(hush)
+    self:Print("Hidden enemies are shown again.")
+    if self.RefreshGlobalMarks then self:RefreshGlobalMarks() end
+end
+
 function SoundAlerter:AlertSharedWatch(guid, name, sender)
     local profile = self.db1.profile
     local names = Sets(profile)
     if not state.active or not NameWatched(names, name) then return false end
     local now = GetTime()
+    if hush.count > 0 and HushActive(hush, guid, now) then return false end
     local last = watchAlertAt[guid]
     if last and now - last < WATCH_SPACING then return false end
     if not self.Emitter:Open("watch") then return false end
@@ -236,6 +318,7 @@ function SoundAlerter:AlertGlobalWatch(record, sender)
     local guid = record.guid
     if not guid then return false end
     local now = GetTime()
+    if hush.count > 0 and HushActive(hush, guid, now) then return false end
     local last = watchAlertAt[guid]
     if last and now - last < WATCH_SPACING then return false end
     if not self.Emitter:Open("watch") then return false end
@@ -259,6 +342,7 @@ function SoundAlerter:CheckWatchlist(unit)
     local kind, name, guild = MatchUnit(names, guilds, guid, unit)
     if not kind then return nil end
     local now = GetTime()
+    if hush.count > 0 and HushActive(hush, guid, now) then return kind end
     local last = watchAlertAt[guid]
     if last and now - last < WATCH_SPACING then return kind end
     if not self.Emitter:Open("watch") then return kind end
@@ -283,6 +367,7 @@ function SoundAlerter:PruneWatchlist(now)
         wipe(matchKind)
         matchCount = 0
     end
+    SA_Hush.Prune(hush, now)
 end
 
 function SoundAlerter:HandleWatchCommand(command, rest)

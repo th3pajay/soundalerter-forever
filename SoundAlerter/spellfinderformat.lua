@@ -110,6 +110,17 @@ function Format.Properties(props)
     return table.concat(parts, "   ")
 end
 
+function Format.Tooltip(tooltip, spellID, info)
+    tooltip:AddLine(" ")
+    tooltip:AddDoubleLine("Spell ID", tostring(spellID), 1, 0.82, 0, 1, 1, 1)
+    if not info then return end
+    if info.rank then tooltip:AddDoubleLine("Rank", info.rank, 1, 0.82, 0, 1, 1, 1) end
+    tooltip:AddLine(Format.Facts(info), 1, 1, 1)
+    local props = Format.Properties(info)
+    if props ~= " " then tooltip:AddLine(props, 1, 1, 1) end
+    if info.description then tooltip:AddLine(info.description, 1, 0.82, 0, true) end
+end
+
 function Format.PassesFilters(props, kind, known)
     if kind == "passive" and props.passive ~= true then return false end
     if kind == "active" and props.passive == true then return false end

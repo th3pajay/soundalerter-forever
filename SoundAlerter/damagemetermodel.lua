@@ -13,6 +13,7 @@ Model.RUN_PULLS = 40
 Model.PARTY = 5
 Model.TREND = 0.25
 Model.SPELL_CAP = 60
+Model.KICK_HIDDEN = "?"
 Model.ICON_CAP = 300
 Model.TARGET_CAP = 30
 Model.MEMBER_CAP = 12
@@ -136,7 +137,7 @@ local function newSession(kind, now, fight)
         kind = kind, start = now, lastAt = now, seconds = 0,
         damage = 0, healing = 0, taken = 0, count = 0, deaths = 0,
         name = fight and fight.place, instance = fight and fight.instance,
-        spells = {}, casts = {}, targets = {}, takenSpells = {}, healSpells = {}, hits = Model.NewCounts(), avoid = Model.NewCounts(), fights = {},
+        spells = {}, casts = {}, kicks = {}, targets = {}, takenSpells = {}, healSpells = {}, hits = Model.NewCounts(), avoid = Model.NewCounts(), fights = {},
         best = 0,
     }
 end
@@ -198,6 +199,10 @@ local function summary(session)
     return item
 end
 
+Model.ARCHIVE = { world = 3, pvp = 3, run = 5 }
+Model.ARCHIVE_FIGHTS = 60
+Model.BROWSE = 12
+
 local function prune(db, now)
     local history = db.history
     while #history.run > Model.RUNS do table.remove(history.run, 1) end
@@ -205,19 +210,42 @@ local function prune(db, now)
     local world = history.world
     local cutoff = now - Model.WORLD_DAYS * 86400
     while world[1] and (world[1].finish < cutoff or #world > Model.WORLD_MAX) do table.remove(world, 1) end
+    for i = 1, #Model.KINDS do
+        local kind = Model.KINDS[i]
+        local list = history[kind]
+        for n = 1, #list - Model.ARCHIVE[kind] do list[n].full = nil end
+    end
 end
 
 function Model.New()
-    return { last = 0, current = {}, history = { world = {}, pvp = {}, run = {} }, records = {}, icons = {}, iconCount = 0 }
+    return { last = 0, epoch = 1, current = {}, history = { world = {}, pvp = {}, run = {} }, records = {}, icons = {}, iconCount = 0 }
+end
+
+function Model.Archive(session)
+    local fights = session.fights
+    local extra = #fights - Model.ARCHIVE_FIGHTS
+    if extra > 0 then
+        for i = 1, Model.ARCHIVE_FIGHTS do fights[i] = fights[i + extra] end
+        for i = #fights, Model.ARCHIVE_FIGHTS + 1, -1 do fights[i] = nil end
+    end
+    session.closed = true
+    return session
+end
+
+function Model.HasContent(session)
+    if not session then return false end
+    return session.count > 0 or (session.gold ~= nil and session.gold.touched == true)
 end
 
 function Model.Close(db, kind, now)
     local session = db.current[kind]
     if not session then return end
     db.current[kind] = nil
-    if session.count > 0 then
+    if Model.HasContent(session) then
         local list = db.history[kind]
-        list[#list + 1] = summary(session)
+        local item = summary(session)
+        item.full = Model.Archive(session)
+        list[#list + 1] = item
         prune(db, now)
     end
 end
@@ -225,6 +253,64 @@ end
 function Model.OnLogin(db, now)
     Model.Close(db, "world", now)
     Model.Close(db, "pvp", now)
+    db.epoch = (db.epoch or 1) + 1
+end
+
+function Model.Holds(db, session)
+    if not session then return false end
+    local kind = session.kind
+    if db.current[kind] == session then return true end
+    local list = db.history[kind]
+    if not list then return false end
+    for i = #list, 1, -1 do
+        if list[i].full == session then return true end
+    end
+    return false
+end
+
+local browsePool, archived = {}, {}
+
+local function byFinish(a, b) return a.finish > b.finish end
+
+local function browseEntry(n, session, live, finish)
+    local entry = browsePool[n]
+    if not entry then
+        entry = {}
+        browsePool[n] = entry
+    end
+    entry.session, entry.live, entry.finish = session, live, finish
+    return entry
+end
+
+function Model.Browse(db, out)
+    for i = #out, 1, -1 do out[i] = nil end
+    for i = #archived, 1, -1 do archived[i] = nil end
+    local n = 0
+    for i = 1, #Model.KINDS do
+        local session = db.current[Model.KINDS[i]]
+        if Model.HasContent(session) then
+            n = n + 1
+            out[n] = browseEntry(n, session, true, session.lastAt)
+        end
+    end
+    local used = n
+    for i = 1, #Model.KINDS do
+        local list = db.history[Model.KINDS[i]]
+        for k = #list, 1, -1 do
+            local item = list[k]
+            if item.full then
+                used = used + 1
+                archived[#archived + 1] = browseEntry(used, item.full, false, item.finish or 0)
+            end
+        end
+    end
+    table.sort(archived, byFinish)
+    for i = 1, #archived do
+        if n >= Model.BROWSE then break end
+        n = n + 1
+        out[n] = archived[i]
+    end
+    return out
 end
 
 local function stale(session, kind, now, fight)
@@ -248,7 +334,7 @@ function Model.SessionFor(db, kind, now, fight)
     return session
 end
 
-local MAPS = { "spells", "casts", "targets", "takenSpells", "healSpells", "fights", "members" }
+local MAPS = { "spells", "casts", "kicks", "targets", "takenSpells", "healSpells", "fights", "members" }
 
 function Model.Complete(session)
     for i = 1, #MAPS do
@@ -285,6 +371,13 @@ local function record(db, kind, fight, now)
     return fresh
 end
 
+function Model.OwnInterrupts(session)
+    for _, m in pairs(session.members) do
+        if m.me then return m.interrupts or 0 end
+    end
+    return 0
+end
+
 function Model.AddMembers(session, fight)
     if not fight.members then return end
     local members = session.members
@@ -312,6 +405,81 @@ function Model.AddMembers(session, fight)
         return a[1] < b[1]
     end)
     for i = Model.MEMBER_CAP + 1, #list do members[list[i][1]] = nil end
+end
+
+local function byDamage(a, b)
+    if a.damage ~= b.damage then return a.damage > b.damage end
+    return a.name < b.name
+end
+
+function Model.TopParty(members, limit, out)
+    for i = #out, 1, -1 do out[i] = nil end
+    for name, m in pairs(members or {}) do
+        local damage, healing = m.damage or 0, m.healing or 0
+        if damage > 0 or healing > 0 then
+            out[#out + 1] = { name = name, class = m.class, damage = damage, healing = healing, taken = m.taken or 0, me = m.me }
+        end
+    end
+    table.sort(out, byDamage)
+    for i = #out, limit + 1, -1 do out[i] = nil end
+    return out
+end
+
+Model.METRIC_COLUMN = { damage = 3, healing = 4, taken = 5 }
+
+function Model.MemberValue(fight, name, column)
+    local party = fight and fight.party
+    if not party then return nil end
+    for i = 1, #party do
+        local member = party[i]
+        if member[1] == name then return member[column] or 0 end
+    end
+    return nil
+end
+
+local rosterAll, rosterPool, rosterIndex = {}, {}, {}
+
+function Model.PartyRoster(points, count, limit, out)
+    for i = #out, 1, -1 do out[i] = nil end
+    for i = #rosterAll, 1, -1 do rosterAll[i] = nil end
+    for name in pairs(rosterIndex) do rosterIndex[name] = nil end
+    for i = 1, count do
+        local party = points[i].party
+        if party and #party > 1 then
+            for p = 1, #party do
+                local member = party[p]
+                local name = member[1]
+                local entry = rosterIndex[name]
+                if not entry then
+                    local n = #rosterAll + 1
+                    entry = rosterPool[n]
+                    if not entry then
+                        entry = {}
+                        rosterPool[n] = entry
+                    end
+                    entry.name, entry.class, entry.damage, entry.me = name, member[2], 0, nil
+                    rosterAll[n], rosterIndex[name] = entry, entry
+                end
+                entry.damage = entry.damage + (member[3] or 0)
+                entry.class = member[2] or entry.class
+                if member[6] then entry.me = true end
+            end
+        end
+    end
+    table.sort(rosterAll, byDamage)
+    local me
+    for i = 1, #rosterAll do
+        if rosterAll[i].me then
+            me = rosterAll[i]
+            out[1] = me
+            break
+        end
+    end
+    for i = 1, #rosterAll do
+        if #out >= limit then break end
+        if rosterAll[i] ~= me then out[#out + 1] = rosterAll[i] end
+    end
+    return #out
 end
 
 function Model.RankMembers(members, field, limit, out)
@@ -356,6 +524,7 @@ function Model.Fold(db, fight, now)
     local kind = fight.kind
     local session = Model.SessionFor(db, kind, now, fight)
     session.lastAt = now
+    session.epoch = db.epoch or 1
     session.seconds = session.seconds + fight.seconds
     session.damage = session.damage + fight.damage
     session.healing = session.healing + fight.healing
@@ -364,6 +533,7 @@ function Model.Fold(db, fight, now)
     session.count = session.count + 1
     Model.AddCapped(session.spells, fight.spells, Model.SPELL_CAP)
     Model.AddCapped(session.casts, fight.casts, Model.SPELL_CAP)
+    Model.AddCapped(session.kicks, fight.kicks, Model.SPELL_CAP)
     Model.AddCapped(session.targets, fight.targets, Model.TARGET_CAP)
     Model.AddCapped(session.takenSpells, fight.takenSpells, Model.TARGET_CAP)
     Model.AddCapped(session.healSpells, fight.healSpells, Model.TARGET_CAP)
@@ -375,11 +545,11 @@ function Model.Fold(db, fight, now)
         if dps > session.best then session.best = dps end
     end
     local entry = { id = fight.id, at = now, seconds = fight.seconds, damage = fight.damage, healing = fight.healing, taken = fight.taken, name = fight.name, boss = fight.boss or nil, deaths = (fight.deaths or 0) > 0 and fight.deaths or nil }
-    if kind == "run" and fight.party then
+    if fight.party and (kind == "run" or #fight.party > 1) then
         local party = {}
         for i = 1, math.min(#fight.party, Model.PARTY) do
             local member = fight.party[i]
-            party[i] = { member.name, member.class, member.damage }
+            party[i] = { member.name, member.class, member.damage or 0, member.healing or 0, member.taken or 0, member.me or nil }
         end
         entry.party = party
     end
@@ -417,6 +587,15 @@ function Model.Clock(seconds)
     local minutes = math.floor(seconds % 3600 / 60)
     if hours > 0 then return string.format("%d:%02d:%02d", hours, minutes, seconds % 60) end
     return string.format("%d:%02d", minutes, seconds % 60)
+end
+
+function Model.Ago(seconds)
+    seconds = math.max(0, seconds or 0)
+    if seconds < 60 then return "just now" end
+    if seconds < 3600 then return math.floor(seconds / 60) .. " min ago" end
+    if seconds < 86400 then return math.floor(seconds / 3600) .. " h ago" end
+    local days = math.floor(seconds / 86400)
+    return days == 1 and "yesterday" or (days .. " days ago")
 end
 
 function Model.FightDps(fight)
@@ -458,18 +637,31 @@ local function pullEntry(out, i)
     return entry
 end
 
-function Model.Pulls(source, out)
+function Model.Pulls(source, out, metric)
     for i = #out, 1, -1 do out[i] = nil end
+    metric = Model.METRIC_COLUMN[metric] and metric or "damage"
+    local column = Model.METRIC_COLUMN[metric]
     if source.fights then
         local start = source.start
         for i, fight in ipairs(source.fights) do
             local e = pullEntry(out, i)
             e.t0, e.s, e.d, e.party, e.boss, e.deaths = fight.at - start - fight.seconds, fight.seconds, fight.damage, fight.party, fight.boss and fight.name or nil, fight.deaths
+            e.name = fight.name
+            local party = fight.party
+            if party and #party > 0 then
+                local sum = 0
+                for p = 1, #party do sum = sum + (party[p][column] or 0) end
+                e.v = sum
+            else
+                e.v = fight[metric] or 0
+            end
         end
     else
         for i, pull in ipairs(source.pulls or {}) do
             local e = pullEntry(out, i)
             e.t0, e.s, e.d, e.party, e.boss, e.deaths = pull.o - pull.s, pull.s, pull.d, nil, pull.b, nil
+            e.name = nil
+            e.v = metric == "damage" and pull.d or 0
         end
     end
     return out
@@ -483,7 +675,8 @@ function Model.PullLayout(pulls, width, minWidth)
     for _, pull in ipairs(pulls) do
         if pull.t0 < t0 then t0 = pull.t0 end
         if pull.t0 + pull.s > t1 then t1 = pull.t0 + pull.s end
-        if pull.d > top then top = pull.d end
+        local value = pull.v or pull.d
+        if value > top then top = value end
     end
     local span = math.max(1, t1 - t0)
     for _, pull in ipairs(pulls) do
@@ -525,7 +718,7 @@ function Model.CompareRows(store, session, out)
     local history = compareHistory
     for i = #history, 1, -1 do history[i] = nil end
     for _, item in ipairs(store.history[session.kind] or {}) do
-        if session.kind ~= "run" or item.name == session.name then history[#history + 1] = item end
+        if item.full ~= session and (session.kind ~= "run" or item.name == session.name) then history[#history + 1] = item end
     end
     local record = store.records[session.kind]
     local n = 0
@@ -722,3 +915,276 @@ function Model.Heroes(tab, session, store)
 end
 
 SA_MeterModel = Model
+
+do
+local Gold = {}
+
+Gold.ITEMS, Gold.REWARDS, Gold.ZONES, Gold.DAYS, Gold.WEEK = 30, 20, 12, 28, 7
+Gold.SOURCES = { "coins", "quest", "other", "grey", "white", "green" }
+Gold.CASH = { coins = true, quest = true, other = true }
+
+function Gold.New()
+    return { coins = 0, quest = 0, other = 0, grey = 0, white = 0, green = 0, spent = 0, seconds = 0, items = {}, rewards = {}, zones = {} }
+end
+
+function Gold.Complete(book)
+    for i = 1, #Gold.SOURCES do book[Gold.SOURCES[i]] = book[Gold.SOURCES[i]] or 0 end
+    book.spent, book.seconds = book.spent or 0, book.seconds or 0
+    if type(book.items) ~= "table" then book.items = {} end
+    if type(book.rewards) ~= "table" then book.rewards = {} end
+    if type(book.zones) ~= "table" then book.zones = {} end
+    return book
+end
+
+function Gold.Bucket(quality)
+    if quality == 0 then return "grey" end
+    if quality == 1 then return "white" end
+    return "green"
+end
+
+local function zoneOf(book, zone)
+    if type(zone) ~= "string" or zone == "" then return nil end
+    local entry = book.zones[zone]
+    if not entry then
+        entry = { coins = 0, quest = 0, other = 0, items = 0 }
+        book.zones[zone] = entry
+    end
+    return entry
+end
+
+local function total(entry) return entry.coins + entry.quest + entry.other + entry.items end
+
+local function cap(map, limit, value)
+    local size = 0
+    for _ in pairs(map) do size = size + 1 end
+    while size > limit do
+        local low, lowValue
+        for name, entry in pairs(map) do
+            local v = value(entry)
+            if lowValue == nil or v < lowValue or (v == lowValue and name > low) then low, lowValue = name, v end
+        end
+        map[low] = nil
+        size = size - 1
+    end
+end
+
+local function itemValue(entry) return entry.value end
+local function rewardValue(entry) return entry end
+
+function Gold.Add(book, source, copper, zone)
+    if not Gold.CASH[source] or type(copper) ~= "number" or copper <= 0 then return false end
+    book[source] = book[source] + copper
+    local entry = zoneOf(book, zone)
+    if entry then
+        entry[source] = entry[source] + copper
+        cap(book.zones, Gold.ZONES, total)
+    end
+    book.touched = true
+    return true
+end
+
+function Gold.Move(book, from, to, copper, zone)
+    if not Gold.CASH[from] or not Gold.CASH[to] or type(copper) ~= "number" or copper <= 0 then return false end
+    copper = math.min(copper, book[from])
+    if copper <= 0 then return false end
+    book[from], book[to] = book[from] - copper, book[to] + copper
+    local entry = zone and book.zones[zone]
+    if entry then
+        local moved = math.min(copper, entry[from])
+        entry[from], entry[to] = entry[from] - moved, entry[to] + moved
+    end
+    return true
+end
+
+function Gold.Quest(book, name, copper, zone, moved)
+    if type(copper) ~= "number" or copper <= 0 then return false end
+    if moved then
+        Gold.Move(book, "other", "quest", copper, zone)
+    else
+        Gold.Add(book, "quest", copper, zone)
+    end
+    if type(name) == "string" and name ~= "" then
+        book.rewards[name] = (book.rewards[name] or 0) + copper
+        cap(book.rewards, Gold.REWARDS, rewardValue)
+    end
+    book.touched = true
+    return true
+end
+
+function Gold.Item(book, name, quality, count, copper, zone)
+    if type(name) ~= "string" or type(copper) ~= "number" or copper <= 0 then return false end
+    local bucket = Gold.Bucket(quality)
+    book[bucket] = book[bucket] + copper
+    local entry = book.items[name]
+    if not entry then
+        entry = { value = 0, count = 0, quality = quality }
+        book.items[name] = entry
+    end
+    entry.value, entry.count = entry.value + copper, entry.count + (count or 1)
+    cap(book.items, Gold.ITEMS, itemValue)
+    local zoneEntry = zoneOf(book, zone)
+    if zoneEntry then
+        zoneEntry.items = zoneEntry.items + copper
+        cap(book.zones, Gold.ZONES, total)
+    end
+    book.touched = true
+    return true
+end
+
+function Gold.Spend(book, copper)
+    if type(copper) ~= "number" or copper <= 0 then return false end
+    book.spent = book.spent + copper
+    book.touched = true
+    return true
+end
+
+function Gold.Time(book, seconds)
+    if type(seconds) ~= "number" or seconds <= 0 then return false end
+    book.seconds = book.seconds + seconds
+    return true
+end
+
+function Gold.Totals(book)
+    local cash = book.coins + book.quest + book.other
+    local items = book.grey + book.white + book.green
+    return cash, items, cash - book.spent, cash + items
+end
+
+function Gold.PerHour(book, value)
+    if book.seconds <= 0 then return nil end
+    return value / book.seconds * 3600
+end
+
+local LISTS = { "items", "rewards", "zones" }
+
+function Gold.Clear(book)
+    for i = 1, #Gold.SOURCES do book[Gold.SOURCES[i]] = 0 end
+    book.spent, book.seconds, book.touched = 0, 0, nil
+    for i = 1, #LISTS do
+        local map = book[LISTS[i]]
+        for name in pairs(map) do map[name] = nil end
+    end
+    return book
+end
+
+function Gold.Merge(into, from)
+    for i = 1, #Gold.SOURCES do
+        local key = Gold.SOURCES[i]
+        into[key] = into[key] + (from[key] or 0)
+    end
+    into.spent, into.seconds = into.spent + (from.spent or 0), into.seconds + (from.seconds or 0)
+    for name, entry in pairs(from.items or {}) do
+        local mine = into.items[name]
+        if not mine then
+            mine = { value = 0, count = 0, quality = entry.quality }
+            into.items[name] = mine
+        end
+        mine.value, mine.count = mine.value + entry.value, mine.count + entry.count
+    end
+    for name, copper in pairs(from.rewards or {}) do into.rewards[name] = (into.rewards[name] or 0) + copper end
+    for name, entry in pairs(from.zones or {}) do
+        local mine = into.zones[name]
+        if not mine then
+            mine = { coins = 0, quest = 0, other = 0, items = 0 }
+            into.zones[name] = mine
+        end
+        mine.coins, mine.quest, mine.other, mine.items = mine.coins + entry.coins, mine.quest + entry.quest, mine.other + entry.other, mine.items + entry.items
+    end
+    if from.touched then into.touched = true end
+    return into
+end
+
+function Gold.Week(days, keys, out)
+    Gold.Clear(out)
+    for i = 1, #keys do
+        local book = days[keys[i]]
+        if book then Gold.Merge(out, book) end
+    end
+    return out
+end
+
+function Gold.PruneDays(days, keep)
+    local keys = {}
+    for key in pairs(days) do keys[#keys + 1] = key end
+    if #keys <= keep then return 0 end
+    table.sort(keys)
+    local removed = #keys - keep
+    for i = 1, removed do days[keys[i]] = nil end
+    return removed
+end
+
+local rankPool = {}
+
+local function byValue(a, b)
+    if a[2] ~= b[2] then return a[2] > b[2] end
+    return a[1] < b[1]
+end
+
+function Gold.Ranked(map, kind, limit, out)
+    for i = #out, 1, -1 do out[i] = nil end
+    local pool = rankPool[kind]
+    if not pool then
+        pool = {}
+        rankPool[kind] = pool
+    end
+    local n = 0
+    for name, entry in pairs(map) do
+        n = n + 1
+        local row = pool[n]
+        if not row then
+            row = {}
+            pool[n] = row
+        end
+        if kind == "items" then
+            row[1], row[2], row[3], row[4] = name, entry.value, entry.quality, entry.count
+        elseif kind == "zones" then
+            row[1], row[2], row[3], row[4] = name, total(entry), entry, nil
+        else
+            row[1], row[2], row[3], row[4] = name, entry, nil, nil
+        end
+        out[n] = row
+    end
+    table.sort(out, byValue)
+    for i = #out, limit + 1, -1 do out[i] = nil end
+    return out
+end
+
+function Gold.CoinText(copper, short)
+    copper = math.floor((copper or 0) + 0.5)
+    local sign = copper < 0 and "-" or ""
+    copper = math.abs(copper)
+    local g, s, c = math.floor(copper / 10000), math.floor(copper % 10000 / 100), copper % 100
+    if g > 0 then
+        if short then return string.format("%s%d|cffffd100g|r %d|cffc7ccd4s|r", sign, g, s) end
+        return string.format("%s%d|cffffd100g|r %d|cffc7ccd4s|r %d|cffc8814ac|r", sign, g, s, c)
+    end
+    if s > 0 then return string.format("%s%d|cffc7ccd4s|r %d|cffc8814ac|r", sign, s, c) end
+    return string.format("%s%d|cffc8814ac|r", sign, c)
+end
+
+local MAGIC = "([%(%)%.%+%-%*%?%[%]%^%$])"
+
+function Gold.LootPattern(format)
+    if type(format) ~= "string" or format == "" then return nil end
+    local pattern = format:gsub("%.$", "")
+    pattern = pattern:gsub(MAGIC, "%%%1")
+    pattern = pattern:gsub("%%s", "(.-)")
+    pattern = pattern:gsub("%%d", "(%%d+)")
+    return "^" .. pattern .. "%.?$"
+end
+
+function Gold.ParseLoot(text, single, multi)
+    if type(text) ~= "string" then return nil end
+    if multi then
+        local link, count = text:match(multi)
+        if link then return link, tonumber(count) or 1 end
+    end
+    if single then
+        local link = text:match(single)
+        if link then return link, 1 end
+    end
+    return nil
+end
+
+SA_MeterGold = Gold
+end

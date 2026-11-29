@@ -1236,11 +1236,11 @@ local function SpellIcon(spellID)
 end
 
 local function RowDescription(spellID)
-    C_Spell.RequestLoadSpellData(spellID)
     local text = GetSpellDescription(spellID)
     if text and text ~= "" then
         return text
     end
+    C_Spell.RequestLoadSpellData(spellID)
     return nil
 end
 
@@ -1374,6 +1374,30 @@ function SoundAlerter:ShowSpellDetail(frame, spell, retried)
     if not description and not retried then
         frame.detailTimer = self:ScheduleTimer("RetryFinderDescription", 0.5, frame)
     end
+end
+
+local tipInfo = {}
+
+function SoundAlerter:AddSpellTooltip(tooltip, spellID)
+    local ok, name, rank, texture, castTime, minRange, maxRange = pcall(GetSpellInfo, spellID)
+    if not ok or not name then
+        FinderFormat.Tooltip(tooltip, spellID, nil)
+        return
+    end
+    if (not rank or rank == "") and spellID <= SUBTEXT_MAX_ID then
+        rank = SafeRead(GetSpellSubtext, spellID)
+    end
+    local info = tipInfo
+    info.rank = rank ~= "" and rank or nil
+    info.iconID, info.castTime, info.minRange, info.maxRange = texture, castTime, minRange, maxRange
+    info.passive = SafeRead(IsSpellPassive, spellID)
+    info.known = SafeRead(IsSpellKnown, spellID)
+    info.costs = SafeRead(GetSpellCosts, spellID)
+    info.maxCharges = SafeRead(GetSpellMaxCharges, spellID)
+    local described, description = pcall(RowDescription, spellID)
+    info.description = described and description or nil
+    FinderFormat.Tooltip(tooltip, spellID, info)
+    info.costs, info.description = nil, nil
 end
 
 function SoundAlerter:RetryFinderDescription(frame)

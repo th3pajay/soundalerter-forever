@@ -13,14 +13,17 @@ local PARTY_UNITS = { "party1", "party2", "party3", "party4" }
 local EVENTS = {
     "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "DAMAGE_METER_COMBAT_SESSION_UPDATED", "DAMAGE_METER_CURRENT_SESSION_UPDATED", "DAMAGE_METER_RESET",
+    "PLAYER_DEAD",
+    "PLAYER_MONEY", "QUEST_TURNED_IN", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_LOGOUT",
 }
+local DEATH_ROW_MAX = 20
 
 local names, nameCount = {}, 0
 local dirty, listeners = {}, {}
 local ids, queue, byID = {}, {}, {}
 local KEYS = { own = {}, row = {} }
 local liveCache = {}
-local counts = { hits = Model.NewCounts(), avoid = Model.NewCounts(), casts = {}, pvp = false, castAt = 0 }
+local counts = { hits = Model.NewCounts(), avoid = Model.NewCounts(), casts = {}, kicks = {}, pvp = false, castAt = 0, deaths = 0 }
 
 local function MeterType(name)
     return Enum and Enum.DamageMeterType and Enum.DamageMeterType[name]
@@ -84,7 +87,9 @@ local function ResetCounts()
     local hits, avoid = counts.hits, counts.avoid
     for i = 1, Model.SLOTS do hits[i], avoid[i] = 0, 0 end
     for name in pairs(counts.casts) do counts.casts[name] = nil end
+    for name in pairs(counts.kicks) do counts.kicks[name] = nil end
     counts.pvp = false
+    counts.deaths = 0
 end
 
 local function TakeCounts(fight)
@@ -92,7 +97,18 @@ local function TakeCounts(fight)
     for i = 1, Model.SLOTS do hits[i], avoid[i] = counts.hits[i], counts.avoid[i] end
     for name, n in pairs(counts.casts) do casts[name] = n end
     fight.hits, fight.avoid, fight.casts = hits, avoid, casts
+    if next(counts.kicks) then
+        local kicks = {}
+        for name, n in pairs(counts.kicks) do kicks[name] = n end
+        fight.kicks = kicks
+    end
     if counts.pvp then fight.pvp = true end
+    if counts.deaths > (fight.deaths or 0) then
+        fight.deaths = counts.deaths
+        for _, m in pairs(fight.members or {}) do
+            if m.me and (m.deaths or 0) < counts.deaths then m.deaths = counts.deaths end
+        end
+    end
     ResetCounts()
 end
 
@@ -128,10 +144,32 @@ local function InGroup()
     return Plain(IsInGroup()) == true
 end
 
-local function AddMembers(members, session, field)
-    if not session then return end
+local function SourceAmount(source)
+    return Number(source.totalAmount)
+end
+
+local function RowDeaths(source)
+    local amount = Number(source.totalAmount)
+    if amount and amount >= 1 and amount <= DEATH_ROW_MAX and amount == math.floor(amount) then return amount end
+    local recap, at = Number(source.deathRecapID), Number(source.deathTimeSeconds)
+    if (recap and recap > 0) or (at and at > 0) then return 1 end
+    return 0
+end
+
+local function OwnDeaths(session)
+    if not session then return 0 end
+    local deaths = 0
     for _, source in ipairs(session.combatSources) do
-        local name, amount = Text(source.name), Number(source.totalAmount)
+        if Plain(source.isLocalPlayer) == true then deaths = deaths + RowDeaths(source) end
+    end
+    return deaths
+end
+
+local function AddMembers(members, session, field, measure)
+    if not session then return end
+    measure = measure or SourceAmount
+    for _, source in ipairs(session.combatSources) do
+        local name, amount = Text(source.name), measure(source)
         if name and amount then
             local m = members[name]
             if not m then
@@ -168,9 +206,13 @@ function DamageMeter:OwnSpells(id, name, nameOf)
     return out
 end
 
-function DamageMeter:IconFor(name)
+function DamageMeter:SpellFor(name)
     local icons = name and self:Store().icons
-    local id = icons and icons[name]
+    return icons and icons[name] or nil
+end
+
+function DamageMeter:IconFor(name)
+    local id = self:SpellFor(name)
     if not id or not (C_Spell and C_Spell.GetSpellTexture) then return nil end
     return Plain(C_Spell.GetSpellTexture(id))
 end
@@ -182,7 +224,7 @@ function DamageMeter:ReadFight(id, entry, place)
     local damage = OwnAmount(damageSession)
     local healing = OwnAmount(healingSession)
     local taken = OwnAmount(takenSession)
-    local deaths = OwnAmount(deathSession)
+    local deaths = OwnDeaths(deathSession)
     if damage == nil or healing == nil or taken == nil then return false end
     if damage == 0 and healing == 0 and taken == 0 then return nil end
     local seconds = Number(damageSession.durationSeconds) or Number(entry.durationSeconds) or 0
@@ -206,27 +248,22 @@ function DamageMeter:ReadFight(id, entry, place)
     AddMembers(members, damageSession, "damage")
     AddMembers(members, healingSession, "healing")
     AddMembers(members, takenSession, "taken")
-    AddMembers(members, deathSession, "deaths")
-    if InGroup() then
+    AddMembers(members, deathSession, "deaths", RowDeaths)
+    local grouped = InGroup()
+    if grouped then
         AddMembers(members, ReadSession(id, "Interrupts"), "interrupts")
         AddMembers(members, ReadSession(id, "Dispels"), "dispels")
     end
     fight.members = members
-    if place.zone == "instance" then
-        local party = {}
-        for _, source in ipairs(damageSession.combatSources) do
-            local amount = Number(source.totalAmount)
-            if amount and #party < Model.PARTY then
-                party[#party + 1] = { name = Text(source.name) or "?", class = Text(source.classFilename), damage = amount }
-            end
-        end
-        fight.party = party
+    if grouped or place.zone == "instance" then
+        fight.party = Model.TopParty(members, Model.PARTY, {})
     end
     return fight
 end
 
-function DamageMeter:MemberSpells(member, field)
+function DamageMeter:MemberSpells(member, field, session)
     if self.inCombat or not member or not member.lastId or not member.guid then return nil end
+    if session and session.epoch ~= (self:Store().epoch or 1) then return nil end
     local name = ({ damage = "DamageDone", healing = "HealingDone", taken = "DamageTaken" })[field]
     local meterType = name and MeterType(name)
     if not meterType then return nil end
@@ -240,9 +277,9 @@ function DamageMeter:MemberSpells(member, field)
     return out
 end
 
-function DamageMeter:PostTop(field, label)
+function DamageMeter:PostTop(field, label, viewed)
     if InCombatLockdown() or self.inCombat then return "combat" end
-    local session = self:CurrentSession()
+    local session = viewed or self:CurrentSession()
     if not session then return "empty" end
     Model.Complete(session)
     local list, total = Model.RankMembers(session.members, field, 5, {})
@@ -393,6 +430,7 @@ function DamageMeter:OnCombatStart()
     for key in pairs(liveCache) do liveCache[key] = nil end
     if GetTime() - counts.castAt > CAST_WINDOW then
         for name in pairs(counts.casts) do counts.casts[name] = nil end
+        for name in pairs(counts.kicks) do counts.kicks[name] = nil end
     end
     if HostilePlayer("target") then counts.pvp = true end
     if next(listeners) and not self.ticker then
@@ -438,6 +476,14 @@ function DamageMeter:OnCast(spellID)
     counts.castAt = GetTime()
 end
 
+function DamageMeter:OnKick(spellID)
+    spellID = Number(spellID)
+    local name = spellID and SpellName(spellID) or Model.KICK_HIDDEN
+    counts.kicks[name] = (counts.kicks[name] or 0) + 1
+    counts.castAt = GetTime()
+    self:Notify("kick")
+end
+
 local ON = {}
 
 function ON.DAMAGE_METER_COMBAT_SESSION_UPDATED(_, meterType)
@@ -465,8 +511,14 @@ function ON.PLAYER_REGEN_ENABLED(self)
     self:OnCombatEnd()
 end
 
+function ON.PLAYER_DEAD()
+    counts.deaths = counts.deaths + 1
+end
+
 function ON.DAMAGE_METER_RESET(self)
-    self:Store().last = 0
+    local store = self:Store()
+    store.last = 0
+    store.epoch = (store.epoch or 1) + 1
 end
 
 function ON.DAMAGE_METER_CURRENT_SESSION_UPDATED()
@@ -475,7 +527,217 @@ end
 
 function ON.PLAYER_ENTERING_WORLD(self, isInitialLogin)
     if isInitialLogin == true then Model.OnLogin(self:Store(), time()) end
+    self:GoldReset()
     self:ScheduleFold(FOLD_DELAY)
+end
+
+do
+local Gold = SA_MeterGold
+local LOOT_GRACE, QUEST_GRACE, ITEM_RETRY, GOLD_NOTIFY = 1, 1, 0.5, 0.25
+local gold = { lootOpen = false, lootAt = -10, coinAt = -10, questCredit = 0, lastOther = 0, lastOtherAt = -10, lastZone = nil, pending = false, keysDay = nil, keys = {} }
+
+local function Money()
+    local ok, value = pcall(GetMoney)
+    if not ok then return nil end
+    return Number(value)
+end
+
+local function Zone()
+    return GetZoneText and Text(GetZoneText()) or nil
+end
+
+local function DayKey(offset)
+    return date("%Y-%m-%d", time() - (offset or 0) * 86400)
+end
+
+function DamageMeter:GoldReset()
+    gold.money = Money()
+    gold.mark = GetTime()
+    gold.single = Gold.LootPattern(Text(LOOT_ITEM_SELF))
+    gold.multi = Gold.LootPattern(Text(LOOT_ITEM_SELF_MULTIPLE))
+end
+
+function DamageMeter:GoldDays()
+    local store = self:Store()
+    local box = store.gold
+    if type(box) ~= "table" or type(box.days) ~= "table" then
+        box = { days = {} }
+        store.gold = box
+    end
+    return box.days
+end
+
+function DamageMeter:GoldKeys()
+    local today = DayKey(0)
+    if gold.keysDay ~= today then
+        gold.keysDay = today
+        for i = 1, Gold.WEEK do gold.keys[i] = DayKey(i - 1) end
+    end
+    return gold.keys, today
+end
+
+function DamageMeter:GoldBooks()
+    local store = self:Store()
+    local place = self:Place()
+    local now = time()
+    local session, kind = Model.CurrentSession(store, place.zone)
+    if not session then session = Model.SessionFor(store, kind or "world", now, { place = place.name, instance = place.instance }) end
+    session.lastAt = now
+    session.gold = Gold.Complete(session.gold or Gold.New())
+    local days = self:GoldDays()
+    local _, today = self:GoldKeys()
+    local day = days[today]
+    if not day then
+        day = Gold.New()
+        days[today] = day
+        Gold.PruneDays(days, Gold.DAYS)
+    end
+    return session.gold, Gold.Complete(day)
+end
+
+function DamageMeter:GoldTick(book, day)
+    local now = GetTime()
+    local elapsed = now - (gold.mark or now)
+    gold.mark = now
+    Gold.Time(book, elapsed)
+    Gold.Time(day, elapsed)
+end
+
+function DamageMeter:GoldNotify()
+    if gold.pending then return end
+    gold.pending = true
+    self.goldNotifyFn = self.goldNotifyFn or function()
+        gold.pending = false
+        self:Notify("gold")
+    end
+    C_Timer.After(GOLD_NOTIFY, self.goldNotifyFn)
+end
+
+function DamageMeter:OnMoney()
+    local now = Money()
+    if not now then return end
+    local before = gold.money
+    gold.money = now
+    if not before or now == before then return end
+    local delta = now - before
+    local book, day = self:GoldBooks()
+    self:GoldTick(book, day)
+    if delta < 0 then
+        Gold.Spend(book, -delta)
+        Gold.Spend(day, -delta)
+        self:GoldNotify()
+        return
+    end
+    local credit = math.min(delta, gold.questCredit)
+    gold.questCredit = gold.questCredit - credit
+    delta = delta - credit
+    if delta > 0 then
+        local clock = GetTime()
+        local looting = gold.lootOpen or clock - gold.lootAt < LOOT_GRACE or clock - gold.coinAt < LOOT_GRACE
+        local source = looting and "coins" or "other"
+        local zone = Zone()
+        Gold.Add(book, source, delta, zone)
+        Gold.Add(day, source, delta, zone)
+        if source == "other" then gold.lastOther, gold.lastOtherAt, gold.lastZone = delta, GetTime(), zone end
+    end
+    self:GoldNotify()
+end
+
+local function QuestName(questID)
+    local reader = C_QuestLog and C_QuestLog.GetTitleForQuestID
+    if reader and questID then
+        local ok, title = pcall(reader, questID)
+        title = ok and Text(title)
+        if title then return title end
+    end
+    return questID and ("Quest " .. tostring(questID)) or nil
+end
+
+function DamageMeter:OnQuestReward(questID, reward)
+    reward = Number(reward)
+    if not reward or reward <= 0 then return end
+    local moved = GetTime() - gold.lastOtherAt < QUEST_GRACE and gold.lastOther >= reward
+    if moved then
+        gold.lastOther = gold.lastOther - reward
+    else
+        gold.questCredit = gold.questCredit + reward
+    end
+    local book, day = self:GoldBooks()
+    local name, zone = QuestName(Number(questID)), Zone()
+    Gold.Quest(book, name, reward, zone, moved)
+    Gold.Quest(day, name, reward, zone, moved)
+    self:GoldNotify()
+end
+
+local function ItemPrice(link)
+    local reader = C_Item and C_Item.GetItemInfo or GetItemInfo
+    if not reader then return nil end
+    local id = tonumber(link:match("|Hitem:(%d+)"))
+    local ok, name, _, quality, _, _, _, _, _, _, _, price = pcall(reader, id or link)
+    if not ok then return nil end
+    name, quality, price = Text(name), Number(quality), Number(price)
+    if not name or not price then return nil end
+    return name, quality or 1, price
+end
+
+function DamageMeter:OnLootItem(link, count, retried)
+    local name, quality, price = ItemPrice(link)
+    if not name then
+        if not retried then
+            C_Timer.After(ITEM_RETRY, function() self:OnLootItem(link, count, true) end)
+        end
+        return
+    end
+    if price <= 0 then return end
+    local book, day = self:GoldBooks()
+    local zone = Zone()
+    Gold.Item(book, name, quality, count, price * count, zone)
+    Gold.Item(day, name, quality, count, price * count, zone)
+    self:GoldNotify()
+end
+
+function DamageMeter:OnLootText(text)
+    if not gold.single and not gold.multi then return end
+    local link, count = Gold.ParseLoot(Text(text), gold.single, gold.multi)
+    if link then self:OnLootItem(link, count) end
+end
+
+function DamageMeter:OnCoinText()
+    local clock = GetTime()
+    gold.coinAt = clock
+    if clock - gold.lastOtherAt >= LOOT_GRACE or gold.lastOther <= 0 then return end
+    local amount, zone = gold.lastOther, gold.lastZone
+    gold.lastOther = 0
+    local book, day = self:GoldBooks()
+    Gold.Move(book, "other", "coins", amount, zone)
+    Gold.Move(day, "other", "coins", amount, zone)
+    self:GoldNotify()
+end
+
+function DamageMeter:GoldSave()
+    if not gold.mark then return end
+    local book, day = self:GoldBooks()
+    self:GoldTick(book, day)
+end
+
+function DamageMeter:GoldBook(frame, session, out)
+    if frame == "session" then return session and session.gold end
+    local days = self:GoldDays()
+    local keys, today = self:GoldKeys()
+    if frame == "today" then return days[today] end
+    return Gold.Week(days, keys, out)
+end
+
+function ON.PLAYER_MONEY(self) self:OnMoney() end
+function ON.QUEST_TURNED_IN(self, questID, _, reward) self:OnQuestReward(questID, reward) end
+function ON.CHAT_MSG_LOOT(self, text) self:OnLootText(text) end
+function ON.CHAT_MSG_MONEY(self) self:OnCoinText() end
+function ON.LOOT_OPENED() gold.lootOpen = true end
+function ON.LOOT_CLOSED()
+    gold.lootOpen = false
+    gold.lootAt = GetTime()
+end
+function ON.PLAYER_LOGOUT(self) self:GoldSave() end
 end
 
 function DamageMeter:OnEvent(event, ...)
@@ -564,6 +826,8 @@ function DamageMeter:Attach(skipOld)
     local events = self.events
     for i = 1, #EVENTS do pcall(events.RegisterEvent, events, EVENTS[i]) end
     events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+    self.kickFn = self.kickFn or function(spellID) DamageMeter:OnKick(spellID) end
+    self.addon:WatchKicks("DamageMeter", self.kickFn)
     self.stepFn = self.stepFn or function() DamageMeter:Step() end
     self.attached = true
     local store = self:Store()
@@ -575,12 +839,14 @@ function DamageMeter:Attach(skipOld)
     self.inCombat = InCombatLockdown() and true or false
     if self.inCombat then self:WatchCombat(true) end
     ResetCounts()
+    self:GoldReset()
 end
 
 function DamageMeter:Detach()
     if not self.attached then return end
     self.attached = false
     self.events:UnregisterAllEvents()
+    self.addon:WatchKicks("DamageMeter", nil)
     self.foldToken = (self.foldToken or 0) + 1
     self.folding = nil
     if self.ticker then

@@ -13,17 +13,18 @@ Window.GROW, Window.GROW_FROM = 0.25, 0.2
 Window.TEXT_FADE = Window.GROW / 3
 Window.PANE_FADE = 0.16
 Window.CONFIRM = 3
-Window.TABS = { "DAM", "DEF", "PARTY", "GRAPH", "?" }
+Window.TABS = { "DAM", "DEF", "PARTY", "GRAPH", "GOLD", "?" }
 Window.HELP = {
     { "Where it comes from", "The game's own damage meter. SoundAlerter reads it and saves each fight, so the numbers match what the game counts." },
     { "In combat", "Addons can show the game's numbers but not compare them. Lines measure you against the top of your group, and details wait until the fight ends." },
     { "After a fight", "Each fight is saved by its ID a moment after combat. Fights under %d s count in totals, not in averages, records or the trend." },
     { "Sessions", "World: new at login or after %d min without a fight. Dungeon: one run per visit with %d min grace. A fight with an enemy player is World PvP." },
-    { "Hits and avoidance", "Counted from combat text on you and your target, so in a group the hit table is only exact when you fight alone." },
-    { "Kept", "%d dungeon runs, %d PvP sessions and %d days of world play. Fight by fight detail only for the current session." },
+    { "Hits and avoidance", "Counted from combat text on you and your target, so in a group the hit table is only exact when you fight alone. Kicks come from SoundAlerter's own interrupt detection, so they count solo and in PvP too." },
+    { "Kept", "%d dungeon runs, %d PvP sessions and %d days of world play. The last 5 runs and 3 sessions of each other kind keep full detail: click the session name at the top to view them." },
 }
 Window.MEMBER_ROWS, Window.MEMBER_COLUMNS, Window.DETAIL_ROWS = 5, 5, 4
 Window.FEEDBACK = 2
+Window.KICK_NAMES = 3
 Window.STATS = { { "damage", "Damage", "DamageDone" }, { "healing", "Healing", "HealingDone" }, { "taken", "Taken", "DamageTaken" } }
 Window.UTILITY = { { "interrupts", "Interrupts" }, { "dispels", "Dispels" }, { "deaths", "Deaths" } }
 Window.POSTED = { sent = "Posted to group", solo = "Shown in your chat", busy = "Too many lines, wait", combat = "After combat", empty = "Nothing to post" }
@@ -33,8 +34,10 @@ Window.GLOW = "Interface\\AddOns\\SoundAlerter\\Textures\\cp_glow"
 Window.CIRCLE = "Interface\\AddOns\\SoundAlerter\\Textures\\circle"
 Window.SHINE = "Interface\\AddOns\\SoundAlerter\\Textures\\sp_shine"
 Window.ICON, Window.BAR_H = 14, 3
-Window.TAB_W, Window.GLIDE, Window.GLINT = 52, 0.18, 0.8
+Window.TAB_W, Window.GLIDE, Window.GLINT = 46, 0.18, 0.8
 Window.GLOW_ALPHA, Window.FAR_GLOW_ALPHA, Window.EDGE_ALPHA = 0.17, 0.06, 0.22
+Window.PICK_W, Window.PICK_ROW, Window.PICK_PAD, Window.PICK_LEVEL = 260, 18, 4, 60
+Window.SAVED = "|cffffd100Saved|r  ·  "
 
 local COLOR = {
     window = { 0.039, 0.047, 0.063, 0.97 },
@@ -195,6 +198,7 @@ local function Fill(row, maxValue, value, sweep)
     FillBar(row.bar, maxValue, value, sweep)
     FillBar(row.halo, maxValue, value, sweep)
 end
+Window.Fill = Fill
 
 function Window:SetIcon(row, texture, coords)
     if not row.icon then return end
@@ -241,6 +245,11 @@ local function TipShare(row, amount)
     if row.total and row.total > 0 then Pair("Share", Percent(amount / row.total)) end
 end
 
+local function TipSpell(window, name)
+    local id = window.meter:SpellFor(name)
+    if type(id) == "number" and SoundAlerter.AddSpellTooltip then SoundAlerter:AddSpellTooltip(GameTooltip, id) end
+end
+
 Window.TIPS = {
     spell = function(window, row, item)
         local session = window.session
@@ -253,6 +262,7 @@ Window.TIPS = {
             Pair("Per cast", Num(item[2] / casts))
         end
         if session and session.seconds > 0 then Pair("DPS", string.format("%.1f", item[2] / session.seconds)) end
+        TipSpell(window, item[1])
     end,
     target = function(_, row, item)
         TipHead(item[1])
@@ -264,6 +274,7 @@ Window.TIPS = {
         TipHead(item[1], window.meter:IconFor(item[1]))
         Pair("Taken", Num(item[2]))
         TipShare(row, item[2])
+        TipSpell(window, item[1])
     end,
     heal = function(window, row, item)
         local session = window.session
@@ -271,11 +282,13 @@ Window.TIPS = {
         Pair("Healing", Num(item[2]))
         TipShare(row, item[2])
         if session and session.seconds > 0 then Pair("HPS", string.format("%.1f", item[2] / session.seconds)) end
+        TipSpell(window, item[1])
     end,
     detail = function(window, row, item)
         TipHead(item[1], window.meter:IconFor(item[1]))
         Pair((window:StatInfo()), Num(item[2]))
         TipShare(row, item[2])
+        TipSpell(window, item[1])
     end,
     member = function(window, _, m)
         local r, g, b = Window.ClassColor(m.class)
@@ -386,6 +399,27 @@ function Window.CountsText(counts)
     if #parts == 0 then return "Nothing counted yet." end
     local text = table.concat(parts, ", ")
     return text:sub(1, 1):upper() .. text:sub(2)
+end
+
+local rankedKicks, kickParts = {}, {}
+
+function Window.KicksText(kicks, game)
+    local list, tracked = Model.Ranked(kicks, Model.SPELL_CAP, rankedKicks)
+    local total = math.max(tracked, game or 0)
+    if total == 0 then return "" end
+    local rest = total
+    for i = 1, #list do
+        local name, n = list[i][1], list[i][2]
+        if name ~= Model.KICK_HIDDEN and #kickParts < Window.KICK_NAMES then
+            kickParts[#kickParts + 1] = name .. " " .. n
+            rest = rest - n
+        end
+    end
+    if #kickParts == 0 then return "Kicks " .. total end
+    if rest > 0 then kickParts[#kickParts + 1] = "other " .. rest end
+    local text = "Kicks " .. total .. ": " .. table.concat(kickParts, ", ")
+    for i = #kickParts, 1, -1 do kickParts[i] = nil end
+    return text
 end
 
 function Window:KeyValue(parent, x, y, width)
@@ -549,6 +583,25 @@ function Window:BuildTabs(frame)
     self.title = self:Text(bar, 10, COLOR.muted, "RIGHT")
     self.title:SetPoint("RIGHT", close, "LEFT", -8, 0)
     self.title:SetPoint("LEFT", bar, "LEFT", #Window.TABS * Window.TAB_W + 14, 0)
+    local browse = CreateFrame("Button", nil, bar)
+    browse:SetPoint("TOPLEFT", bar, "TOPLEFT", #Window.TABS * Window.TAB_W + 4, 0)
+    browse:SetPoint("BOTTOMRIGHT", close, "BOTTOMLEFT", -2, 1)
+    browse.hl = Paint(browse, COLOR.hover)
+    browse.hl:SetAllPoints()
+    browse.hl:Hide()
+    browse:SetScript("OnEnter", function()
+        browse.hl:Show()
+        GameTooltip:SetOwner(browse, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine("Sessions", 1, 1, 1)
+        GameTooltip:AddLine("Click to view another session: the one where you are, an open dungeon run, or a saved one.", COLOR.muted[1], COLOR.muted[2], COLOR.muted[3], true)
+        GameTooltip:Show()
+    end)
+    browse:SetScript("OnLeave", function()
+        browse.hl:Hide()
+        GameTooltip:Hide()
+    end)
+    browse:SetScript("OnClick", function() Window:TogglePicker() end)
+    self.browseButton = browse
     self.titleMark = Paint(bar, COLOR.good, "ARTWORK")
     self.titleMark:SetSize(5, 5)
     self.titleMark:SetRotation(math.pi / 4)
@@ -591,10 +644,108 @@ function Window:SetTitle(session)
         self.titleMark:Hide()
         return
     end
-    self.title:SetText(Window.TitleText(session))
+    local text = Window.TitleText(session)
+    if session.closed then text = Window.SAVED .. text end
+    self.title:SetText(text)
     local color = SoundAlerter.DamageMeterKit.KIND_COLOR[session.kind] or COLOR.good
     self.titleMark:SetVertexColor(color[1], color[2], color[3], 1)
     self.titleMark:Show()
+end
+
+function Window:BuildPicker()
+    local picker = CreateFrame("Frame", nil, self.content)
+    picker:SetFrameLevel(Window.PICK_LEVEL)
+    picker:SetPoint("TOPRIGHT", self.tabBar, "BOTTOMRIGHT", -4, -2)
+    picker:SetWidth(Window.PICK_W)
+    picker:EnableMouse(true)
+    Paint(picker, { 0.02, 0.024, 0.032, 0.98 }):SetAllPoints()
+    local edges = { Paint(picker, COLOR.line, "BORDER"), Paint(picker, COLOR.line, "BORDER"), Paint(picker, COLOR.line, "BORDER"), Paint(picker, COLOR.line, "BORDER") }
+    edges[1]:SetPoint("TOPLEFT") edges[1]:SetPoint("TOPRIGHT") edges[1]:SetHeight(1)
+    edges[2]:SetPoint("BOTTOMLEFT") edges[2]:SetPoint("BOTTOMRIGHT") edges[2]:SetHeight(1)
+    edges[3]:SetPoint("TOPLEFT") edges[3]:SetPoint("BOTTOMLEFT") edges[3]:SetWidth(1)
+    edges[4]:SetPoint("TOPRIGHT") edges[4]:SetPoint("BOTTOMRIGHT") edges[4]:SetWidth(1)
+    picker.rows = {}
+    picker:Hide()
+    self.picker = picker
+    return picker
+end
+
+function Window:PickerRow(i)
+    local picker = self.picker
+    local row = picker.rows[i]
+    if row then return row end
+    local y = -Window.PICK_PAD - (i - 1) * Window.PICK_ROW
+    row = CreateFrame("Button", nil, picker)
+    row:SetHeight(Window.PICK_ROW)
+    row:SetPoint("TOPLEFT", picker, "TOPLEFT", Window.PICK_PAD, y)
+    row:SetPoint("TOPRIGHT", picker, "TOPRIGHT", -Window.PICK_PAD, y)
+    row.hl = Paint(row, COLOR.hover)
+    row.hl:SetAllPoints()
+    row.hl:Hide()
+    row.mark = Paint(row, COLOR.good, "ARTWORK")
+    row.mark:SetSize(5, 5)
+    row.mark:SetRotation(math.pi / 4)
+    row.mark:SetPoint("LEFT", row, "LEFT", 5, 0)
+    row.name = self:Text(row, 11, COLOR.text, "LEFT")
+    row.name:SetPoint("LEFT", row, "LEFT", 15, 0)
+    row.info = self:Text(row, 10, COLOR.muted, "RIGHT")
+    row.info:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+    row:SetScript("OnEnter", function() row.hl:Show() end)
+    row:SetScript("OnLeave", function() row.hl:Hide() end)
+    row:SetScript("OnClick", function() Window:Browse(row.session) end)
+    picker.rows[i] = row
+    return row
+end
+
+local browseList = {}
+
+function Window.PickInfo(session, live, now)
+    local run = session.kind == "run"
+    local unit
+    if run then unit = session.count == 1 and " pull" or " pulls" else unit = session.count == 1 and " fight" or " fights" end
+    local when = live and "open" or Model.Ago(now - (session.lastAt or now))
+    return when .. "  ·  " .. session.count .. unit
+end
+
+function Window:SetPickRow(row, session, label, info, color, on)
+    row.session = session
+    row.name:SetText(label)
+    row.info:SetText(info)
+    row.mark:SetVertexColor(color[1], color[2], color[3], 1)
+    local text = on and COLOR.white or COLOR.text
+    row.name:SetTextColor(text[1], text[2], text[3])
+    row:SetAlpha(on and 1 or 0.9)
+    row:Show()
+end
+
+function Window:TogglePicker()
+    local picker = self.picker or self:BuildPicker()
+    if picker:IsShown() then
+        picker:Hide()
+        return false
+    end
+    local Kit = SoundAlerter.DamageMeterKit
+    local list = Model.Browse(self.meter:Store(), browseList)
+    local now = time()
+    self:SetPickRow(self:PickerRow(1), nil, "Where I am", self.meter:InCombat() and "live" or "follows you", COLOR.good, self.pinned == nil)
+    for i, entry in ipairs(list) do
+        local session = entry.session
+        local label = Kit.KindText(session.kind, session.name)
+        if not entry.live then label = label .. "  |cff7a8496saved|r" end
+        self:SetPickRow(self:PickerRow(i + 1), session, label, Window.PickInfo(session, entry.live, now), Kit.KIND_COLOR[session.kind] or COLOR.good, self.pinned == session)
+    end
+    for i = #list + 2, #picker.rows do picker.rows[i]:Hide() end
+    picker:SetHeight(Window.PICK_PAD * 2 + (#list + 1) * Window.PICK_ROW)
+    if self.ppu then self:Fonts() end
+    picker:Show()
+    return true
+end
+
+function Window:Browse(session)
+    self.pinned = session
+    self.pick, self.memberPick = nil, nil
+    if self.picker then self.picker:Hide() end
+    self:Refresh()
 end
 
 function Window:SetAccent(r, g, b)
@@ -629,6 +780,10 @@ function Window:BuildDam(body, width)
     pane.hitNote:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, hy - 33)
     pane.hitNote:SetWidth(left)
     pane.hitNote:SetWordWrap(true)
+    pane.kickNote = self:Text(pane, 10, COLOR.muted, "LEFT")
+    pane.kickNote:SetPoint("TOPLEFT", pane.hitNote, "BOTTOMLEFT", 0, -4)
+    pane.kickNote:SetPoint("TOPRIGHT", pane.hitNote, "BOTTOMRIGHT", 0, -4)
+    pane.kickNote:SetWordWrap(true)
     pane.detailTitle = self:Text(pane, 11, COLOR.text, "LEFT")
     pane.detailTitle:SetPoint("TOPLEFT", pane, "TOPLEFT", rx, 0)
     pane.detailTitle:SetWidth(right)
@@ -813,6 +968,7 @@ Window.BUILDERS = {
     DEF = function(window, body, width) return window:BuildDef(body, width) end,
     PARTY = function(window, body, width) return window:BuildParty(body, width) end,
     GRAPH = function(window, body, width) return SoundAlerter.DamageMeterGraph.Build(window, body, width) end,
+    GOLD = function(window, body, width) return SoundAlerter.DamageMeterGold.Build(window, body, width) end,
     ["?"] = function(window, body, width) return window:BuildHelp(body, width) end,
 }
 
@@ -842,11 +998,16 @@ function Window:Fonts()
 end
 
 function Window.ActiveFormIcon()
-    if not (GetNumShapeshiftForms and GetShapeshiftFormInfo) then return nil end
+    if not (GetNumShapeshiftForms and GetShapeshiftFormInfo and C_Spell and C_Spell.GetSpellTexture) then return nil end
     local count = Plain(GetNumShapeshiftForms()) or 0
     for i = 1, count do
-        local texture, active = GetShapeshiftFormInfo(i)
-        if Plain(active) == true then return Plain(texture) end
+        local _, active, _, spellID = GetShapeshiftFormInfo(i)
+        if Plain(active) == true then
+            spellID = Plain(spellID)
+            if type(spellID) ~= "number" then return nil end
+            local ok, texture = pcall(C_Spell.GetSpellTexture, spellID)
+            return ok and Plain(texture) or nil
+        end
     end
     return nil
 end
@@ -906,6 +1067,8 @@ end
 function Window:OnHidden()
     self.frame:UnregisterEvent("UPDATE_SHAPESHIFT_FORM")
     self.meter:Unsubscribe("window")
+    self.pinned = nil
+    if self.picker then self.picker:Hide() end
     self.confirmToken = (self.confirmToken or 0) + 1
     self.confirming = false
     self.newButton.label:SetText("New session")
@@ -937,13 +1100,19 @@ end
 
 function Window:Session()
     local meter = self.meter
-    local session = meter:CurrentSession()
+    local store = meter:Store()
+    local session = self.pinned
+    if session and not Model.Holds(store, session) then
+        session = nil
+        self.pinned = nil
+    end
+    session = session or meter:CurrentSession()
     if session then Model.Complete(session) end
-    return session, meter:Store()
+    return session, store
 end
 
 function Window:Refresh()
-    if self.meter:InCombat() then
+    if self.meter:InCombat() and not self.pinned and self.tab ~= "GOLD" then
         self:OnLive(nil)
     else
         self:Render()
@@ -951,11 +1120,19 @@ function Window:Refresh()
 end
 
 function Window:OnMeter(reason, data)
+    if self.pinned and (reason == "live" or reason == "start" or reason == "kick") then
+        Window.iconRefused = nil
+        return
+    end
     if reason == "live" then
         self:OnLive(data)
     elseif reason == "start" then
         Window.iconRefused = nil
         self:OnLive(nil)
+    elseif reason == "kick" then
+        if self.tab == "DAM" and self.meter:InCombat() and self:IsOpen() then self.panes.DAM.kickNote:SetText(Window.KicksText(self.meter:Counts().kicks)) end
+    elseif reason == "gold" then
+        if self.tab == "GOLD" then self:Render() end
     elseif reason == "end" or reason == "saved" then
         if self.tab == "?" and self:IsOpen() then self:RenderHelp(self:Session()) end
     elseif reason == "fold" then
@@ -1031,9 +1208,10 @@ function Window:Render()
     if not self.counting then SoundAlerter.DamageMeterKit.CountStop(self.counter) end
     local session, store = self:Session()
     self.session = session
-    local has = session ~= nil and session.count > 0
+    local gold = self.tab == "GOLD"
+    local has = gold or (session ~= nil and session.count > 0)
     local help = self.tab == "?"
-    self:SetTitle(has and session or nil)
+    self:SetTitle(Model.HasContent(session) and session or nil)
     self.empty:SetShown(not has and not help)
     for name, pane in pairs(self.panes) do pane:SetShown((has or help) and name == self.tab) end
     if help then self:RenderHelp(session) end
@@ -1046,7 +1224,7 @@ function Window:Render()
         end
         return
     end
-    local heroes = Model.Heroes(self.tab, session, store)
+    local heroes = gold and SoundAlerter.DamageMeterGold.Heroes(self.panes.GOLD, session) or Model.Heroes(self.tab, session, store)
     for i, card in ipairs(self.heroes) do self:SetHero(card, heroes[i]) end
     if self.tab == "DEF" then
         self:RenderDef(session)
@@ -1054,6 +1232,8 @@ function Window:Render()
         self:RenderParty(session)
     elseif self.tab == "GRAPH" then
         SoundAlerter.DamageMeterGraph.Render(self.panes.GRAPH, session, store)
+    elseif gold then
+        SoundAlerter.DamageMeterGold.Render(self.panes.GOLD, session)
     elseif not help then
         self:RenderDam(session, store)
     end
@@ -1103,6 +1283,7 @@ function Window:RenderDam(session, store)
     pane.hitSub:SetText(Plain(IsInGroup and IsInGroup()) and "solo only" or "")
     Window.SetSegments(pane.hits, session.hits)
     pane.hitNote:SetText(Window.CountsText(session.hits))
+    pane.kickNote:SetText(Window.KicksText(session.kicks, Model.OwnInterrupts(session)))
 end
 
 function Window:RenderDef(session)
@@ -1169,7 +1350,7 @@ function Window:OnLive(dirty)
         for name, pane in pairs(self.panes) do pane:SetShown(name == self.tab) end
     end
     local T = Enum.DamageMeterType
-    if self.tab == "GRAPH" then return end
+    if self.tab == "GRAPH" or self.tab == "GOLD" then return end
     if self.tab == "?" then
         if full then self:RenderHelp(self:Session()) end
         return
@@ -1222,6 +1403,7 @@ function Window:OnLive(dirty)
     heroes[3].value:SetText(crit and Percent(crit) or "-")
     Window.SetSegments(pane.hits, counts.hits)
     pane.hitNote:SetText(Window.CountsText(counts.hits))
+    if full then pane.kickNote:SetText(Window.KicksText(counts.kicks)) end
 end
 
 function Window:BuildParty(body, width)
@@ -1366,7 +1548,7 @@ function Window:RenderParty(session)
     if picked then
         local label = self:StatInfo()
         pane.detailTitle:SetText(picked.name .. ": " .. string.lower(label))
-        local spells = self.meter:MemberSpells(picked, stat)
+        local spells = self.meter:MemberSpells(picked, stat, session)
         local rows, sum = Model.Ranked(spells or {}, Window.DETAIL_ROWS, {})
         self:SetRows(pane.detailRows, rows, sum)
         pane.detailNote:SetShown(spells == nil)
@@ -1421,7 +1603,7 @@ function Window:PostClick()
     local field = "damage"
     if self.tab == "PARTY" then field = self.stat elseif self.tab == "DEF" then field = "healing" end
     local label = field == "taken" and "damage taken" or field
-    local result = self.meter:PostTop(field, label)
+    local result = self.meter:PostTop(field, label, self.session)
     local text = self.postButton.label
     text:SetText(Window.POSTED[result] or "Post top 5")
     self.postToken = (self.postToken or 0) + 1

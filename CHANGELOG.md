@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.4.02
+
+## Trackable mischief
+
+### New
+
+Global sightings
+- The class icons of global sightings on the minimap and the world map now take clicks. Left-click a minimap icon to open the world map on that zone, Shift-click to set a waypoint with the game's arrow on the enemy's last spot, Ctrl-click to watch or unwatch them, and right-click for the actions menu.
+- The actions menu offers Watch, Set waypoint, Tell group, Find in Enemy Finder, Hide for 15 min and Copy name. Tell group posts one line to your battleground, raid or party chat with the enemy's level, class, spot and how long ago they were seen. An icon that stands for several enemies lists each of them, newest first, up to ten.
+- Hide for 15 min silences one enemy completely: no icon, toast, voice or watchlist alert, even when they come close. It ends by itself, and Show hidden enemies in the same menu brings everyone back at once.
+- The icon tooltip lists the clicks and says when the enemy is on your watchlist.
+
+![Global sightings: clicks, the actions menu and Hide for 15 min](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/sightings-actions.png)
+
+Damage meter graph
+- The Session view has a Party button when you fought in a group: one DPS line per member in class colour, yours thicker, for you and the four biggest damage dealers. Hover a fight to read each member's DPS.
+- The Pulls view stacks Damage, Healing or Damage taken per member, so a healer is no longer an empty slice.
+- Hover a pull to see each member's total, per-second rate and share of the pull, plus deaths.
+
+Damage meter
+- A new GOLD tab shows where your gold came from: loot coins, quest rewards, other income, and the vendor value of the items you looted, split into grey, white, and green or better. Spent is one total, and Net is coins, quests and other income minus what you spent; item value sits beside it, since you may keep the items.
+- The GOLD tab has Session, Today and Week buttons, gold per hour from the time you were logged in, your top items and quests, and the zones that paid best. Hover any row for the details.
+- Click the session name at the top of the window to view another session: the one where you are, a dungeon run you just left, or a saved one. While you look at another session, fights do not replace it.
+- DAM lists your kicks under the hit table, with the spells they stopped: "Kicks 4: Frostbolt 2, Greater Heal 1, other 1". They come from SoundAlerter's own interrupt detection, so they count solo and in world PvP, not only in groups. In combat the line updates the moment a kick lands, and in a group the game's own count is used when it is higher.
+- The last 5 dungeon runs and the last 3 world and world PvP sessions keep their full detail when they end, so DAM, DEF, PARTY, GRAPH and GOLD still show them later.
+
+![Damage Meter: the GOLD tab, kicks on DAM and full spell details on hover](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/meter-gold-kicks.png)
+
+### Improved
+
+Damage meter
+- Hovering an ability on the DAM and DEF tabs, or in a member's spells on PARTY, now shows the same details as the Spell Finder below the meter numbers: spell ID, rank, cast time, range, icon ID, active or passive, known, cost, charges and the spell's description.
+- Each fight keeps the five members who did the most damage, instead of the first five the game listed. World and PvP fights in a group now keep their members too, not only dungeon pulls.
+
+Lethal skull
+- Finishers such as Rip and Rupture are judged by the combo points you spent, from the matching tooltip line and from what each combo point count really dealt in past fights.
+- Bleeds on players and bleeds on creatures are learned apart, so player damage reductions no longer make the skull show early in PvP.
+- Remaining damage is counted tick by tick, so the skull no longer shows up to one tick late.
+- A fight where you changed target while a bleed was still running no longer teaches a rate, because the bleed kept dealing damage out of sight. Learning starts from the tooltip rate, so one lucky fight cannot swing it, and the tooltip is read again after a fight or a gear change. Rates learned before this version start over once.
+
+### Fixed
+
+Voice alerts
+- Many spells only alerted at one rank, often rank 1, so the rank players actually use stayed silent. Every rank is now listed for Drain Mana, Mana Burn, Greater Heal, Pyroblast, Aimed Shot, Tranquility, Mana Tide Totem, Starfire, Ancestral Spirit, Blessing of Sacrifice, Nature's Grasp, Entangling Roots (and its ending), Fear, Psychic Scream, Howl of Terror, Death Coil, Hammer of Justice, Scare Beast, Stealth, Vanish and Freezing Trap, plus Healing Wave rank 1.
+- Divine Shield and Divine Protection ending now announce at rank 2, and Blessing of Protection ending at every rank, matching when they start.
+- Starfall, Shadowfiend, Frozen Orb, Icy Veins and Combustion now also alert on Forever's own versions of the spells, and the newer Forever ranks of Holy Shield, Mana Tide Totem and Sniper Shot alert too.
+
+![Voice alerts: every rank now speaks](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/voice-ranks.png)
+
+Interrupt alerts
+- The minimum cast time for interrupt alerts no longer hides the kick itself: a short cast you kick stays silent as before, but still counts on the Damage Meter.
+
+Damage meter
+- The Pulls view scaled to your own damage, so a party's stack could rise above the graph. It now scales to the whole stack.
+- Boss names written over the Pulls view piled on top of each other. A boss pull now has a small gold diamond and a death a red dot; hover the pull for the names. Graph scales use round steps with short labels such as 10k, 20k, 30k.
+- In a long dungeon run the last pulls of the Pulls view showed no column, only their boss mark, because the graph ran out of slices. Every pull now gets a column: pulls are split by member while there is room, and the rest show one solid column with the same total.
+- Deaths could show as zero after you died, because they were read from an amount the game's death list does not reliably fill. Your deaths now come from the game's own death event, and each death in the list counts as one for party members.
+- The druid portrait in the Damage Meter window showed a glowing white orb while you were in a form, because the game hands out that glow as the icon of the active form. It now shows the form's own icon, and your class crest outside a form.
+- A member's spell details could come from the wrong fight after a relog or a meter reset, because the game numbers its fights again from the start. Details now show only while the game still holds that session's fights.
+
 ## 0.4.01
 
 ## Your damage, your records

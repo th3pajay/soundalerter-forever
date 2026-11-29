@@ -423,7 +423,15 @@ local Tracker = {}
 Tracker.__index = Tracker
 
 function SA_Interrupt.New()
-    return setmetatable({ castSpell = {}, castAt = {}, pending = {} }, Tracker)
+    return setmetatable({ castSpell = {}, castAt = {}, pending = {}, watchers = {} }, Tracker)
+end
+
+function Tracker:Watch(key, fn)
+    self.watchers[key] = fn
+end
+
+function Tracker:Watched()
+    return next(self.watchers) ~= nil
 end
 
 function Tracker:CastStarted(unit, spellID, now)
@@ -440,6 +448,11 @@ local function Announce(kind, name, ability, spell, hidden, unit)
     return { kind = kind, name = name, ability = ability, spell = spell, hidden = hidden, unit = unit }
 end
 
+local function Landed(self, announcement)
+    for _, fn in pairs(self.watchers) do fn(announcement.spell, announcement.ability) end
+    return announcement
+end
+
 function Tracker:Cast(who, spellID, now, name)
     if not SA_Interrupt.IsInterrupt(spellID) then return nil end
     if who == "enemy" then
@@ -449,7 +462,9 @@ function Tracker:Cast(who, spellID, now, name)
     local pending = self.pending
     if self.waiting and now - pending.at <= WINDOW then
         self.waiting, self.mineAt = false, nil
-        return Announce("enemy", pending.name, spellID, pending.spell, pending.hidden, pending.unit)
+        local announcement = Landed(self, Announce("enemy", pending.name, spellID, pending.spell, pending.hidden, pending.unit))
+        if pending.quiet then return nil end
+        return announcement
     end
     self.mineSpell, self.mineAt = spellID, now
     return nil
@@ -471,7 +486,7 @@ function Tracker:Interrupted(facts, now, settings)
     if now == self.lastAt then return nil, spell, "same frame" end
     if not facts.isEnemy then return nil, spell, "not an enemy" end
     self.lastAt = now
-    if not PassesMinCast(settings.interruptMinCast, self.castAt[unit], now) then return nil, spell, "min cast" end
+    local quiet = not PassesMinCast(settings.interruptMinCast, self.castAt[unit], now)
     local byPlayer = facts.byPlayer
     if byPlayer == false then return nil, spell, "someone else" end
     local name = EnemyName(facts.name, unit)
@@ -479,10 +494,12 @@ function Tracker:Interrupted(facts, now, settings)
     if byPlayer or live then
         local ability = live and self.mineSpell or nil
         self.waiting, self.mineAt = false, nil
-        return Announce("enemy", name, ability, spell, facts.hidden, unit), spell
+        local announcement = Landed(self, Announce("enemy", name, ability, spell, facts.hidden, unit))
+        if quiet then return nil, spell, "min cast" end
+        return announcement, spell
     end
     local pending = self.pending
-    pending.name, pending.spell, pending.hidden, pending.unit, pending.at = name, spell, facts.hidden, unit, now
+    pending.name, pending.spell, pending.hidden, pending.unit, pending.at, pending.quiet = name, spell, facts.hidden, unit, now, quiet
     self.waiting = true
     return nil, spell, "waiting"
 end
