@@ -1,1 +1,1 @@
-SA_ReleaseStamp = { release = 10, token = "129583f8183fb6839900f9bdbba11e99" }
+SA_ReleaseStamp = { release = 11, token = "f3ce7ded2f7cba23fefbbbdac58b7caf" }
