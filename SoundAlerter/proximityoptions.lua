@@ -11,6 +11,8 @@ local BANDS = {
 local GLOBAL_QUALITIES = {
     { "low", "Low" }, { "normal", "Normal" }, { "high", "High" },
 }
+local GLOBAL_LIFETIMES = {}
+for _, minutes in ipairs(SA_GlobalSight.LIFETIMES) do GLOBAL_LIFETIMES[#GLOBAL_LIFETIMES + 1] = { minutes, minutes .. " min" } end
 local PANEL_MODES = {
     { "strip", "Strip (hover to open)" }, { "full", "Always open" }, { "off", "Off" },
 }
@@ -49,7 +51,10 @@ end
 local function testToast()
     local active = toasts()
     if not active then return end
-    active:ShowToast("TestEnemy", SAMPLE_CLASS, "Close", nil, 60, nil, nil, 3, "Ashwhisper")
+    local sighting = active:Sighting()
+    sighting.name, sighting.second, sighting.class, sighting.level = "TestEnemy", "Ashwhisper", SAMPLE_CLASS, 60
+    sighting.band, sighting.nearby = "Close", 3
+    active:ShowToast(sighting)
     if active:GetSettings().voice ~= false then speakSample() end
 end
 
@@ -182,6 +187,7 @@ function SoundAlerter:BuildProximityOptions()
             Page.Visible(SA_Messaging.Supported, Page.Playable(Page.Toggle("p.shareAlertsReceive", "Hear alerts from your group", "Alert you for enemies your group members report, with a soft two-note tone instead of the class voice so you can tell them from your own sightings. Watched players only alert when they are on your own watchlist. Your own alert switches, zones and quiet rules still apply, and the distance limit treats them like enemies your group targets. Off by default.", false, "Party sharing"), voicePlayer("sharedintel.mp3"))),
             Page.Visible(SA_Messaging.Supported, Page.Toggle("p.globalSightings", "Global sightings", "Share the enemy players you see in the open world with every SoundAlerter user of your faction on your realm, and collect theirs. Shares your rough location (a map square, never your exact position). Also shares which alert spells you saw and in which zone type, without counts, for the Global tab under Statistics. No sounds or toasts. On by default. Turn it off to stop sharing and collecting.", false, "Global sightings")),
             Page.When("p.globalSightings", Page.Select("p.globalQuality", "World map detail", "How much the world map overlay draws. Low redraws every 3 s, shows at most 50 enemies, fades in steps and hides markers while you zoom or pan. Normal redraws every second with up to 150 enemies. High shows every enemy, pulses fresh sightings and adds detail to tooltips and zone badges.", GLOBAL_QUALITIES, true, "Global sightings")),
+            Page.When("p.globalSightings", Page.Select("p.globalLifetime", "Icon lifetime", "How long an enemy stays on your world map, minimap and in the Enemy Finder after the last report. Every new report starts the time again. Markers are full strength for the first 2 minutes, then fade until the time runs out. Only changes what you see, not what you share.", GLOBAL_LIFETIMES, false, "Global sightings")),
             Page.When("p.globalSightings", Page.Select("p.globalPanelZone", "Zone panel", "The stats card on the world map when you are zoomed into a zone: enemies in the last 5 minutes, nearest, watchers, class mix and the groups seen. Strip is a slim bar that opens while you hover it (click its title to keep it open), Always open keeps the card out, Off hides it.", PANEL_MODES, false, "Global sightings")),
             Page.When("p.globalSightings", Page.Select("p.globalPanelWorld", "World panel", "The same card when the map is zoomed out to a continent or the world: total enemies and trend, zones reporting, watchers, class mix and the busiest zones. Hover a zone row to highlight its ring on the map.", PANEL_MODES, false, "Global sightings")),
             Page.When("p.globalSightings", Page.Toggle("p.globalMapMarkers", "Show enemies on the world map", "Class-coloured markers on the world map for every shared sighting in the zone you view, and class rings per zone when zoomed out to a continent. The zone and world panels work without them. Off by default.", false, "Global sightings")),

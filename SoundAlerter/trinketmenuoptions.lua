@@ -203,9 +203,9 @@ function SoundAlerter:BuildTrinketMenuOptions()
         lock = {
             key = "locked",
             hint = "Unlocked: drag the bar. Moving waits until combat ends.",
-            reset = function()
+            screen = function()
                 local active = menu()
-                if active then active:ResetPosition() end
+                return active and active.screen
             end,
         },
         rows = rows,

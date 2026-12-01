@@ -91,7 +91,7 @@ end
 
 local CORE_SETTINGS = {
 	"hiddenSpells", "scoreboardClassFallback", "showTotemPlates", "overrideNameplateRange", "nameplateRange",
-	"shareAlertsSend", "shareAlertsReceive", "globalSightings", "globalQuality", "globalPanelZone",
+	"shareAlertsSend", "shareAlertsReceive", "globalSightings", "globalQuality", "globalLifetime", "globalPanelZone",
 	"globalPanelWorld", "globalMinimap", "globalMapMarkers", "updateNotice", "chatalerts", "all",
 	"welcomeLine", "flatWindow", "menuAnimations", "spelldebug",
 	"stealthAnyEnemy", "stealthOnSight", "stealthKeepWatch", "stealthWatchBand", "stealthWatchGap",
@@ -110,6 +110,7 @@ local CORE_APPLY = {
 	shareAlertsReceive = "UpdatePartyShare",
 	globalSightings = "UpdateGlobalSight",
 	globalQuality = "UpdateGlobalSight",
+	globalLifetime = "UpdateGlobalSight",
 	globalPanelZone = "UpdateGlobalMap",
 	globalPanelWorld = "UpdateGlobalMap",
 	globalMinimap = "UpdateGlobalMap",

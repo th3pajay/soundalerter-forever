@@ -873,13 +873,6 @@ local function OnStrip(reason, changed)
     end
 end
 
-function DamageMeter:ResetPosition()
-    local db = self.db
-    if not db then return end
-    db.PositionX, db.PositionY = 0, -230
-    self:Apply("PositionY")
-end
-
 function DamageMeter:Apply(changedKey)
     local db = self.db
     if not db then return end

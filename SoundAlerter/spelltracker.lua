@@ -164,6 +164,7 @@ function SpellTracker:CreateIconFrames()
 
     self.container = container
     self.frames = iconFrames
+    self.screen = self.addon.BarUtils:Anchors(function() SpellTracker:ClearIconPositions() end)
 
     for i = 1, ICON_POOL_SIZE do
         local icon = self:CreateIcon(i)
@@ -430,28 +431,36 @@ function SpellTracker:RefreshBorder(trackerIndex, now)
 end
 
 function SpellTracker:SetupIconDragging(frame)
-    self.addon.BarUtils:MakeDraggable(frame, self.db, function()
-        if frame.trackerIndex then
-            SpellTracker:SaveIconPosition(frame.trackerIndex)
-        end
-    end, false)
+    local function config()
+        local db, index = SpellTracker.db, frame.trackerIndex
+        return db and index and db.icons[index]
+    end
+    frame.anchor = self.screen:Add(frame, {
+        name = "",
+        auto = true,
+        held = function() return frame.onPlate end,
+        store = {
+            read = function()
+                local icon = config()
+                if icon then return icon.posX, icon.posY end
+            end,
+            write = function(x, y)
+                local icon = config()
+                if icon then icon.posX, icon.posY = x, y end
+            end,
+        },
+        onMoved = function() frame.lastPosition = nil end,
+    })
 end
 
-function SpellTracker:SaveIconPosition(trackerIndex)
-    local frame = iconFrames[trackerIndex]
-    if not frame then return end
-
-    local x, y = frame:GetCenter()
-    if not x or not y then return end
-
-    local config = self.db.icons[trackerIndex]
-    if not config then return end
-
-    local screenWidth, screenHeight = UIParent:GetSize()
-    config.posX = x - (screenWidth / 2)
-    config.posY = y - (screenHeight / 2)
-
-    frame.lastPosition = nil
+function SpellTracker:ClearIconPositions()
+    for i = 1, #self.db.icons do
+        local config = self.db.icons[i]
+        config.posX, config.posY = nil, nil
+        local frame = iconFrames[i]
+        if frame then frame.lastPosition = nil end
+    end
+    self:RestoreIconStates()
 end
 
 function SpellTracker:CreateIcon(index)
@@ -1307,7 +1316,6 @@ function SpellTracker:RestoreIcon(i)
         return
     end
 
-    frame:EnableMouse(not self.db.locked and not frame.onPlate)
     frame.trackerIndex = i
     frame.spellID = config.spellID
 
@@ -1571,6 +1579,7 @@ function SpellTracker:Reload()
     if char then char.lethalRates = nil end
 
     self:MigrateIconSettings()
+    self.screen:SetLocked(self.db.locked, true)
     self:UpdateContainerVisibility()
     self:RestoreIconStates()
     self:RebuildTrackingLookups()
@@ -1634,27 +1643,10 @@ function SpellTracker:SetIconSetting(index, key, value)
     end
 end
 
-function SpellTracker:ResetPositions()
-    if not self.db then return end
-    for i = 1, #self.db.icons do
-        local config = self.db.icons[i]
-        config.posX, config.posY = nil, nil
-        local frame = iconFrames[i]
-        if frame then frame.lastPosition = nil end
-    end
-    self:RestoreIconStates()
-end
-
 function SpellTracker:SetLocked(locked)
     if not self.db then return end
     self.db.locked = locked
-
-    for i = 1, ICON_POOL_SIZE do
-        local frame = iconFrames[i]
-        if frame and not frame.onPlate then
-            frame:EnableMouse(not locked)
-        end
-    end
+    self.screen:SetLocked(locked, true)
     self:RestoreIconStates()
 end
 

@@ -9,17 +9,6 @@ BarUtils.BACKDROP_TEXTURES = {
 	DialogBox = "Interface\\DialogFrame\\UI-DialogBox-Background",
 }
 
-function BarUtils:SavePosition(frame, db, prefix)
-	if not frame or not db or not prefix then return end
-
-	local x, y = frame:GetCenter()
-	if not x or not y then return end
-
-	local screenWidth, screenHeight = UIParent:GetSize()
-	db[prefix .. "PositionX"] = x - (screenWidth / 2)
-	db[prefix .. "PositionY"] = y - (screenHeight / 2)
-end
-
 BarUtils.CRISP_FONT = "Fonts\\ARIALN.TTF"
 BarUtils.CRISP_MIN_PX = 8
 
@@ -47,51 +36,203 @@ function BarUtils:Snap(value, frame)
 	return math.floor(value * ppu + 0.5) / ppu
 end
 
-function BarUtils:LoadPosition(frame, db, prefix, defaultX, defaultY)
-	if not frame or not db or not prefix then return end
+function BarUtils.Keys(source, prefix)
+	local keyX, keyY = prefix .. "PositionX", prefix .. "PositionY"
+	return {
+		read = function()
+			local settings = source()
+			if not settings then return nil end
+			return settings[keyX], settings[keyY]
+		end,
+		write = function(x, y)
+			local settings = source()
+			if settings then settings[keyX], settings[keyY] = x, y end
+		end,
+	}
+end
 
+function BarUtils:Offset(frame)
+	local x, y = frame:GetCenter()
+	if not x or not y then return nil end
 	local screenWidth, screenHeight = UIParent:GetSize()
-	local x = (db[prefix .. "PositionX"] or defaultX or 0) + (screenWidth / 2)
-	local y = (db[prefix .. "PositionY"] or defaultY or 0) + (screenHeight / 2)
+	return x - screenWidth / 2, y - screenHeight / 2
+end
 
+function BarUtils:Place(frame, x, y, last)
+	local screenWidth, screenHeight = UIParent:GetSize()
 	local width, height = frame:GetSize()
-	x = self:Snap(x - width / 2, frame) + width / 2
-	y = self:Snap(y - height / 2, frame) + height / 2
-
+	local ppu = self:PixelsPerUnit(frame)
+	local px = math.floor((x + screenWidth / 2 - width / 2) * ppu + 0.5) / ppu + width / 2
+	local py = math.floor((y + screenHeight / 2 - height / 2) * ppu + 0.5) / ppu + height / 2
+	if last and last.px == px and last.py == py then return false end
+	if last then last.px, last.py = px, py end
 	frame:ClearAllPoints()
-	frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
+	frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", px, py)
+	return true
 end
 
-function BarUtils:MakeDraggable(frame, db, onStopCallback, enableMouseByDefault)
-	if not frame or not db then return end
+local ANCHOR_STRATA = "TOOLTIP"
+local PLATE_ALPHA = 0.25
+local PLATE_GREY = { 0.7, 0.7, 0.7 }
 
+local Anchor = {}
+Anchor.__index = Anchor
+local Group = {}
+Group.__index = Group
+
+local waiting, waiter, dragging = {}, nil, nil
+
+local function plateDragStop(plate)
+	local anchor = plate.anchor
+	if not anchor.moving then return end
+	anchor.moving = false
+	dragging = nil
+	waiter:UnregisterEvent("PLAYER_REGEN_DISABLED")
+	anchor.frame:StopMovingOrSizing()
+	anchor:Save()
+end
+
+local function onWaiterEvent(_, event)
+	if event == "PLAYER_REGEN_DISABLED" then
+		if dragging then plateDragStop(dragging.plate) end
+		return
+	end
+	waiter:UnregisterEvent("PLAYER_REGEN_ENABLED")
+	for anchor in pairs(waiting) do
+		waiting[anchor] = nil
+		anchor:Place()
+	end
+end
+
+local function ensureWaiter()
+	if waiter then return waiter end
+	waiter = CreateFrame("Frame")
+	waiter:SetScript("OnEvent", onWaiterEvent)
+	return waiter
+end
+
+local function plateDragStart(plate)
+	local anchor = plate.anchor
+	if InCombatLockdown() or not anchor.group.unlocked or (anchor.held and anchor.held()) then return end
+	anchor.moving = true
+	dragging = anchor
+	ensureWaiter():RegisterEvent("PLAYER_REGEN_DISABLED")
+	anchor.frame:StartMoving()
+end
+
+local function showPlate(anchor, on)
+	local plate = anchor.plate
+	if not on then
+		if plate then plate:Hide() end
+		return
+	end
+	if not plate then
+		plate = CreateFrame("Frame", nil, anchor.frame)
+		plate:SetAllPoints(anchor.frame)
+		plate:SetFrameStrata(ANCHOR_STRATA)
+		plate:EnableMouse(true)
+		plate:RegisterForDrag("LeftButton")
+		plate:SetScript("OnDragStart", plateDragStart)
+		plate:SetScript("OnDragStop", plateDragStop)
+		plate.anchor = anchor
+		local tint = anchor.tint or PLATE_GREY
+		local fill = plate:CreateTexture(nil, "BACKGROUND")
+		fill:SetAllPoints(plate)
+		fill:SetColorTexture(tint[1], tint[2], tint[3], PLATE_ALPHA)
+		local label = plate:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		label:SetPoint("BOTTOM", plate, "TOP", 0, 2)
+		label:SetText(anchor.name)
+		anchor.plate = plate
+	end
+	plate:Show()
+end
+
+function Anchor:Place()
+	local frame = self.frame
+	local x, y = self.store.read()
+	if x == nil or y == nil then
+		if self.auto then return end
+		x, y = self.x, self.y
+	end
+	if InCombatLockdown() and frame:IsProtected() then
+		waiting[self] = true
+		ensureWaiter():RegisterEvent("PLAYER_REGEN_ENABLED")
+		return
+	end
+	BarUtils:Place(frame, x, y, self.last)
+end
+
+function Anchor:Save()
+	local x, y = BarUtils:Offset(self.frame)
+	if not x then return end
+	self.store.write(x, y)
+	self.last.px = nil
+	self:Place()
+	if self.onMoved then self.onMoved(self) end
+end
+
+function Anchor:Reset(quiet)
+	if self.auto then
+		self.store.write(nil, nil)
+	else
+		self.store.write(self.x, self.y)
+	end
+	self.last.px = nil
+	self:Place()
+	if self.onMoved and not quiet then self.onMoved(self) end
+end
+
+function BarUtils:Anchors(onReset)
+	return setmetatable({ list = {}, unlocked = false, onReset = onReset }, Group)
+end
+
+function Group:Add(frame, spec)
 	frame:SetMovable(true)
-	frame:EnableMouse(enableMouseByDefault == nil or enableMouseByDefault)
-	frame:RegisterForDrag("LeftButton")
-
-	frame:SetScript("OnDragStart", function(self)
-		if not db.locked then
-			self:StartMoving()
-		end
-	end)
-
-	frame:SetScript("OnDragStop", function(self)
-		self:StopMovingOrSizing()
-		if onStopCallback then
-			onStopCallback()
-		end
-	end)
+	frame:SetClampedToScreen(true)
+	local anchor = setmetatable({
+		frame = frame, group = self, name = spec.name, tint = spec.tint, store = spec.store,
+		x = spec.x or 0, y = spec.y or 0, auto = spec.auto, held = spec.held, onMoved = spec.onMoved, last = {},
+	}, Anchor)
+	local list = self.list
+	list[#list + 1] = anchor
+	if self.unlocked then showPlate(anchor, true) end
+	return anchor
 end
 
-function BarUtils:CreateContainerFrame(name, width, height, defaultY, db, onDragStop, enableMouseByDefault)
+function Group:Remove(anchor)
+	local list = self.list
+	for index = #list, 1, -1 do
+		if list[index] == anchor then table.remove(list, index) end
+	end
+	waiting[anchor] = nil
+	showPlate(anchor, false)
+end
+
+function Group:SetLocked(locked, shown)
+	local unlocked = not locked and shown ~= false
+	if self.unlocked == unlocked then return end
+	self.unlocked = unlocked
+	local list = self.list
+	for index = 1, #list do showPlate(list[index], unlocked) end
+end
+
+function Group:Place()
+	local list = self.list
+	for index = 1, #list do list[index]:Place() end
+end
+
+function Group:Reset()
+	local list, quiet = self.list, self.onReset ~= nil
+	for index = 1, #list do list[index]:Reset(quiet) end
+	if quiet then self.onReset() end
+end
+
+function BarUtils:CreateContainerFrame(name, width, height, defaultY)
 	local frame = CreateFrame("Frame", name, UIParent)
 	frame:SetSize(width, height)
 	frame:SetFrameStrata("MEDIUM")
 	frame:SetFrameLevel(10)
 	frame:SetPoint("CENTER", UIParent, "CENTER", 0, defaultY)
-
-	self:MakeDraggable(frame, db, onDragStop, enableMouseByDefault)
-
 	return frame
 end
 
@@ -130,23 +271,6 @@ function BarUtils:CreateBackdrop(frame, r, g, b, a, bgFile, bgR, bgG, bgB, bgA, 
 
 	if bgFile then
 		frame:SetBackdropColor(bgR or 0, bgG or 0, bgB or 0, bgA or 0.8)
-	end
-end
-
-function BarUtils:SetLocked(frame, locked)
-	if not frame then return end
-
-	frame:EnableMouse(not locked)
-end
-
-function BarUtils:UpdateVisibility(frame, db)
-	if not frame or not db then return end
-
-	if db.enabled then
-		frame:Show()
-		frame:EnableMouse(not db.locked)
-	else
-		frame:Hide()
 	end
 end
 

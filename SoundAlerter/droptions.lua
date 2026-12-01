@@ -174,9 +174,9 @@ function SoundAlerter:BuildDRTrackerOptions()
         lock = {
             key = "locked",
             hint = "Unlocked: drag any row anywhere on screen.",
-            reset = function()
+            screen = function()
                 local active = tracker()
-                if active then active:ResetPositions() end
+                return active and active.screen
             end,
         },
         rows = rows,

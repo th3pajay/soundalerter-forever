@@ -1129,27 +1129,16 @@ do
 
 	function Down:Place()
 		local db, anchor = self.db, self.anchor
-		anchor:ClearAllPoints()
-		anchor:SetPoint("CENTER", UIParent, "CENTER", db.x or 0, db.y or 0)
 		anchor:SetAlpha(db.alpha or 1)
-		local unlocked = not db.locked
-		anchor:EnableMouse(unlocked)
-		anchor.shade:SetShown(unlocked)
 		anchor:SetSize(db.size, db.size)
+		self.screen:SetLocked(db.locked, db.enabled)
+		self.spot:Place()
 		for i = 1, ROW do
 			local holder = self.icons[i].holder
 			holder:ClearAllPoints()
 			holder:SetPoint("CENTER", anchor, "CENTER", db.mode == "row" and (i - 2) * db.size * ROW_GAP or 0, 0)
 			holder:SetShown(i == 1 or db.mode == "row")
 		end
-	end
-
-	function Down:SaveSpot()
-		local x, y = self.anchor:GetCenter()
-		local cx, cy = UIParent:GetCenter()
-		if not (x and y and cx and cy) then return end
-		self.db.x, self.db.y = x - cx, y - cy
-		self:Place()
 	end
 
 	function Down:Mask()
@@ -1193,30 +1182,25 @@ do
 		end
 	end
 
-	function Down:ResetPositions()
-		if not self.db then return end
-		self.db.x, self.db.y = 0, 120
-		self:Place()
-	end
-
 	function Down:Initialize()
 		if self.initialized then return end
 		local anchor = CreateFrame("Frame", "SoundAlerterPulseDown", UIParent)
 		anchor:SetFrameStrata("HIGH")
-		anchor:SetClampedToScreen(true)
-		anchor:SetMovable(true)
-		anchor:RegisterForDrag("LeftButton")
-		anchor:SetScript("OnDragStart", function(frame)
-			if not Down.db.locked then frame:StartMoving() end
-		end)
-		anchor:SetScript("OnDragStop", function(frame)
-			frame:StopMovingOrSizing()
-			Down:SaveSpot()
-		end)
-		anchor.shade = anchor:CreateTexture(nil, "BACKGROUND")
-		anchor.shade:SetAllPoints(anchor)
-		anchor.shade:SetColorTexture(0, 0, 0, 0.35)
-		anchor.shade:Hide()
+		self.screen = SoundAlerter.BarUtils:Anchors()
+		self.spot = self.screen:Add(anchor, {
+			name = "PulseDown",
+			x = 0, y = 120,
+			store = {
+				read = function()
+					local db = Down.db
+					if db then return db.x, db.y end
+				end,
+				write = function(x, y)
+					local db = Down.db
+					if db then db.x, db.y = x, y end
+				end,
+			},
+		})
 		self.anchor = anchor
 		self.icons = {}
 		self.oldest = 0

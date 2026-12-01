@@ -3,7 +3,7 @@ local CastingBars = {}
 local UnitCastingInfo, UnitChannelInfo = SA_COMPAT.UnitCastingInfo, SA_COMPAT.UnitChannelInfo
 local GetTime = GetTime
 local ipairs = ipairs
-local math_floor, math_max, math_min, math_sin, math_pi = math.floor, math.max, math.min, math.sin, math.pi
+local math_floor, math_ceil, math_max, math_min, math_sin, math_pi = math.floor, math.ceil, math.max, math.min, math.sin, math.pi
 local string_format = string.format
 
 local BAR_WIDTH = 280
@@ -12,6 +12,9 @@ local BOUNCE_DURATION = 0.3
 local ICON_GAP = 4
 local TEXT_INSET = 5
 local TOTAL_GAP = 2
+local NAME_GAP = 6
+local LINE_GAP = 2
+local LABEL_WIDTH = 140
 local TOTAL_COLOR = { 0.78, 0.8, 0.85 }
 local TOTAL_FORMATS = { milliseconds = "/ %06.3f", centiseconds = "/ %05.2f" }
 local FRAME_PAD_X = 20
@@ -97,6 +100,7 @@ function CastingBars:Initialize()
 
 	self.bars = {}
 	self.barList = {}
+	self.screen = self.addon.BarUtils:Anchors()
 
 	for _, unit in ipairs(UNIT_ORDER) do
 		self:CreateCastBar(unit, CAST_BAR_UNITS[unit])
@@ -107,21 +111,16 @@ function CastingBars:Initialize()
 	self.initialized = true
 end
 
-function CastingBars:SaveBarPosition(unit)
-	self.addon.BarUtils:SavePosition(self.bars[unit].frame, self.addon.db1.profile.castingBars[unit], "")
-end
-
 function CastingBars:CreateCastBar(unit, config)
 	local BarUtils = self.addon.BarUtils
 
-	local frame = BarUtils:CreateContainerFrame(config.frameName, BAR_WIDTH + FRAME_PAD_X, BAR_HEIGHT + FRAME_PAD_Y, config.defaultY, self.db, function()
-		self:SaveBarPosition(unit)
-	end)
-
-	local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	title:SetPoint("BOTTOM", frame, "TOP", 0, 2)
-	title:SetText(config.titleText)
-	title:SetTextColor(0.8, 0.8, 0.8, 1)
+	local frame = BarUtils:CreateContainerFrame(config.frameName, BAR_WIDTH + FRAME_PAD_X, BAR_HEIGHT + FRAME_PAD_Y, config.defaultY)
+	local defaults = dbDefaults.profile.castingBars[unit] or {}
+	local anchor = self.screen:Add(frame, {
+		name = config.titleText,
+		store = BarUtils.Keys(function() return CastingBars.db and CastingBars.db[unit] end, ""),
+		x = defaults.PositionX or 0, y = defaults.PositionY or config.defaultY,
+	})
 
 	local bar = BarUtils:CreateStatusBarWidget(frame, BAR_WIDTH, BAR_HEIGHT, 0, 1)
 	bar:SetValue(0)
@@ -130,11 +129,10 @@ function CastingBars:CreateCastBar(unit, config)
 		"Interface\\DialogFrame\\UI-DialogBox-Background", 0, 0, 0, 0.8)
 
 	local spellText = BarUtils:CreateFontString(bar)
-	spellText:SetPoint("CENTER", bar, "CENTER", 0, 0)
+	spellText:SetWordWrap(false)
 	spellText:SetText("")
 
 	local timeText = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	timeText:SetPoint("RIGHT", bar, "RIGHT", -TEXT_INSET, 0)
 	timeText:SetText("")
 
 	local totalText = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -163,7 +161,7 @@ function CastingBars:CreateCastBar(unit, config)
 		unit = unit,
 		defaultY = config.defaultY,
 		frame = frame,
-		title = title,
+		anchor = anchor,
 		bar = bar,
 		spellText = spellText,
 		timeText = timeText,
@@ -171,6 +169,8 @@ function CastingBars:CreateCastBar(unit, config)
 		icon = icon,
 		latency = latency,
 		lock = lock,
+		textRegions = { bar = bar, spell = spellText, time = timeText, total = totalText, lock = lock },
+		textSpec = {},
 		casting = false,
 		channeling = false,
 		startTime = 0,
@@ -198,13 +198,123 @@ function CastingBars:CreateCastBar(unit, config)
 	frame:Hide()
 end
 
+local function anchor(plan, index, region, point, target, relative, x, y)
+	local spot = plan[index]
+	if not spot then
+		spot = {}
+		plan[index] = spot
+	end
+	spot[1], spot[2], spot[3], spot[4], spot[5], spot[6] = region, point, target, relative, x, y
+end
+
+function CastingBars.TextLayout(spec, plan)
+	plan = plan or {}
+	local inset, lockSize, fill = spec.inset, spec.lockSize, spec.fill
+	if spec.vertical then
+		plan.nameWidth, plan.nameJustify = LABEL_WIDTH, "LEFT"
+		if fill == "down" then
+			anchor(plan, 1, "time", "BOTTOMLEFT", "bar", "BOTTOMRIGHT", NAME_GAP, 0)
+			anchor(plan, 2, "spell", "BOTTOMLEFT", "time", "TOPLEFT", 0, LINE_GAP)
+			anchor(plan, 4, "lock", "TOP", "bar", "TOP", 0, -inset)
+		else
+			anchor(plan, 1, "spell", "TOPLEFT", "bar", "TOPRIGHT", NAME_GAP, 0)
+			anchor(plan, 2, "time", "TOPLEFT", "spell", "BOTTOMLEFT", 0, -LINE_GAP)
+			anchor(plan, 4, "lock", "BOTTOM", "bar", "BOTTOM", 0, inset)
+		end
+		anchor(plan, 3, "total", "LEFT", "time", "RIGHT", TOTAL_GAP, 0)
+		return plan
+	end
+	local reserved = inset + spec.column + NAME_GAP
+	local slot = spec.lockShown and lockSize + NAME_GAP or 0
+	plan.nameWidth = math_max(1, spec.length - inset - reserved - slot)
+	local lockX = reserved + lockSize * 0.5
+	if fill == "left" then
+		plan.nameJustify = "RIGHT"
+		anchor(plan, 1, "time", "LEFT", "bar", "LEFT", inset, 0)
+		anchor(plan, 2, "total", "LEFT", "time", "RIGHT", TOTAL_GAP, 0)
+		anchor(plan, 3, "lock", "CENTER", "bar", "LEFT", lockX, 0)
+		anchor(plan, 4, "spell", "RIGHT", "bar", "RIGHT", -inset, 0)
+	else
+		plan.nameJustify = "LEFT"
+		anchor(plan, 1, "total", "RIGHT", "bar", "RIGHT", -inset, 0)
+		anchor(plan, 2, "time", "RIGHT", "total", "LEFT", -TOTAL_GAP, 0)
+		anchor(plan, 3, "lock", "CENTER", "bar", "RIGHT", -lockX, 0)
+		anchor(plan, 4, "spell", "LEFT", "bar", "LEFT", inset, 0)
+	end
+	return plan
+end
+
+local function widest(ruler)
+	local best, wide = "0", -1
+	for digit = 0, 9 do
+		local text = tostring(digit)
+		ruler:SetText(text)
+		local width = ruler:GetUnboundedStringWidth()
+		if width > wide then best, wide = text, width end
+	end
+	return best
+end
+
+function CastingBars:TimeColumn(b)
+	local db = self.db
+	local total = db.showTotalTime ~= false
+	local format = db.timeFormat == "centiseconds" and "centiseconds" or "milliseconds"
+	local key = total and format .. "+" or format
+	local columns = self.columns
+	if not columns then
+		columns = {}
+		self.columns = columns
+	end
+	local width = columns[key]
+	if width then return width end
+	local ruler = self.ruler
+	if not ruler then
+		ruler = b.bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		ruler:Hide()
+		self.ruler = ruler
+		self.digit = widest(ruler)
+	end
+	local digit = self.digit
+	local sample = format == "centiseconds" and "00.00" or "00.000"
+	ruler:SetText((sample:gsub("%d", digit)))
+	width = ruler:GetUnboundedStringWidth()
+	if total then
+		ruler:SetText((string_format(TOTAL_FORMATS[format], 0):gsub("%d", digit)))
+		width = width + TOTAL_GAP + ruler:GetUnboundedStringWidth()
+	end
+	ruler:SetText("")
+	width = math_ceil(width)
+	columns[key] = width
+	return width
+end
+
+function CastingBars:LayoutText(b)
+	local spec = b.textSpec
+	if not (spec and spec.inset) then return end
+	spec.column = self:TimeColumn(b)
+	spec.lockShown = self.db.showLockIcon ~= false
+	local plan = CastingBars.TextLayout(spec, b.textPlan)
+	b.textPlan = plan
+	local regions = b.textRegions
+	local spell = regions.spell
+	spell:ClearAllPoints()
+	regions.time:ClearAllPoints()
+	regions.total:ClearAllPoints()
+	regions.lock:ClearAllPoints()
+	for index = 1, 4 do
+		local spot = plan[index]
+		regions[spot[1]]:SetPoint(spot[2], regions[spot[3]], spot[4], spot[5], spot[6])
+	end
+	spell:SetWidth(plan.nameWidth)
+	spell:SetJustifyH(plan.nameJustify)
+end
+
 function CastingBars:ApplyOrientation(b)
 	local unitDB = self.db and self.db[b.unit]
 	if not unitDB then return end
 
 	local BarUtils = self.addon.BarUtils
-	local frame, bar, icon, spellText, timeText, latency = b.frame, b.bar, b.icon, b.spellText, b.timeText, b.latency
-	local totalText = b.totalText
+	local frame, bar, icon, latency = b.frame, b.bar, b.icon, b.latency
 
 	local orientation = unitDB.orientation or "horizontal"
 	local fillDirection = unitDB.fillDirection or "right"
@@ -240,31 +350,19 @@ function CastingBars:ApplyOrientation(b)
 	local lock = b.lock
 	local lockSize = math_max(LOCK_MIN, math_min(LOCK_MAX, (vertical and barWidth or barHeight) - 6))
 	lock:SetSize(lockSize, lockSize)
-	lock:ClearAllPoints()
 
 	icon:ClearAllPoints()
-	spellText:ClearAllPoints()
-	timeText:ClearAllPoints()
-	totalText:ClearAllPoints()
 	latency:ClearAllPoints()
-
-	spellText:SetPoint("CENTER", bar, "CENTER", 0, 0)
 
 	if vertical then
 		icon:SetSize(barWidth, barWidth)
 
 		if fillDirection == "down" then
 			icon:SetPoint("BOTTOM", bar, "TOP", 0, gap)
-			totalText:SetPoint("BOTTOM", bar, "BOTTOM", 0, inset)
-			timeText:SetPoint("BOTTOM", totalText, "TOP", 0, 0)
 			latency:SetPoint("BOTTOM", bar, "BOTTOM", 0, 0)
-			lock:SetPoint("TOP", bar, "TOP", 0, -inset)
 		else
 			icon:SetPoint("TOP", bar, "BOTTOM", 0, -gap)
-			timeText:SetPoint("TOP", bar, "TOP", 0, -inset)
-			totalText:SetPoint("TOP", timeText, "BOTTOM", 0, 0)
 			latency:SetPoint("TOP", bar, "TOP", 0, 0)
-			lock:SetPoint("BOTTOM", bar, "BOTTOM", 0, inset)
 		end
 
 		latency:SetWidth(barWidth)
@@ -273,20 +371,18 @@ function CastingBars:ApplyOrientation(b)
 
 		if fillDirection == "left" then
 			icon:SetPoint("LEFT", bar, "RIGHT", gap, 0)
-			timeText:SetPoint("LEFT", bar, "LEFT", inset, 0)
-			totalText:SetPoint("LEFT", timeText, "RIGHT", TOTAL_GAP, 0)
 			latency:SetPoint("LEFT", bar, "LEFT", 0, 0)
-			lock:SetPoint("RIGHT", bar, "RIGHT", -inset, 0)
 		else
 			icon:SetPoint("RIGHT", bar, "LEFT", -gap, 0)
-			totalText:SetPoint("RIGHT", bar, "RIGHT", -inset, 0)
-			timeText:SetPoint("RIGHT", totalText, "LEFT", -TOTAL_GAP, 0)
 			latency:SetPoint("RIGHT", bar, "RIGHT", 0, 0)
-			lock:SetPoint("LEFT", bar, "LEFT", inset, 0)
 		end
 
 		latency:SetHeight(barHeight)
 	end
+
+	local spec = b.textSpec
+	spec.vertical, spec.fill, spec.length, spec.inset, spec.lockSize = vertical, fillDirection, length, inset, lockSize
+	self:LayoutText(b)
 end
 
 function CastingBars:Attach()
@@ -1053,6 +1149,7 @@ end
 
 local FULL_APPLY = { locked = true, animQuality = true, segments = true }
 local TIME_KEYS = { showTotalTime = true, timeFormat = true }
+local LAYOUT_KEYS = { showLockIcon = true }
 local TEXTURE_KEYS = { barTexture = true, barTextureQuality = true, roundCorners = true }
 local VERTICAL_FILL = { up = true, down = true }
 local HORIZONTAL_FILL = { left = true, right = true }
@@ -1079,7 +1176,12 @@ function CastingBars:Apply(changedKey)
 					if not b.secretTimer then self:ShowTotal(b, b.duration) end
 				end
 				if self.db.showTotalTime == false then b.totalText:SetText("") end
+				self:LayoutText(b)
 			end
+			return
+		end
+		if LAYOUT_KEYS[changedKey] then
+			for _, b in ipairs(self.barList) do self:LayoutText(b) end
 			return
 		end
 		if TEXTURE_KEYS[changedKey] or changedKey:match("%.barTexture$") then
@@ -1091,7 +1193,6 @@ function CastingBars:Apply(changedKey)
 		if not (unit or FULL_APPLY[changedKey]) then return end
 	end
 
-	local BarUtils = self.addon.BarUtils
 	local locked = self.db.locked
 
 	self.db.barTexture = self.addon.BarTexture:Normalize(self.db.barTexture, true)
@@ -1104,13 +1205,12 @@ function CastingBars:Apply(changedKey)
 		self:ApplyOrientation(b)
 		self:Fx("Look", b, self.db)
 		self.addon.BarTexture:Corners(b.bar, self.db.roundCorners)
-		BarUtils:LoadPosition(b.frame, unitDB, "", 0, b.defaultY)
+		b.anchor:Place()
 
 		if unitDB.enabled then
 			b.mouseOn = not locked
 			b.frame:EnableMouse(not locked)
 			if issecretvalue(b.tipSpell) or b.tipSpell ~= nil then self:SetTip(b, b.tipSpell) end
-			b.title:SetShown(not locked)
 
 			if not locked then
 				b.frame:Show()
@@ -1125,10 +1225,11 @@ function CastingBars:Apply(changedKey)
 			end
 		else
 			self:ResetState(b)
-			b.frame:Hide()
-			b.title:Hide()
+			b.frame:SetShown(not locked)
 		end
 	end
+
+	self.screen:SetLocked(locked, true)
 
 	if not self.textureApplied then
 		self:ApplyBarTexture()

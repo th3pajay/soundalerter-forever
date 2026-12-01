@@ -208,19 +208,15 @@ function Row:Create(unit)
 	row.dir = DIRECTIONS.left
 	row.scale = 1
 
-	local frame = CastFeed.addon.BarUtils:CreateContainerFrame(FRAME_PREFIX .. unit, 400, 32, DEFAULT_Y, CastFeed.dragProxy, function()
-		row:SavePosition()
-	end, false)
+	local BarUtils = CastFeed.addon.BarUtils
+	local frame = BarUtils:CreateContainerFrame(FRAME_PREFIX .. unit, 400, 32, DEFAULT_Y)
 	frame.row = row
-
-	frame.bg = frame:CreateTexture(nil, "BACKGROUND")
-	frame.bg:SetAllPoints()
-	frame.bg:SetColorTexture(0, 0, 0, 0.35)
-
-	frame.title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	frame.title:SetPoint("BOTTOM", frame, "TOP", 0, 2)
-	frame.title:SetText(ROW_LABELS[unit])
-	frame.title:SetTextColor(0.8, 0.8, 0.8, 1)
+	local defaults = dbDefaults.profile.castFeed.rows[unit]
+	row.anchor = CastFeed.screen:Add(frame, {
+		name = ROW_LABELS[unit],
+		store = BarUtils.Keys(function() return CastFeed.db and CastFeed.db.rows[unit] end, ""),
+		x = defaults.PositionX or 0, y = defaults.PositionY or DEFAULT_Y,
+	})
 
 	frame.baseline = frame:CreateTexture(nil, "BORDER")
 	frame.baseline:SetColorTexture(1, 1, 1, BASELINE_ALPHA)
@@ -233,17 +229,6 @@ function Row:Create(unit)
 	row.eventFrame:SetScript("OnEvent", OnEvent)
 
 	return row
-end
-
-function Row:SavePosition()
-	CastFeed.addon.BarUtils:SavePosition(self.frame, self.settings, "")
-end
-
-function Row:ResetPosition()
-	local defaults = dbDefaults.profile.castFeed.rows[self.unit]
-	self.settings.PositionX = defaults.PositionX
-	self.settings.PositionY = defaults.PositionY
-	CastFeed.addon.BarUtils:LoadPosition(self.frame, self.settings, "", 0, DEFAULT_Y)
 end
 
 function Row:ApplyDispatch(active)
@@ -322,19 +307,10 @@ function Row:LoadSettings()
 		baseline:SetWidth(1)
 	end
 
-	CastFeed.addon.BarUtils:LoadPosition(self.frame, settings, "", 0, DEFAULT_Y)
+	self.anchor:Place()
 
 	local active = db.enabled and settings.enabled
-	if active then
-		self.frame:Show()
-	else
-		self.frame:Hide()
-	end
-
-	local unlocked = active and not db.locked
-	CastFeed.addon.BarUtils:SetLocked(self.frame, not unlocked)
-	self.frame.bg:SetShown(unlocked)
-	self.frame.title:SetShown(unlocked)
+	self.frame:SetShown((active or (db.enabled and not db.locked)) and true or false)
 
 	self:ApplyEvents(active)
 end
@@ -896,13 +872,7 @@ function CastFeed:Initialize()
 
 	self.testCounter = 0
 
-	self.dragProxy = setmetatable({}, {
-		__index = function(_, key)
-			local db = CastFeed.db
-			return db and db[key]
-		end,
-	})
-
+	self.screen = self.addon.BarUtils:Anchors()
 	self.rows = {}
 	for _, unit in ipairs(ROW_UNITS) do
 		self.rows[#self.rows + 1] = Row:Create(unit)
@@ -934,18 +904,13 @@ function CastFeed:Apply(changedKey)
 	for _, row in ipairs(self.rows) do
 		row:LoadSettings()
 	end
+	self.screen:SetLocked(db.locked, db.enabled)
 	if changedKey == "auraDisplay" and self.addon.AuraDisplay then self.addon.AuraDisplay:Refresh(true) end
 end
 
 function CastFeed:SetLocked(locked)
 	if not self.db then return end
 	self:SetSetting("locked", locked)
-end
-
-function CastFeed:ResetPositions()
-	for _, row in ipairs(self.rows) do
-		row:ResetPosition()
-	end
 end
 
 function CastFeed:RunTest()

@@ -182,6 +182,8 @@ function ResourceBar:Initialize()
 	self.fadeGroups = {}
 	self.updaters = {}
 
+	self.screen = SoundAlerter.BarUtils:Anchors()
+	self.anchorOf = {}
 	for barKey, config in pairs(BAR_CONFIGS) do
 		self:CreateResourceBar(barKey, config)
 	end
@@ -209,17 +211,13 @@ function ResourceBar:RefreshComboColors()
 	self:PaintComboPoints(self.lastComboPoints or 0)
 end
 
-function ResourceBar:SaveComboPosition()
-	SoundAlerter.BarUtils:SavePosition(self.comboFrame, SoundAlerter.db1.profile.resourceBar, "combo")
-end
+local BAR_NAMES = { energy = "Energy", rage = "Rage", health = "Health", mana = "Mana" }
 
-function ResourceBar:SaveComboTextPosition()
-	SoundAlerter.BarUtils:SavePosition(self.comboTextFrame, SoundAlerter.db1.profile.resourceBar, "comboText")
-end
+local function liveSettings() return ResourceBar.db end
 
-function ResourceBar:SaveBarPosition(barKey)
-	local frameName = barKey .. "Frame"
-	SoundAlerter.BarUtils:SavePosition(self[frameName], SoundAlerter.db1.profile.resourceBar, barKey)
+function ResourceBar:AddAnchor(frame, prefix, name, defaultY)
+	local BarUtils = SoundAlerter.BarUtils
+	return self.screen:Add(frame, { name = name, store = BarUtils.Keys(liveSettings, prefix), x = 0, y = defaultY })
 end
 
 function ResourceBar:CreateResourceBar(barKey, config)
@@ -227,9 +225,8 @@ function ResourceBar:CreateResourceBar(barKey, config)
 	local barName = barKey .. "Bar"
 	local textName = barKey .. "Text"
 
-	self[frameName] = SoundAlerter.BarUtils:CreateContainerFrame(config.globalName, BAR_WIDTH + 20, BAR_HEIGHT + 20, config.defaultY, self.db, function()
-		self:SaveBarPosition(barKey)
-	end)
+	self[frameName] = SoundAlerter.BarUtils:CreateContainerFrame(config.globalName, BAR_WIDTH + 20, BAR_HEIGHT + 20, config.defaultY)
+	self.anchorOf[barKey] = self:AddAnchor(self[frameName], barKey, BAR_NAMES[barKey] or barKey, config.defaultY)
 
 	self[barName] = SoundAlerter.BarUtils:CreateStatusBarWidget(self[frameName], BAR_WIDTH, BAR_HEIGHT, 0, 100)
 	self[barName]:SetValue(config.textFormat == "percent" and 100 or 0)
@@ -601,9 +598,7 @@ function ResourceBar:CreateCPFrame()
 	self.comboFrame:SetFrameLevel(10)
 	self.comboFrame:SetPoint("CENTER", UIParent, "CENTER", 0, -85)
 
-	SoundAlerter.BarUtils:MakeDraggable(self.comboFrame, self.db, function()
-		self:SaveComboPosition()
-	end)
+	self.anchorOf.combo = self:AddAnchor(self.comboFrame, "combo", "Combo points", -85)
 
 	self.comboPoints = {}
 
@@ -657,9 +652,7 @@ function ResourceBar:CreateCPTextFrame()
 	self.comboTextFrame:SetFrameLevel(11)
 	self.comboTextFrame:SetPoint("CENTER", UIParent, "CENTER", 0, -50)
 
-	SoundAlerter.BarUtils:MakeDraggable(self.comboTextFrame, self.db, function()
-		self:SaveComboTextPosition()
-	end)
+	self.anchorOf.comboText = self:AddAnchor(self.comboTextFrame, "comboText", "Combo text", -50)
 
 	self.comboText = self.comboTextFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 	self.comboText:SetPoint("CENTER")
@@ -1553,7 +1546,7 @@ function ResourceBar:Layout()
 			self.extents[barKey] = math_max(1, math_floor(barWidth * BarUtils:PixelsPerUnit(bar) + 0.5))
 			self.lastValues[barKey] = -1
 
-			BarUtils:LoadPosition(frame, self.db, barKey, 0, config.defaultY)
+			self.anchorOf[barKey]:Place()
 			self:RefreshBar(barKey)
 		end
 	end
@@ -1561,11 +1554,11 @@ function ResourceBar:Layout()
 	if self.comboFrame then
 		self.comboFrame:SetScale(self.db.comboScale or 1.0)
 		self:ApplyComboLayout()
-		BarUtils:LoadPosition(self.comboFrame, self.db, "combo", 0, -85)
+		self.anchorOf.combo:Place()
 	end
 
 	if self.comboTextFrame then
-		BarUtils:LoadPosition(self.comboTextFrame, self.db, "comboText", 0, -50)
+		self.anchorOf.comboText:Place()
 	end
 
 	self:UpdatePoisedTracking()
@@ -1614,6 +1607,7 @@ end
 
 function ResourceBar:UpdateVisibility()
 	if not self.db then return end
+	if self.screen then self.screen:SetLocked(self.db.locked, true) end
 
 	if SoundAlerter.SwingSpark then SoundAlerter.SwingSpark:Refresh() end
 	if SoundAlerter.ManaSweep then SoundAlerter.ManaSweep:Refresh() end
@@ -1628,10 +1622,9 @@ function ResourceBar:UpdateVisibility()
 		if frame then
 			if self.db[enabledKey] then
 				frame:Show()
-				frame:EnableMouse(not self.db.locked)
 				self:UpdateResourceBar(barKey, config)
 			else
-				frame:Hide()
+				frame:SetShown(not self.db.locked)
 				self:StopBarUpdates(barKey)
 			end
 
@@ -1642,12 +1635,11 @@ function ResourceBar:UpdateVisibility()
 		if self.db.comboEnabled then
 			local wasHidden = not self.comboFrame:IsShown()
 			self.comboFrame:Show()
-			self.comboFrame:EnableMouse(not self.db.locked)
 			if wasHidden then self:ApplyCelebration() end
 			self:UpdateComboPoints()
 			self:StartComboUpdates()
 		else
-			self.comboFrame:Hide()
+			self.comboFrame:SetShown(not self.db.locked)
 			self:StopComboUpdates()
 		end
 	end
@@ -1655,24 +1647,10 @@ function ResourceBar:UpdateVisibility()
 	if self.comboTextFrame then
 		if self.db.comboTextEnabled then
 			self.comboTextFrame:Show()
-			self.comboTextFrame:EnableMouse(not self.db.locked)
 		else
-			self.comboTextFrame:Hide()
+			self.comboTextFrame:SetShown(not self.db.locked)
 		end
 	end
-end
-
-function ResourceBar:ResetPositions()
-	if not self.db then return end
-	for barKey in pairs(BAR_CONFIGS) do
-		self.db[barKey .. "PositionX"] = nil
-		self.db[barKey .. "PositionY"] = nil
-	end
-	for _, prefix in ipairs({ "combo", "comboText" }) do
-		self.db[prefix .. "PositionX"] = nil
-		self.db[prefix .. "PositionY"] = nil
-	end
-	self:Layout()
 end
 
 function ResourceBar:SetLocked(locked)

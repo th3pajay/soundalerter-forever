@@ -378,10 +378,6 @@ local function ApplyLayoutNow()
     TrinketMenu:ApplyLayout()
 end
 
-local function PlaceNow()
-    BarUtils:LoadPosition(TrinketMenu.bar, TrinketMenu.db, "", DEFAULT_X, DEFAULT_Y)
-end
-
 local function BuildNow()
     TrinketMenu:Build()
     TrinketMenu:Apply()
@@ -1091,32 +1087,6 @@ function TrinketMenu:CreateWeaponButton()
     return button
 end
 
-function TrinketMenu:CreateMover()
-    local bar = self.bar
-    local mover = CreateFrame("Frame", nil, bar, "BackdropTemplate")
-    mover:SetAllPoints(bar)
-    mover:SetFrameLevel(bar:GetFrameLevel() + 20)
-    BarUtils:CreateBackdrop(mover, WAIT_COLOR[1], WAIT_COLOR[2], WAIT_COLOR[3], 0.9, BarUtils.BACKDROP_TEXTURES.Solid, 0, 0, 0, 0.35, 8, 2)
-    mover:EnableMouse(true)
-    mover:RegisterForDrag("LeftButton")
-    mover:SetScript("OnDragStart", function()
-        if InCombatLockdown() or TrinketMenu.db.locked then return end
-        TrinketMenu.moving = true
-        bar:StartMoving()
-    end)
-    mover:SetScript("OnDragStop", function() TrinketMenu:StopMoving() end)
-    mover:Hide()
-    self.mover = mover
-end
-
-function TrinketMenu:StopMoving()
-    if not self.moving then return end
-    self.moving = false
-    self.bar:StopMovingOrSizing()
-    BarUtils:SavePosition(self.bar, self.db, "")
-    self:Run("position", PlaceNow)
-end
-
 function TrinketMenu:CreateFlyout()
     local flyout = CreateFrame("Frame", FLYOUT_NAME, UIParent, "BackdropTemplate")
     flyout:SetFrameStrata("DIALOG")
@@ -1470,7 +1440,7 @@ function TrinketMenu:Build()
         gear = self:CreateGearButton(),
     }
     if template and SecureHandlerWrapScript then self.buttons.weapon = self:CreateWeaponButton() end
-    self:CreateMover()
+    self.spot = self.screen:Add(self.bar, { name = "Trinket Menu", store = BarUtils.Keys(function() return TrinketMenu.db end, ""), x = DEFAULT_X, y = DEFAULT_Y })
     self:CreateFlyout()
     if template then self:CreateDiamond() end
 
@@ -1496,8 +1466,8 @@ function TrinketMenu:ApplyLayout()
         end
     end
     self:ArmWeapon()
-    BarUtils:LoadPosition(bar, db, "", DEFAULT_X, DEFAULT_Y)
-    self.mover:SetShown(not db.locked)
+    self.spot:Place()
+    self.screen:SetLocked(db.locked, db.enabled)
 
     local collapse = db.enabled and db.collapse and db.locked and diamond ~= nil
     if diamond then
@@ -1755,7 +1725,6 @@ function TrinketMenu:OnEvent(event, arg)
     end
     if not self.bar then return end
     if event == "PLAYER_REGEN_DISABLED" then
-        self:StopMoving()
         if self.flyout.mode == "weapon" then self.flyout:Hide() end
         self:Paint()
     elseif event == "PLAYER_EQUIPMENT_CHANGED" then
@@ -1852,13 +1821,6 @@ function TrinketMenu:Apply(changedKey)
     self:PaintHotkeys()
 end
 
-function TrinketMenu:ResetPosition()
-    if not self.db then return end
-    self.db.PositionX = DEFAULT_X
-    self.db.PositionY = DEFAULT_Y
-    self:Apply()
-end
-
 function TrinketMenu:RunTest()
     if not self.db.enabled then
         self.addon:Print("Turn the Trinket Menu on to see the test.")
@@ -1884,6 +1846,7 @@ function TrinketMenu:Initialize()
     self.equipped = {}
     self.attempts, self.swapUntil = 0, 0
     self.idleSince = GetTime()
+    self.screen = BarUtils:Anchors()
 
     local events = CreateFrame("Frame")
     events:RegisterEvent("PLAYER_REGEN_ENABLED")

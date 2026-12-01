@@ -667,24 +667,28 @@ function Model.Pulls(source, out, metric)
     return out
 end
 
-function Model.PullLayout(pulls, width, minWidth)
-    if #pulls == 0 then return 0, 0 end
+function Model.PullLayout(pulls, width, gap)
+    local n = #pulls
+    if n == 0 then return 0, 0, 0 end
     local t0 = pulls[1].t0
-    local t1 = t0
-    local top = 0
-    for _, pull in ipairs(pulls) do
+    local t1, top, longest = t0, 0, 0
+    for i = 1, n do
+        local pull = pulls[i]
+        local s = pull.s
         if pull.t0 < t0 then t0 = pull.t0 end
-        if pull.t0 + pull.s > t1 then t1 = pull.t0 + pull.s end
+        if pull.t0 + s > t1 then t1 = pull.t0 + s end
+        if s > longest then longest = s end
         local value = pull.v or pull.d
         if value > top then top = value end
     end
-    local span = math.max(1, t1 - t0)
-    for _, pull in ipairs(pulls) do
-        pull.x = (pull.t0 - t0) / span * width
-        pull.w = math.max(minWidth, pull.s / span * width)
-        if pull.x + pull.w > width then pull.x = math.max(0, width - pull.w) end
+    local step = width / n
+    local w = math.max(1, step - gap)
+    for i = 1, n do
+        local pull = pulls[i]
+        pull.x, pull.w = (i - 1) * step, w
+        pull.lw = longest > 0 and math.max(1, pull.s / longest * w) or w
     end
-    return span, top
+    return math.max(1, t1 - t0), top, step
 end
 
 local function compareRow(out, n, label, now, history, field, lower, best)

@@ -148,9 +148,9 @@ function SoundAlerter:BuildCastFeedOptions()
         lock = {
             key = "locked",
             hint = "Unlocked: drag any row. A shaded outline marks each one.",
-            reset = function()
+            screen = function()
                 local active = feed()
-                if active then active:ResetPositions() end
+                return active and active.screen
             end,
         },
         rows = rows,

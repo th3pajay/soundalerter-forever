@@ -2,12 +2,25 @@ do
 SA_GlobalMap = {}
 
 local ENTER_ZOOM, LEAVE_ZOOM = 3, 2.6
-local FULL_AGE, GONE_AGE = 120, 600
+local FULL_AGE = 120
 local ZONE_TYPE = 3
 local WORLD_TYPE = 1
 local INSIDE_STEPS = 8
+local ARC_STEPS, MARK_FLOOR = 12, 0.55
+local goneAge, fadeRate, stepOne, stepTwo, arcRate
 
-SA_GlobalMap.GONE_AGE = GONE_AGE
+function SA_GlobalMap.SetLifetime(seconds, span)
+    if seconds == goneAge then return false end
+    local fadeSpan = seconds - FULL_AGE
+    goneAge = seconds
+    fadeRate = fadeSpan > 0 and 0.85 / fadeSpan or 0
+    stepOne, stepTwo = FULL_AGE + fadeSpan * 0.375, FULL_AGE + fadeSpan * 0.6875
+    arcRate = ARC_STEPS / seconds
+    SA_GlobalMap.GONE_AGE, SA_GlobalMap.SPAN = seconds, span
+    return true
+end
+
+SA_GlobalMap.SetLifetime(SA_GlobalSight.Lifetime())
 SA_GlobalMap.TIERS = {
     low = { redraw = 3, refresh = 15, cap = 50, step = true, pulse = false, tip = 1, ringPulse = false, hideMoving = true, pins = 15, pinEvery = 0.25 },
     normal = { redraw = 1, refresh = 10, cap = 150, step = false, pulse = false, tip = 2, ringPulse = true, hideMoving = false, pins = 30, pinEvery = 0.1 },
@@ -20,16 +33,15 @@ end
 
 function SA_GlobalMap.Alpha(age, step)
     if age <= FULL_AGE then return 1 end
-    if age >= GONE_AGE then return 0 end
+    if age >= goneAge then return 0 end
     if step then
-        if age < 300 then return 0.7 end
-        if age < 450 then return 0.45 end
+        if age < stepOne then return 0.7 end
+        if age < stepTwo then return 0.45 end
         return 0.25
     end
-    return 1 - (age - FULL_AGE) / (GONE_AGE - FULL_AGE) * 0.85
+    return 1 - (age - FULL_AGE) * fadeRate
 end
 
-local ARC_STEPS, MARK_FLOOR = 12, 0.55
 local ATLAS_COLS, ATLAS_ROWS = 8, 4
 
 SA_GlobalMap.ARC_STEPS = ARC_STEPS
@@ -45,9 +57,9 @@ for index = 0, ATLAS_COLS * ATLAS_ROWS - 1 do
 end
 
 function SA_GlobalMap.ArcStep(age)
-    if age >= GONE_AGE then return 0 end
+    if age >= goneAge then return 0 end
     if age <= 0 then return ARC_STEPS end
-    return math.ceil((1 - age / GONE_AGE) * ARC_STEPS)
+    return math.ceil(ARC_STEPS - age * arcRate)
 end
 
 function SA_GlobalMap.MarkAlpha(age, step)
@@ -225,13 +237,20 @@ function SA_GlobalMap.ReportLine(record, zoneName, className, age)
     return string.format("Enemy %s (%s %s) at %s %d, %d, %s", record.name or "?", level, className or "?", where, record.cx, record.cy, SA_GlobalMap.Ago(age))
 end
 
+function SA_GlobalMap.CopyLine(record, zoneName, raceName, className)
+    local level = type(record.level) == "number" and record.level >= 0 and tostring(record.level) or "??"
+    local where = zoneName ~= "" and zoneName or "unknown zone"
+    local race = raceName and raceName ~= "" and (raceName .. " ") or ""
+    return string.format("%s %s %s%s - %s (%d, %d)", record.name or "?", level, race, className or "?", where, record.cx, record.cy)
+end
+
 local function ByLastSeen(a, b) return a.lastSeen > b.lastSeen end
 
 function SA_GlobalMap.CellMembers(records, lead, now, out, hidden)
     local count = 0
-    local mapID, cx, cy = lead.mapID, lead.cx, lead.cy
+    local mapID, cx, cy, cutoff = lead.mapID, lead.cx, lead.cy, now - goneAge
     for _, record in pairs(records) do
-        if record.mapID == mapID and record.cx == cx and record.cy == cy and now - record.lastSeen < GONE_AGE and not (hidden and hidden(record.guid)) then
+        if record.mapID == mapID and record.cx == cx and record.cy == cy and record.lastSeen > cutoff and not (hidden and hidden(record.guid)) then
             count = count + 1
             out[count] = record
         end
@@ -972,9 +991,9 @@ local function DrawPanel(store, zone, now)
 end
 
 local function DrawDots(store, host, canvas, now, tier, stitched)
-    local count = 0
+    local count, cutoff = 0, now - M.GONE_AGE
     for _, record in pairs(store.records) do
-        if now - record.lastSeen < M.GONE_AGE and (stitched or record.mapID == host) and (hush.count == 0 or not HushActive(hush, record.guid, now)) then
+        if record.lastSeen > cutoff and (stitched or record.mapID == host) and (hush.count == 0 or not HushActive(hush, record.guid, now)) then
             count = count + 1
             ordered[count] = record
         end
@@ -1370,9 +1389,9 @@ end
 
 local function GatherNearby(store, zone, now)
     nextGather, gatherZone = now + GATHER_EVERY, zone
-    local count = 0
+    local count, cutoff = 0, now - M.GONE_AGE
     for _, record in pairs(store.records) do
-        if record.mapID == zone and now - record.lastSeen < M.GONE_AGE and (hush.count == 0 or not HushActive(hush, record.guid, now)) then
+        if record.mapID == zone and record.lastSeen > cutoff and (hush.count == 0 or not HushActive(hush, record.guid, now)) then
             count = count + 1
             nearby[count] = record
         end
@@ -1482,6 +1501,7 @@ function SoundAlerter:UpdateGlobalMap()
     local panels = sharing and (not panelApi or panelApi.Option(profile.globalPanelZone) ~= "off" or panelApi.Option(profile.globalPanelWorld) ~= "off")
     local on = sharing and (markersOn or panels)
     tier = M.Tier(profile and profile.globalQuality)
+    M.SetLifetime(SA_GlobalSight.Lifetime(profile and profile.globalLifetime))
     forceDraw = true
     if on then
         Attach()
@@ -1510,7 +1530,7 @@ local Enemy = {
     TITLE = "SoundAlerter - Enemy Finder",
     CLASS_ICONS = "Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES",
     SETTINGS = { scope = "names", fuzzy = true, autocomplete = false, descending = false },
-    results = {}, scores = {}, lower = {}, lowerCount = 0, classLower = {}, zoneLower = {},
+    results = {}, scores = {}, lower = {}, lowerCount = 0, classLower = {}, zoneLower = {}, raceNames = {}, raceLower = {},
 }
 
 function Enemy.Lower(text)
@@ -1528,6 +1548,34 @@ end
 
 function Enemy.ClassName(class)
     return LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[class] or class or "?"
+end
+
+function Enemy.RaceName(race)
+    if type(race) == "string" then return race ~= "" and race or nil end
+    if type(race) ~= "number" then return nil end
+    local cached = Enemy.raceNames[race]
+    if cached == nil then
+        local info = C_CreatureInfo and C_CreatureInfo.GetRaceInfo and C_CreatureInfo.GetRaceInfo(race)
+        local name = info and info.raceName
+        cached = type(name) == "string" and name ~= "" and name or false
+        Enemy.raceNames[race] = cached
+    end
+    return cached or nil
+end
+
+function Enemy.RaceLower(race)
+    if race == nil then return nil end
+    local cached = Enemy.raceLower[race]
+    if cached == nil then
+        local name = Enemy.RaceName(race)
+        cached = name and string.lower(name) or false
+        Enemy.raceLower[race] = cached
+    end
+    return cached or nil
+end
+
+function Enemy.CopyLine(record)
+    return M.CopyLine(record, ZoneName(record.mapID), Enemy.RaceName(record.race), Enemy.ClassName(record.class))
 end
 
 function Enemy.ClassLower(class)
@@ -1553,7 +1601,8 @@ function Enemy.Score(record, term)
     local score = SA_FinderList.Score(Enemy.Lower(record.name or ""), term)
     if score then return score end
     if string.find(Enemy.ClassLower(record.class), term, 1, true) then return 3000 end
-    if type(record.race) == "string" and string.find(Enemy.Lower(record.race), term, 1, true) then return 3100 end
+    local race = Enemy.RaceLower(record.race)
+    if race and string.find(race, term, 1, true) then return 3100 end
     if string.find(Enemy.ZoneLower(record.mapID), term, 1, true) then return 3200 end
     return nil
 end
@@ -1626,10 +1675,10 @@ function Enemy.Search(window, term, keepGuid)
     local store = Enemy.Store()
     local count = 0
     if store then
-        local now = GetTime()
+        local cutoff = GetTime() - M.GONE_AGE
         term = string.lower(term or "")
         for _, record in pairs(store.records) do
-            if now - record.lastSeen <= M.GONE_AGE then
+            if record.lastSeen >= cutoff then
                 local score = Enemy.Score(record, term)
                 if score then
                     count = count + 1
@@ -1654,9 +1703,9 @@ end
 function Enemy.Count()
     local store = Enemy.Store()
     if not store then return nil end
-    local now, count = GetTime(), 0
+    local cutoff, count = GetTime() - M.GONE_AGE, 0
     for _, record in pairs(store.records) do
-        if now - record.lastSeen <= M.GONE_AGE then count = count + 1 end
+        if record.lastSeen >= cutoff then count = count + 1 end
     end
     return count
 end
@@ -1712,7 +1761,8 @@ end
 function Enemy.RowTip(record)
     local color = ClassColor(record.class)
     GameTooltip:AddLine(record.name or "?", color.r, color.g, color.b)
-    GameTooltip:AddLine(Enemy.LevelText(record) .. " " .. Enemy.ClassName(record.class), 1, 1, 1)
+    local race = Enemy.RaceName(record.race)
+    GameTooltip:AddLine(Enemy.LevelText(record) .. " " .. (race and (race .. " ") or "") .. Enemy.ClassName(record.class), 1, 1, 1)
     GameTooltip:AddLine(Enemy.Where(record.mapID, record.cx, record.cy), 0.8, 0.8, 0.8)
     GameTooltip:AddLine("Last seen " .. M.Ago(GetTime() - record.lastSeen), 0.6, 0.65, 0.7)
     if record.watched then GameTooltip:AddLine("On your watchlist", WATCH_COLOR.r, WATCH_COLOR.g, WATCH_COLOR.b) end
@@ -1737,8 +1787,8 @@ function Enemy.FillDetail(window, fields, record)
     Enemy.Icon(fields.icon, record.class)
     fields.title:SetText(record.name or "?")
     fields.title:SetTextColor(color.r, color.g, color.b)
-    local race = type(record.race) == "string" and record.race ~= "" and (record.race .. " ") or ""
-    fields.subtitle:SetText("Level " .. Enemy.LevelText(record) .. " " .. race .. Enemy.ClassName(record.class))
+    local race = Enemy.RaceName(record.race)
+    fields.subtitle:SetText("Level " .. Enemy.LevelText(record) .. " " .. (race and (race .. " ") or "") .. Enemy.ClassName(record.class))
     local facts = "Where: " .. Enemy.Where(record.mapID, record.cx, record.cy)
     if record.prevMapID and (record.prevMapID ~= record.mapID or record.prevCx ~= record.cx or record.prevCy ~= record.cy) then
         facts = facts .. "\nCame from: " .. Enemy.Where(record.prevMapID, record.prevCx, record.prevCy)
@@ -1764,20 +1814,21 @@ function Enemy.FillDetail(window, fields, record)
     end
     if levelNote then notes = notes ~= "" and (notes .. "\n" .. levelNote) or levelNote end
     fields.description:SetText(notes)
-    fields.id:SetText(record.name or "")
+    local line = Enemy.CopyLine(record)
+    if fields.id:GetText() ~= line then fields.id:SetText(line) end
     window:SetButtons(true, false)
 end
 
 function Enemy.Status(count)
     if not Enemy.Store() then return "Global sightings is off" end
     count = count or 0
-    return count .. (count == 1 and " enemy" or " enemies") .. " in the last 10 minutes"
+    return count .. (count == 1 and " enemy" or " enemies") .. " in the last " .. M.SPAN
 end
 
 function Enemy.Empty(term)
     if not Enemy.Store() then return "Global sightings is off. Turn it on under Global sightings to collect enemies spotted by your faction." end
     if term and term ~= "" then return "No recent enemy matches \"" .. term .. "\"." end
-    return "No enemies spotted in the last 10 minutes."
+    return "No enemies spotted in the last " .. M.SPAN .. "."
 end
 
 function Enemy.Refresh()
@@ -1812,8 +1863,9 @@ function Enemy.Host()
         columns = Enemy.COLUMNS,
         sortState = Enemy.SortState,
         onSort = Enemy.OnSort,
-        copyLabel = "Copy name",
-        copyToast = "Name selected, press Ctrl+C",
+        copyLabel = "Copy details",
+        copyToast = "Details selected, press Ctrl+C",
+        copyWidth = 86,
         settings = function() return Enemy.SETTINGS end,
         rankOptions = function() return {} end,
         search = function(window, term) Enemy.Search(window, term) end,
@@ -1981,13 +2033,14 @@ end
 function MarkMenu.copy(guid)
     local record = MarkMenu.Live(guid)
     if not (record and record.name) then return end
+    local line = Enemy.CopyLine(record)
     local util = ChatFrameUtil
     local open = util and util.OpenChat or ChatFrame_OpenChat
     if not open then
-        Say(record.name)
+        Say(line)
         return
     end
-    open(record.name)
+    open(line)
     local active = util and util.GetActiveWindow and util.GetActiveWindow() or (ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow())
     if active and active.HighlightText then active:HighlightText() end
 end
@@ -2004,7 +2057,7 @@ local function AddActions(root, record, channel)
     if not channel then tell:SetEnabled(false) end
     root:CreateButton("Find in Enemy Finder", function() MarkMenu.find(guid) end)
     root:CreateButton("Hide for " .. SA_Hush.SECONDS / 60 .. " min", function() MarkMenu.hide(guid) end)
-    root:CreateButton("Copy name", function() MarkMenu.copy(guid) end)
+    root:CreateButton("Copy details", function() MarkMenu.copy(guid) end)
 end
 
 function MarkMenu.Open(mark, lead)

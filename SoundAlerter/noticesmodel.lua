@@ -13,6 +13,140 @@ Model.NOTICES = {
     { key = "durability", label = "Low durability", file = "noticedurability", phrase = "Low durability", always = false, group = "Warnings", when = "Your most worn item runs low." },
 }
 
+Model.AVOIDS = { DODGE = "Dodge", PARRY = "Parry", MISS = "Miss", BLOCK = "Block", RESIST = "Resist", IMMUNE = "Immune", EVADE = "Evade", REFLECT = "Reflect" }
+Model.POP_LANES = 3
+Model.POP_WINDOW = 1.5
+Model.TICK_GAP = 0.08
+
+function Model.NewLanes()
+    local lanes = {}
+    for index = 1, Model.POP_LANES do lanes[index] = { count = 0, last = 0, since = 0 } end
+    return lanes
+end
+
+function Model.Pop(lanes, word, now, window)
+    local free, oldest
+    for index = 1, #lanes do
+        local lane = lanes[index]
+        local held = lane.word
+        if held == word and now - lane.last < window then
+            lane.count = lane.count + 1
+            lane.last = now
+            return index, false
+        end
+        if not held then
+            free = free or index
+        elseif not oldest or lane.since < lanes[oldest].since then
+            oldest = index
+        end
+    end
+    local index = free or oldest
+    local lane = lanes[index]
+    lane.word, lane.count, lane.last, lane.since = word, 1, now, now
+    return index, true
+end
+
+function Model.Free(lane)
+    lane.word, lane.count = nil, 0
+end
+
+function Model.Rows(lanes, rows)
+    for index = 1, #lanes do
+        local lane = lanes[index]
+        local row
+        if lane.word then
+            row = 0
+            for other = 1, #lanes do
+                local peer = lanes[other]
+                if other ~= index and peer.word and (peer.since > lane.since or (peer.since == lane.since and other > index)) then row = row + 1 end
+            end
+        end
+        rows[index] = row
+    end
+    return rows
+end
+
+Model.BUFF_LANES = 3
+Model.BUFF_WARN = 60
+Model.BUFF_LONG = 600
+
+Model.BUFFS = {
+    PRIEST = {
+        { key = "innerFire", ids = { 588, 7128, 602, 1006, 10951, 10952 } },
+        { key = "fortitude", party = true, ids = { 1243, 1244, 1245, 2791, 10937, 10938, 21562, 21564 } },
+    },
+    MAGE = {
+        { key = "armor", ids = { 168, 7300, 7301, 7302, 7320, 10219, 10220, 6117, 22782, 22783 } },
+        { key = "intellect", party = true, manaOnly = true, ids = { 1459, 1460, 1461, 10156, 10157, 23028 } },
+    },
+    DRUID = {
+        { key = "wild", party = true, ids = { 1126, 5232, 6756, 5234, 8907, 9884, 9885, 21849, 21850 } },
+        { key = "thorns", ids = { 467, 782, 1075, 8914, 9756, 9910 } },
+    },
+    PALADIN = {
+        { key = "aura", ids = { 465, 643, 1032, 10290, 10291, 10292, 10293, 7294, 10298, 10299, 10300, 10301, 19746, 19876, 19895, 19896, 19888, 19897, 19898, 19891, 19899, 19900 } },
+        { key = "blessing", party = true, ids = { 19740, 19834, 19835, 19836, 19837, 19838, 25291, 19742, 19850, 19852, 19853, 19854, 25290, 20217, 25898, 25782, 25916, 25894, 25918 } },
+    },
+    SHAMAN = {
+        { key = "shield", ids = { 324, 325, 905, 945, 8134, 10431, 10432, 408510, 408514, 408519 } },
+        { key = "imbue", weapon = "main", label = "Weapon imbue", ids = { 8017, 8018, 8019, 10399, 16314, 16315, 16316, 8024, 8027, 8030, 16339, 16341, 16342, 8033, 8038, 10456, 16355, 16356, 8232, 8235, 10486, 16362 } },
+    },
+    ROGUE = {
+        { key = "mainPoison", weapon = "main", long = true, label = "Main hand poison", ids = { 2842 } },
+        { key = "offPoison", weapon = "off", long = true, label = "Off hand poison", ids = { 2842 } },
+    },
+    WARLOCK = {
+        { key = "armor", ids = { 687, 696, 706, 1086, 11733, 11734, 11735, 403619 } },
+    },
+    HUNTER = {
+        { key = "aspect", ids = { 13161, 1299445, 1299446, 1299447, 5118, 469145, 13165, 14318, 14319, 14320, 14321, 14322, 25296, 13163, 13159, 415423, 20043, 20190 } },
+    },
+    WARRIOR = {
+        { key = "shout", ids = { 6673, 5242, 6192, 11549, 11550, 11551, 25289 } },
+    },
+}
+
+function Model.BuffIndex(defs, index)
+    for id in pairs(index) do index[id] = nil end
+    for position = 1, #defs do
+        local ids = defs[position].ids
+        if not defs[position].weapon then
+            for slot = 1, #ids do index[ids[slot]] = position end
+        end
+    end
+    return index
+end
+
+function Model.Expiring(left, long, window)
+    return long and type(left) == "number" and left > 0 and left <= window or false
+end
+
+function Model.IsLong(def, duration)
+    if def.long then return true end
+    return type(duration) == "number" and duration >= Model.BUFF_LONG
+end
+
+function Model.NextWake(now, expiration, long, window, current)
+    if type(expiration) ~= "number" or expiration <= now then return current end
+    local wake = expiration
+    if long and expiration - window > now then wake = expiration - window end
+    if not current or wake < current then return wake end
+    return current
+end
+
+function Model.BuffRows(active, rows)
+    local row = 0
+    for index = 1, Model.BUFF_LANES do
+        if active[index] then
+            rows[index] = row
+            row = row + 1
+        else
+            rows[index] = nil
+        end
+    end
+    return rows
+end
+
 local BY_KEY = {}
 for index = 1, #Model.NOTICES do BY_KEY[Model.NOTICES[index].key] = Model.NOTICES[index] end
 

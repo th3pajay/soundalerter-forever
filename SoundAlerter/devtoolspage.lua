@@ -19,7 +19,7 @@ local TILE_TEXT = {
 }
 local TILE_ICON = "Interface\\Icons\\INV_Misc_Book_09"
 local ENEMY_TILE_TEXT = {
-    closed = { "Open Enemy Finder", "Search enemies spotted in the last 10 minutes" },
+    closed = { "Open Enemy Finder", "Search recently spotted enemies" },
     open = { "Close Enemy Finder", "Click again to close the window" },
 }
 local ENEMY_TILE_ICON = "Interface\\Icons\\Ability_Hunter_SniperShot"
@@ -334,7 +334,7 @@ function Dev:ApplyEnemyFinder()
     if count == nil then
         self.enemyStatus:Set({ "Global sightings", "off", "warn" })
     else
-        self.enemyStatus:Set({ "Spotted, last 10 minutes", count .. (count == 1 and " enemy" or " enemies") })
+        self.enemyStatus:Set({ "Spotted, last " .. spec.enemySpan(), count .. (count == 1 and " enemy" or " enemies") })
     end
 end
 
@@ -781,6 +781,7 @@ function SoundAlerter:BuildSpellFinderOptions()
         toggleEnemyFinder = function() SoundAlerter:ToggleEnemyFinder() end,
         enemyFinderOpen = function() return SoundAlerter:IsEnemyFinderOpen() end,
         enemyCount = function() return SoundAlerter:EnemyFinderCount() end,
+        enemySpan = function() return SA_GlobalMap.SPAN end,
         clearDescriptions = function() SoundAlerter:ClearDescriptionIndex() end,
         rebuildInfo = function() return tools:RebuildInfo() end,
         rebuild = function() tools:Rebuild() end,

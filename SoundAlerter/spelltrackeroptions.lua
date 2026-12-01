@@ -403,8 +403,9 @@ function SoundAlerter:BuildSpellTrackerOptions()
         lock = {
             key = "g.locked",
             hint = "Unlocked: drag any icon. Icons on the target's nameplate stay put.",
-            reset = function()
-                if tracker() then tracker():ResetPositions() end
+            screen = function()
+                local active = tracker()
+                return active and active.screen
             end,
         },
         rows = rows,
@@ -538,9 +539,9 @@ function SoundAlerter:BuildPulseDownOptions()
         lock = {
             key = "locked",
             hint = "Unlocked: drag the icon anywhere on screen.",
-            reset = function()
+            screen = function()
                 local active = pulseDown()
-                if active then active:ResetPositions() end
+                return active and active.screen
             end,
         },
         rows = rows,

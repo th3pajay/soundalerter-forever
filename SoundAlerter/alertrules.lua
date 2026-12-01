@@ -1450,6 +1450,8 @@ do
         dr = { zone = true, quiet = true },
         proc = { zone = true },
         notice = { quiet = true },
+        noticeUrgent = {},
+        preview = { untracked = true },
         flag = {},
         proximity = { quiet = true },
     }
@@ -1525,9 +1527,17 @@ do
     end
 
     function Emitter:Emit(context)
-        gatesOf(context.source)
+        local gates = gatesOf(context.source)
         local game, out = self.game, self.out
         if context.switch and not game.Setting(context.switch) then return false end
+        if gates.zone and not game.ZoneAllowed() then
+            out.Debug("Sound", "%s held by the zone gate", context.source)
+            return false
+        end
+        if gates.quiet and game.Quiet() then
+            out.Debug("Sound", "%s held by the quiet gate", context.source)
+            return false
+        end
         local now = game.Now()
         local wait = held(self, context, now)
         if wait then
@@ -1540,7 +1550,7 @@ do
             out.Debug("Sound", "%s (spell %d, source %s)", sound, context.spellID or 0, tostring(context.name or "?"))
             played = out.Play(sound, context.custom, context.channel)
         end
-        if context.category then out.Record(context.category, context.spellID, context.guid, context.name, context.school, context.class) end
+        if context.category and not gates.untracked then out.Record(context.category, context.spellID, context.guid, context.name, context.school, context.class) end
         return true, played
     end
 

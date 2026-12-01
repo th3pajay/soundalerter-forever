@@ -169,15 +169,31 @@ local function SpellName(spellID)
     return ok and Plain(name) or nil
 end
 
-local function NameOf(cid)
-    local name = nameOfCid[cid]
-    if name ~= nil then return name or nil end
-    local ok, info = pcall(C_CooldownViewer.GetCooldownViewerCooldownInfo, cid)
-    if ok and type(info) == "table" then
-        name = SpellName(Plain(info.overrideSpellID)) or SpellName(Plain(info.spellID))
+local function AddName(list, name)
+    if not name then return end
+    for index = 1, #list do
+        if list[index] == name then return end
     end
-    nameOfCid[cid] = name or false
-    return name
+    list[#list + 1] = name
+end
+
+local function InfoNames(info)
+    local list = {}
+    AddName(list, SpellName(Plain(info.overrideSpellID)) or SpellName(Plain(info.spellID)))
+    local linked = Plain(info.linkedSpellIDs)
+    if type(linked) == "table" then
+        for index = 1, #linked do AddName(list, SpellName(Plain(linked[index]))) end
+    end
+    return list[1] and list or nil
+end
+
+local function NamesOf(cid)
+    local names = nameOfCid[cid]
+    if names ~= nil then return names or nil end
+    local ok, info = pcall(C_CooldownViewer.GetCooldownViewerCooldownInfo, cid)
+    names = ok and type(info) == "table" and InfoNames(info) or nil
+    nameOfCid[cid] = names or false
+    return names
 end
 
 local function Pack(list, ...)
@@ -250,12 +266,19 @@ local function Poll()
     for index = 1, #frames do
         local frame = frames[index]
         local cid = CooldownID(frame)
-        local name = cid and NameOf(cid)
-        if name and wanted[name] then
-            if AuraUp(frame) then
-                found[name] = frame
-            elseif not found[name] then
-                found[name] = false
+        local names = cid and NamesOf(cid)
+        if names then
+            local up
+            for n = 1, #names do
+                local name = names[n]
+                if wanted[name] then
+                    if up == nil then up = AuraUp(frame) end
+                    if up then
+                        found[name] = frame
+                    elseif not found[name] then
+                        found[name] = false
+                    end
+                end
             end
         end
     end
@@ -431,9 +454,14 @@ local function HiddenAuraIDs(names, out)
                 for index = 1, #ids do
                     local cid = ids[index]
                     local okInfo, info = pcall(C_CooldownViewer.GetCooldownViewerCooldownInfo, cid)
-                    if okInfo and type(info) == "table" and Plain(info.hasAura) then
-                        local name = SpellName(Plain(info.overrideSpellID)) or SpellName(Plain(info.spellID))
-                        if name and names[name] then out[#out + 1] = cid end
+                    local list = okInfo and type(info) == "table" and Plain(info.hasAura) and InfoNames(info)
+                    if list then
+                        for n = 1, #list do
+                            if names[list[n]] then
+                                out[#out + 1] = cid
+                                break
+                            end
+                        end
                     end
                 end
             end

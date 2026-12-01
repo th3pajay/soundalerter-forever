@@ -55,9 +55,9 @@ function SoundAlerter:BuildDamageMeterOptions()
         lock = {
             key = "locked",
             hint = "Unlocked: drag the strip. Example numbers show while unlocked. Locked: Shift-drag still moves it, and right-click opens this page.",
-            reset = function()
+            screen = function()
                 local active = meter()
-                if active then active:ResetPosition() end
+                return active and active.screen
             end,
         },
         rows = {

@@ -8,6 +8,7 @@ local issecretvalue = issecretvalue or function() return false end
 
 local UNITS = { "player", "target", "focus" }
 local SPOT_DEFAULTS = { player = { 0, -150 }, target = { 0, -200 }, focus = { 0, -250 } }
+local SPOT_NAMES = { player = "Player DR", target = "Target DR", focus = "Focus DR" }
 local MAX_AURAS = 40
 local TEST_TIME = 8
 local EDGE_SIZE = 16
@@ -371,44 +372,33 @@ end
 function DRTracker:CreateRow(unit)
     local holder = CreateFrame("Frame", nil, UIParent)
     holder:SetSize(1, 1)
-    holder:SetClampedToScreen(true)
-    holder:SetMovable(true)
-    holder:RegisterForDrag("LeftButton")
-    holder:SetScript("OnDragStart", function(frame)
-        if not DRTracker.db.locked then frame:StartMoving() end
-    end)
-    holder:SetScript("OnDragStop", function(frame)
-        frame:StopMovingOrSizing()
-        DRTracker:SaveSpot(unit)
-    end)
-    holder.shade = holder:CreateTexture(nil, "BACKGROUND")
-    holder.shade:SetAllPoints(holder)
-    holder.shade:SetColorTexture(0, 0, 0, 0.35)
-    holder.shade:Hide()
+    local default = SPOT_DEFAULTS[unit]
+    holder.anchor = self.screen:Add(holder, {
+        name = SPOT_NAMES[unit],
+        x = default[1], y = default[2],
+        store = {
+            read = function()
+                local db = DRTracker.db
+                local spot = db and db.spots and db.spots[unit]
+                if spot then return spot.x, spot.y end
+            end,
+            write = function(x, y)
+                local db = DRTracker.db
+                if not db then return end
+                db.spots = db.spots or {}
+                db.spots[unit] = { x = x, y = y }
+            end,
+        },
+    })
     holder.icons = {}
     holder.unit = unit
     holder:Hide()
     return holder
 end
 
-function DRTracker:SaveSpot(unit)
-    local holder = self.rows[unit]
-    local x, y = holder:GetCenter()
-    local cx, cy = UIParent:GetCenter()
-    if not (x and y and cx and cy) then return end
-    self.db.spots[unit] = { x = x - cx, y = y - cy }
-    self:Place(unit)
-end
-
 function DRTracker:Place(unit)
-    local holder, db = self.rows[unit], self.db
-    holder:ClearAllPoints()
-    local spot = db.spots[unit]
-    local default = SPOT_DEFAULTS[unit]
-    holder:SetPoint("CENTER", UIParent, "CENTER", spot and spot.x or default[1], spot and spot.y or default[2])
-    local unlocked = not db.locked
-    holder:EnableMouse(unlocked)
-    holder.shade:SetShown(unlocked)
+    local holder = self.rows[unit]
+    holder.anchor:Place()
     holder.count = nil
 end
 
@@ -559,7 +549,7 @@ function DRTracker:Render(unit, now)
         end
         holder:SetSize(math.max(size * 3, count * step - spacing), size)
     end
-    holder:SetShown(count > 0 or (not db.locked and db.enabled and db[unit]))
+    holder:SetShown(count > 0 or (not db.locked and db.enabled) or false)
 end
 
 function DRTracker:Refresh(key, unit)
@@ -648,6 +638,7 @@ function DRTracker:Apply()
             wipe(watch[unit].auras)
         end
     end
+    self.screen:SetLocked(db.locked, db.enabled)
     for _, unit in ipairs(UNITS) do
         self:Place(unit)
         if db.enabled then
@@ -669,12 +660,6 @@ function DRTracker:RunTest()
     self:Refresh()
 end
 
-function DRTracker:ResetPositions()
-    if not self.db then return end
-    self.db.spots = {}
-    self:Apply()
-end
-
 function DRTracker:Initialize()
     if self.initialized then return end
     BuildLookup()
@@ -682,6 +667,7 @@ function DRTracker:Initialize()
     self.events:SetScript("OnEvent", OnEvent)
     self.selfEvents = CreateFrame("Frame")
     self.selfEvents:SetScript("OnEvent", OnEvent)
+    self.screen = self.addon.BarUtils:Anchors()
     self.rows = { player = self:CreateRow("player"), target = self:CreateRow("target"), focus = self:CreateRow("focus") }
     self.initialized = true
 end

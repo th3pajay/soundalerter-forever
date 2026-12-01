@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.4.03
+
+## Turn the tide
+
+![Resource bars: the Tide texture, a tank of liquid that follows the value and sloshes as you move](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/tide-bar.gif)
+
+### New
+
+Notices
+- New Defense pops: when an attack does nothing to you, a gold word pops above your character: Dodge, Parry, Miss, Block, Resist, Immune, Evade or Reflect. The same word again within 1.5 seconds counts up in place, like Dodge x3, and up to three words stack. A soft click plays with each one. Partly blocked or absorbed hits still count as hits and stay quiet. Turn it on in the Defense pops tab of Notices, where you can also try it and set the size. Off by default.
+- New Buff reminders: out of combat, a cyan word shows over you when one of your own class buffs is missing, like Inner Fire, Thorns, an armor, a shield, an aspect, Battle Shout or a weapon poison. It stays until you rebuff, gives a small nudge every 10 seconds, and hides in combat. A class with a party buff also counts party members who lack it, like "Power Word: Fortitude: 2", and mana buffs only count mana users. The last minute of a long buff counts down, like "Inner Fire 0:45". A soft chime plays when a buff goes missing, and not again when the reminders come back after combat. Turn it on in the Buff reminders tab of Notices, with Try it and its own size. Off by default.
+
+![Notices: defense pops and buff reminders](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/notices-pops.png)
+
+Resource Bars
+- New optional Tide texture: the bar is a tank of liquid whose height is the value, empty at 0% and a tenth high at 10%. The tank's right wall stands at the value too and both glide to every new value, and each change sends ripples out from the wall. The liquid sloshes as you move: it tips back when you start running, throws forward when you stop, rocks when you strafe or turn, and splashes when you land. The slosh looks the same at any frame rate. It works on every resource bar, including energy whose value the game keeps hidden from addons, and a bar that is still costs nothing. Pick it, or any other texture, in Resource Bars, Look.
+
+### Improved
+
+Casting Bars
+- The spell name and the time no longer overlap. The name starts at the left edge and the time sits in a fixed column on the right, so the name never shifts while the time counts down. A name too long for the bar ends in "…". The uninterruptible lock has its own spot beside the time. A bar that fills to the left is mirrored. Vertical bars show the name and time in a label beside the bar, lined up with the end the bar fills toward.
+
+![Casting bars: the name and the time never overlap](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/castbar-text.png)
+
+Damage Meter
+- GRAPH, Pulls: every pull is now a column of the same width, in order, so short trash pulls are as easy to read and hover as bosses. A thin strip under each column shows how long the pull lasted against the longest one.
+
+Displays
+- Every movable display now unlocks, drags and resets the same way: cast bars, cast feed rows, resource bars and combo points, Spell Tracker icons, PulseDown, the DR tracker, the Damage Meter strip, Trinket Menu, the speed meter and the Notices anchors. Unlocked, each shows a shaded plate with its name, drawn above the options window so you can drag it with options open. A drop snaps to whole pixels, dragging waits until combat ends, and a drag that is still going when combat starts stops and saves. Cast bars gain Reset position. While unlocked, parts you have switched off show too, so you can place them first. Locked displays keep their own tooltips and clicks.
+
+Global sightings
+- New Icon lifetime setting: choose how long an enemy stays on your world map, minimap and in the Enemy Finder after the last report: 2, 5, 10, 15 or 30 minutes. The default goes up from 10 to 15 minutes. Icons stay full strength for the first 2 minutes, then fade slowly until the time runs out. It only changes what you see, not what you share.
+- Copy name in the actions menu is now Copy details. It puts one line in the chat box, ready for Ctrl+C, with the enemy's name, level, race, class and spot: "Bob Second 70 Orc Rogue - Nagrand (45, 62)". The Copy details button in the Enemy Finder copies the same line.
+
+![Global sightings: icon lifetime and Copy details](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/sightings-lifetime.png)
+
+Notices
+- The Notices options now have three tabs: Notices, Defense pops and Buff reminders. The Locked pill in the header unlocks the gold defense anchor and the cyan buff anchor together, so you can drag both, and Reset position puts both back. A live preview on the two text tabs shows the words in their colour and size.
+
+Speed Meter
+- The number now gives a short bump when your speed changes by 5 points or more, like a form, a mount, a sprint or a slow. Small changes and the dimmed combat value never bump. The % sign is smaller, so the number reads first. Turn the bump off in Speed Meter, Look.
+
+### Fixed
+
+Displays
+- After switching profile, dragging cast bars, resource bars and Spell Tracker icons followed the old profile's lock. Each display now reads the active profile every time.
+
+Enemy Finder
+- Each enemy's race now shows in the details and the row tooltip, and typing a race in the search finds them.
+
+Notices
+- The Play, Try it and Play all buttons no longer count as alerts in Statistics.
+
+Spell Tracker
+- Clearcasting (druid and mage) now stays right in combat and through druid form changes when combat data is on. The game lists it under the talent (Omen of Clarity, Arcane Concentration), so it was never matched and vanished on the next buff change.
+
 ## 0.4.02
 
 ## Trackable mischief

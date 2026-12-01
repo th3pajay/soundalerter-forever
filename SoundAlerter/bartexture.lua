@@ -11,8 +11,34 @@ local PIXEL = "Interface\\Buttons\\WHITE8X8"
 local QUALITIES = { low = true, normal = true, high = true }
 local BEVEL_LIGHT = { 0.62, 0.86, 1, 0.85 }
 local BEVEL_DARK = { 0.17, 0.44, 0.69, 0.85 }
+local TIDE_TEXTURE = MEDIA .. "bar_tide_1"
+local TIDE_SLICES = { low = 8, normal = 16, high = 32 }
+local TIDE_REST_PIXELS, TIDE_REST_MIN, TIDE_REST_MAX = 0.25, 0.0005, 0.02
+local TIDE_WALL_PIXELS, TIDE_WALL_LIFT, TIDE_WALL_RIM, TIDE_RIM_PIXELS = 2, 0.45, 0.05, 2
+local TIDE_RIPPLE_REST, TIDE_WAVE_SCALE, TIDE_LEAN_SCALE, TIDE_SLOSH_MAX = 0.5, 0.25, 0.9, 0.3
+local TIDE_SPLASH, TIDE_SPLASH_WIDTH, TIDE_SPLASH_GAP = 5, 0.15, 0.2
+local TIDE_PARAMS = { entry = "all", kickColumns = 0, spring = 18, coupling = 5000, damping = 1.4 }
+local TIDE_PUSH_SLOTS, TIDE_MAX_DT = 64, 8 / 60
+local TIDE_RUN_SPEED, TIDE_TURN_RATE, TIDE_DIAGONAL = 7, 3.1, 0.7071
+local TIDE_JUMP, TIDE_LAND, TIDE_LAND_PER_SECOND, TIDE_LAND_MAX, TIDE_LAND_WIDTH, TIDE_AIR_GRACE = -2, 3, 2, 5, 0.3, 0.15
+local TIDE_UPPER_LEFT, TIDE_LOWER_LEFT = UPPER_LEFT_VERTEX or 1, LOWER_LEFT_VERTEX or 2
+local TIDE_UPPER_RIGHT, TIDE_LOWER_RIGHT = UPPER_RIGHT_VERTEX or 3, LOWER_RIGHT_VERTEX or 4
+local TIDE_MOVE_HOOKS = {
+	MoveForwardStart = { "forward", true }, MoveForwardStop = { "forward", false },
+	MoveBackwardStart = { "backward", true }, MoveBackwardStop = { "backward", false },
+	StrafeLeftStart = { "left", true }, StrafeLeftStop = { "left", false },
+	StrafeRightStart = { "right", true }, StrafeRightStop = { "right", false },
+	TurnLeftStart = { "turnLeft", true }, TurnLeftStop = { "turnLeft", false },
+	TurnRightStart = { "turnRight", true }, TurnRightStop = { "turnRight", false },
+}
+local tideKeys = { forward = false, backward = false, left = false, right = false, turnLeft = false, turnRight = false }
+local tideMotion, tideMotionBusy, tideAirborne, tideAirTime = nil, false, false, 0
+local tideCarry, tideSteps, tideStepClock = 0, 0, 0
+local tidePushRing, tideScratch = {}, {}
+local TIDE_EASE = Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.ExponentialEaseOut
+local Tide = SA_Tide
 
-local math_ceil, math_floor, math_min = math.ceil, math.floor, math.min
+local math_ceil, math_floor, math_max, math_min = math.ceil, math.floor, math.max, math.min
 local math_sin, math_cos = math.sin, math.cos
 local CLOCK_WRAP = 6000
 local FLICKER_MAX = 0.35
@@ -212,6 +238,12 @@ local ANIMATED = {
 			{ file = "bar_grass_4", rate = 0.32, alpha = 1, blend = "BLEND" },
 		},
 	},
+	tide = {
+		label = "Tide",
+		tide = true,
+		horizontal = true,
+		resourceOnly = true,
+	},
 	gnomes = {
 		label = "Dead gnomes",
 		horizontal = true,
@@ -234,10 +266,15 @@ BarTexture.CORNER_RADII = CORNER_RADII
 local animatedBars = {}
 local driver
 
+local function offered(style, includeCast)
+	if includeCast then return not style.resourceOnly end
+	return not style.castOnly
+end
+
 function BarTexture:Normalize(setting, includeCast)
 	if FLAT[setting] then return setting end
 	local style = ANIMATED[setting]
-	if style and (includeCast or not style.castOnly) then return setting end
+	if style and offered(style, includeCast) then return setting end
 	return "default"
 end
 
@@ -254,7 +291,7 @@ function BarTexture:Values(includeCast)
 		values[key] = style.label
 	end
 	for key, style in pairs(ANIMATED) do
-		if includeCast or not style.castOnly then values[key] = style.label end
+		if offered(style, includeCast) then values[key] = style.label end
 	end
 	return values
 end
@@ -383,6 +420,13 @@ local function hideLayers(state)
 	end
 end
 
+local function hideTide(state)
+	if state.tideShown then
+		state.tideFrame:Hide()
+		state.tideShown = false
+	end
+end
+
 local function hideColumns(state, fill)
 	for layer = 1, #state.columns do
 		for _, column in ipairs(state.columns[layer]) do
@@ -390,6 +434,7 @@ local function hideColumns(state, fill)
 			column.visible = false
 		end
 	end
+	hideTide(state)
 
 	if fill then
 		fill:SetAlpha(1)
@@ -426,6 +471,15 @@ local function applyStyle(state, style, fill, quality)
 	if style.wave then
 		state.layers = nil
 		hideLayers(state)
+		hideTide(state)
+		return
+	end
+
+	if style.tide then
+		state.layers = nil
+		hideLayers(state)
+		hideColumns(state, fill)
+		state.tide = nil
 		return
 	end
 
@@ -612,21 +666,7 @@ local function anchorWaveColumn(bar, column, reverse)
 	column.anchoredReverse = reverse
 end
 
-local function updateWaves(bar, state, dt, width, height, fill)
-	fill:SetAlpha(0)
-
-	if not state.wave or state.wave.width ~= width then
-		state.wave = Wave.New(width)
-	end
-	local wave = state.wave
-	wave:Advance(dt)
-
-	local fraction = readFillFraction(bar)
-	local fillWidth = fraction and fraction * width or nil
-
-	local reverse = bar:GetReverseFill() and true or false
-	local ppu = SoundAlerter.BarUtils:PixelsPerUnit(bar)
-	local minTop = 1 / ppu
+local function trackColor(bar, state, dt)
 	local r, g, b = bar:GetStatusBarColor()
 	if issecretvalue(state.r) or issecretvalue(state.g) or issecretvalue(state.b) then
 		state.r, state.g, state.b = nil, nil, nil
@@ -644,6 +684,361 @@ local function updateWaves(bar, state, dt, width, height, fill)
 		state.secretAge = nil
 		state.colorVersion = (state.colorVersion or 0) + 1
 	end
+	return r, g, b
+end
+
+local function tideStatusBar(parent)
+	local statusBar = CreateFrame("StatusBar", nil, parent)
+	statusBar:SetStatusBarTexture(TIDE_TEXTURE)
+	return statusBar
+end
+
+local function showDriver()
+	if driver then driver:Show() end
+end
+
+local function tideMotionInputs()
+	local turn = ((tideKeys.turnRight and 1 or 0) - (tideKeys.turnLeft and 1 or 0)) * TIDE_TURN_RATE
+	if not (IsPlayerMoving and IsPlayerMoving()) then return 0, 0, turn end
+	local speed = TIDE_RUN_SPEED
+	if GetUnitSpeed then
+		local current = GetUnitSpeed("player")
+		if current and not issecretvalue(current) and current > 0 then speed = current end
+	end
+	local forward = (tideKeys.forward and 1 or 0) - (tideKeys.backward and 1 or 0)
+	local side = (tideKeys.right and 1 or 0) - (tideKeys.left and 1 or 0)
+	if forward == 0 and side == 0 then forward = 1 end
+	if forward ~= 0 and side ~= 0 then speed = speed * TIDE_DIAGONAL end
+	return forward * speed, side * speed, turn
+end
+
+local function wakeTideMotion()
+	tideMotionBusy = true
+	showDriver()
+end
+
+local function splashTideBars(position, strength, width)
+	for bar in pairs(animatedBars) do
+		local state = bar.textureState
+		if state.tide and state.style and state.style.tide then
+			Tide.Splash(state.tide, position, strength, width)
+			state.tideAsleep = nil
+		end
+	end
+	showDriver()
+end
+
+local function tideJumped()
+	if tideAirborne then return end
+	tideAirborne, tideAirTime = true, 0
+	splashTideBars(0.5, TIDE_JUMP, 2)
+	wakeTideMotion()
+end
+
+local function tideTick(dt)
+	if not tideMotion then return end
+	if dt > TIDE_MAX_DT then dt = TIDE_MAX_DT end
+	local fixed = Tide.FIXED_STEP
+	local carry = tideCarry + dt
+	local steps = math_floor(carry / fixed + 1e-9)
+	tideCarry = carry - steps * fixed
+	tideSteps = steps
+	local ring, clock = tidePushRing, tideStepClock
+	if tideMotionBusy or tideAirborne then
+		local forward, side, turn = tideMotionInputs()
+		local busy = Tide.AdvanceMotion(tideMotion, steps, forward, side, turn)
+		local pushes = tideMotion.pushes
+		for index = 1, steps do
+			ring[(clock + index) % TIDE_PUSH_SLOTS + 1] = pushes[index]
+		end
+		if tideAirborne then
+			tideAirTime = tideAirTime + dt
+			if tideAirTime > TIDE_AIR_GRACE and not (IsFalling and IsFalling()) then
+				local strength = math_min(TIDE_LAND_MAX, TIDE_LAND + tideAirTime * TIDE_LAND_PER_SECOND)
+				tideAirborne = false
+				splashTideBars(0, strength, TIDE_LAND_WIDTH)
+				splashTideBars(1, strength, TIDE_LAND_WIDTH)
+			end
+		end
+		tideMotionBusy = busy or tideAirborne
+	else
+		for index = 1, steps do
+			ring[(clock + index) % TIDE_PUSH_SLOTS + 1] = 0
+		end
+	end
+	tideStepClock = clock + steps
+end
+
+local function installTideMotion()
+	if tideMotion then return end
+	tideMotion = Tide.NewMotion()
+	local sensor = CreateFrame("Frame")
+	sensor:RegisterEvent("PLAYER_STARTED_MOVING")
+	sensor:RegisterEvent("PLAYER_STOPPED_MOVING")
+	sensor:SetScript("OnEvent", wakeTideMotion)
+	if not hooksecurefunc then return end
+	for name, rule in pairs(TIDE_MOVE_HOOKS) do
+		if _G[name] then
+			local key, down = rule[1], rule[2]
+			hooksecurefunc(name, function()
+				tideKeys[key] = down
+				wakeTideMotion()
+			end)
+		end
+	end
+	if _G.JumpOrAscendStart then hooksecurefunc("JumpOrAscendStart", tideJumped) end
+end
+
+local function buildTide(bar, state)
+	local frame = CreateFrame("Frame", nil, state.clip)
+	frame:SetAllPoints(bar)
+	local wide = tideStatusBar(frame)
+	wide:SetAllPoints(bar)
+	wide:GetStatusBarTexture():SetAlpha(0)
+	local follower = CreateFrame("Frame", nil, frame)
+	local tall = tideStatusBar(frame)
+	tall:SetOrientation("VERTICAL")
+	tall:SetAllPoints(follower)
+	tall:GetStatusBarTexture():SetAlpha(0)
+	local overlay = CreateFrame("Frame", nil, frame)
+	overlay:SetAllPoints(bar)
+	overlay:SetFrameLevel(tall:GetFrameLevel() + 1)
+	local wall = overlay:CreateTexture(nil, "ARTWORK", nil, 3)
+	wall:SetTexture(TIDE_TEXTURE)
+	wall:SetTexCoord(0, 1, 0, TIDE_WALL_RIM)
+	state.tideFrame, state.tideWide, state.tideFollower, state.tideTall = frame, wide, follower, tall
+	state.tideOverlay, state.tideWall = overlay, wall
+	state.tideSlices, state.tideRims, state.tideEdges = {}, {}, {}
+	state.tideShown = true
+end
+
+local function syncTide(bar, state)
+	local low, high = bar:GetMinMaxValues()
+	local value = bar:GetValue()
+	local wide, tall = state.tideWide, state.tideTall
+	wide:SetMinMaxValues(low, high)
+	tall:SetMinMaxValues(low, high)
+	wide:SetValue(value)
+	tall:SetValue(value)
+end
+
+local function tideValue(bar, value)
+	local state = bar.textureState
+	if not (state and state.tideFrame and state.style and state.style.tide) then return end
+	state.tideWide:SetValue(value, TIDE_EASE)
+	state.tideTall:SetValue(value, TIDE_EASE)
+	state.tidePending = true
+	state.tideAsleep = nil
+	showDriver()
+end
+
+local function tideRange(bar, low, high)
+	local state = bar.textureState
+	if not (state and state.tideFrame and state.style and state.style.tide) then return end
+	state.tideWide:SetMinMaxValues(low, high)
+	state.tideTall:SetMinMaxValues(low, high)
+end
+
+local function anchorSlice(state, slice, rim, index)
+	local fill, follower, width, rimHeight = state.tideTall:GetStatusBarTexture(), state.tideFollower, state.tideSliceWidth, state.tideRimHeight
+	slice:ClearAllPoints()
+	rim:ClearAllPoints()
+	if state.tideReverse then
+		slice:SetPoint("TOPLEFT", fill, "TOPLEFT", (index - 1) * width, 0)
+		slice:SetPoint("BOTTOMRIGHT", follower, "BOTTOMLEFT", index * width, 0)
+		rim:SetPoint("TOPLEFT", fill, "TOPLEFT", (index - 1) * width, 0)
+		rim:SetPoint("BOTTOMRIGHT", fill, "TOPLEFT", index * width, -rimHeight)
+	else
+		slice:SetPoint("TOPRIGHT", fill, "TOPRIGHT", -(index - 1) * width, 0)
+		slice:SetPoint("BOTTOMLEFT", follower, "BOTTOMRIGHT", -index * width, 0)
+		rim:SetPoint("TOPRIGHT", fill, "TOPRIGHT", -(index - 1) * width, 0)
+		rim:SetPoint("BOTTOMLEFT", fill, "TOPRIGHT", -index * width, -rimHeight)
+	end
+end
+
+local function tideSlice(state, index)
+	local slice = state.tideSlices[index]
+	if slice then return slice, state.tideRims[index] end
+	slice = state.tideOverlay:CreateTexture(nil, "ARTWORK", nil, 1)
+	slice:SetTexture(TIDE_TEXTURE)
+	local rim = state.tideOverlay:CreateTexture(nil, "ARTWORK", nil, 2)
+	rim:SetTexture(TIDE_TEXTURE)
+	rim:SetTexCoord(0, 1, 0, TIDE_WALL_RIM)
+	state.tideSlices[index], state.tideRims[index] = slice, rim
+	anchorSlice(state, slice, rim, index)
+	return slice, rim
+end
+
+local function layoutTide(bar, state, width, height, reverse, count, ppu)
+	local layout = state.tideLayout
+	if layout and layout.width == width and layout.height == height and layout.reverse == reverse and layout.count == count and layout.ppu == ppu then return end
+	if layout then
+		layout.width, layout.height, layout.reverse, layout.count, layout.ppu = width, height, reverse, count, ppu
+	else
+		state.tideLayout = { width = width, height = height, reverse = reverse, count = count, ppu = ppu }
+	end
+	state.tideReverse = reverse
+	state.tideSliceWidth = width / count
+	state.tideRimHeight = TIDE_RIM_PIXELS / ppu
+	state.tideReach = height * TIDE_WAVE_SCALE * 2
+	state.tideLimit = height * TIDE_SLOSH_MAX
+	state.tideLeanUnit = height * TIDE_LEAN_SCALE / count
+	state.tidePpu = ppu
+	state.tideNearTop, state.tideFarTop = TIDE_UPPER_RIGHT, TIDE_UPPER_LEFT
+	state.tideNearBottom, state.tideFarBottom = TIDE_LOWER_RIGHT, TIDE_LOWER_LEFT
+	if reverse then
+		state.tideNearTop, state.tideFarTop = TIDE_UPPER_LEFT, TIDE_UPPER_RIGHT
+		state.tideNearBottom, state.tideFarBottom = TIDE_LOWER_LEFT, TIDE_LOWER_RIGHT
+	end
+
+	local wideFill = state.tideWide:GetStatusBarTexture()
+	local edge = reverse and "LEFT" or "RIGHT"
+	state.tideWide:SetReverseFill(reverse)
+	local follower = state.tideFollower
+	follower:ClearAllPoints()
+	follower:SetPoint("TOP" .. edge, wideFill, "TOP" .. edge, 0, 0)
+	follower:SetPoint("BOTTOM" .. edge, wideFill, "BOTTOM" .. edge, 0, 0)
+	follower:SetWidth(width)
+
+	local wall = state.tideWall
+	wall:ClearAllPoints()
+	wall:SetPoint("TOP" .. edge, wideFill, "TOP" .. edge, 0, 0)
+	wall:SetPoint("BOTTOM" .. edge, wideFill, "BOTTOM" .. edge, 0, 0)
+	wall:SetWidth(TIDE_WALL_PIXELS / ppu)
+
+	local slices, rims = state.tideSlices, state.tideRims
+	for index = 1, #slices do
+		local slice, rim = slices[index], rims[index]
+		if index <= count then
+			anchorSlice(state, slice, rim, index)
+			slice:Show()
+			rim:Show()
+		else
+			slice:Hide()
+			rim:Hide()
+		end
+	end
+	for index = #slices + 1, count do
+		tideSlice(state, index)
+	end
+	local edges = state.tideEdges
+	for index = 0, #edges do
+		edges[index] = nil
+	end
+	state.tideColorVersion = nil
+end
+
+local function tideColors(state, r, g, b, count)
+	if issecretvalue(r) or issecretvalue(g) or issecretvalue(b) then
+		state.tideWall:SetVertexColor(r, g, b, 1)
+	else
+		state.tideWall:SetVertexColor(r + (1 - r) * TIDE_WALL_LIFT, g + (1 - g) * TIDE_WALL_LIFT, b + (1 - b) * TIDE_WALL_LIFT, 1)
+	end
+	local slices, rims = state.tideSlices, state.tideRims
+	for index = 1, count do
+		slices[index]:SetVertexColor(r, g, b, 1)
+		rims[index]:SetVertexColor(r, g, b, 1)
+	end
+end
+
+local function updateTide(bar, state, dt, width, height, fill)
+	fill:SetAlpha(0)
+	if not state.tideShown then
+		state.tideFrame:Show()
+		state.tideShown = true
+	end
+	local ppu = SoundAlerter.BarUtils:PixelsPerUnit(bar)
+	local count = TIDE_SLICES[state.quality] or TIDE_SLICES.normal
+	layoutTide(bar, state, width, height, bar:GetReverseFill() and true or false, count, ppu)
+
+	local body = state.tide
+	if not body then
+		body = Tide.New(count + 1, TIDE_RIPPLE_REST, TIDE_PARAMS)
+		state.tide = body
+	elseif body.n ~= count + 1 then
+		Tide.Resize(body, count + 1, TIDE_RIPPLE_REST)
+	end
+	local reach = state.tideReach
+	local pixels = math_max(1, reach * 0.5 * ppu)
+	if state.tideRestPixels ~= pixels or state.tideRestBody ~= body then
+		state.tideRestPixels, state.tideRestBody = pixels, body
+		Tide.Configure(body, { rest = math_min(TIDE_REST_MAX, math_max(TIDE_REST_MIN, TIDE_REST_PIXELS / pixels)) })
+	end
+
+	local clock = (state.tideClock or 0) + dt
+	state.tideClock = clock
+	if state.tidePending and clock - (state.tideSplashAt or -TIDE_SPLASH_GAP) >= TIDE_SPLASH_GAP then
+		state.tidePending = nil
+		state.tideSplashAt = clock
+		Tide.Splash(body, 0, TIDE_SPLASH, TIDE_SPLASH_WIDTH)
+	end
+
+	local now = tideStepClock
+	local from = state.tideStepAt or (now - tideSteps)
+	if dt <= 0 then from = now end
+	local steps = now - from
+	if steps > TIDE_PUSH_SLOTS then
+		steps = TIDE_PUSH_SLOTS
+		from = now - steps
+	end
+	local pushes = tideScratch
+	local ring = tidePushRing
+	for index = 1, steps do
+		pushes[index] = ring[(from + index) % TIDE_PUSH_SLOTS + 1] or 0
+	end
+	local moving = Tide.Advance(body, steps, pushes)
+	local lean = tideMotion and tideMotion.lean or 0
+	local asleep = not moving and not state.tidePending and not tideMotionBusy and lean == 0
+	state.tideAsleep = asleep
+	if asleep then state.tideStepAt = nil else state.tideStepAt = now end
+
+	local r, g, b = trackColor(bar, state, dt)
+	local colorVersion = state.colorVersion
+	if state.tideColorVersion ~= colorVersion then
+		tideColors(state, r, g, b, count)
+		state.tideColorVersion = colorVersion
+	end
+
+	local edges, heights = state.tideEdges, body.h
+	local limit, tilt = state.tideLimit, -lean * state.tideLeanUnit
+	local slices, rims = state.tideSlices, state.tideRims
+	local nearTop, farTop, nearBottom, farBottom = state.tideNearTop, state.tideFarTop, state.tideNearBottom, state.tideFarBottom
+	local previous, previousChanged
+	for index = 0, count do
+		local shift = tilt * index + (heights[index + 1] - TIDE_RIPPLE_REST) * reach
+		if shift > limit then shift = limit elseif shift < -limit then shift = -limit end
+		shift = math_floor(shift * ppu + 0.5) / ppu
+		local changed = edges[index] ~= shift
+		if changed then edges[index] = shift end
+		if index > 0 and (changed or previousChanged) then
+			local slice, rim = slices[index], rims[index]
+			slice:SetVertexOffset(nearTop, 0, previous)
+			slice:SetVertexOffset(farTop, 0, shift)
+			rim:SetVertexOffset(nearTop, 0, previous)
+			rim:SetVertexOffset(farTop, 0, shift)
+			rim:SetVertexOffset(nearBottom, 0, previous)
+			rim:SetVertexOffset(farBottom, 0, shift)
+		end
+		previous, previousChanged = shift, changed
+	end
+end
+
+local function updateWaves(bar, state, dt, width, height, fill)
+	fill:SetAlpha(0)
+
+	if not state.wave or state.wave.width ~= width then
+		state.wave = Wave.New(width)
+	end
+	local wave = state.wave
+	wave:Advance(dt)
+
+	local fraction = readFillFraction(bar)
+	local fillWidth = fraction and fraction * width or nil
+
+	local reverse = bar:GetReverseFill() and true or false
+	local ppu = SoundAlerter.BarUtils:PixelsPerUnit(bar)
+	local minTop = 1 / ppu
+	local r, g, b = trackColor(bar, state, dt)
 
 	for layer = 1, Wave.LAYER_COUNT do
 		local spacing = WAVE_COLUMN_PIXELS[layer]
@@ -697,6 +1092,7 @@ end
 
 function BarTexture:Update(bar, dt)
 	local state = bar.textureState
+	if state.tideAsleep and not tideMotionBusy and state.style and state.style.tide then return end
 	if state.style and state.style.wave then
 		local accumulated = (state.accumulated or 0) + dt
 		if accumulated < WAVE_INTERVAL then
@@ -719,6 +1115,13 @@ function BarTexture:Update(bar, dt)
 	end
 
 	state.clip:Show()
+
+	if state.style.tide then
+		anchorClip(state, bar)
+		updateTide(bar, state, dt, width, height, fill)
+		return
+	end
+
 	anchorClip(state, fill)
 
 	if state.style.wave then
@@ -745,9 +1148,17 @@ local function ensureDriver()
 
 		local dt = self.elapsed
 		self.elapsed = 0
+		tideTick(dt)
+		local awake = tideMotionBusy or tideAirborne
 		for bar in pairs(animatedBars) do
-			if bar:IsVisible() then
-				local state = bar.textureState
+			local state = bar.textureState
+			local tide = state.style and state.style.tide
+			if tide and state.tideAsleep and not tideMotionBusy then
+				state.pending = 0
+			elseif tide and not bar:IsVisible() then
+				state.tideAsleep, state.tideStepAt, state.pending = true, nil, 0
+			elseif tide or bar:IsVisible() then
+				awake = true
 				local step = dt
 				if state.quality == "low" then
 					step = (state.pending or 0) + dt
@@ -761,10 +1172,21 @@ local function ensureDriver()
 				if step then
 					BarTexture:Update(bar, step)
 				end
+			else
+				awake = true
 			end
 		end
+		if not awake then self:Hide() end
 	end)
 	return driver
+end
+
+function BarTexture:TideBody(bar)
+	local state = bar.textureState
+	if not (state and state.tide and state.style and state.style.tide) then return nil end
+	state.tideAsleep = nil
+	showDriver()
+	return state.tide
 end
 
 function BarTexture:SetAnimation(bar, style, quality)
@@ -772,7 +1194,7 @@ function BarTexture:SetAnimation(bar, style, quality)
 		quality = self:NormalizeQuality(quality)
 		local state = bar.textureState
 		if not state then
-			state = { textures = {}, offsets = {}, rises = {}, columns = { {}, {}, {} }, clock = 0 }
+			state = { textures = {}, offsets = {}, rises = {}, columns = { {}, {}, {} }, tideColumns = {}, clock = 0 }
 			bar.textureState = state
 			createFrames(bar, state)
 		end
@@ -781,6 +1203,17 @@ function BarTexture:SetAnimation(bar, style, quality)
 			applyStyle(state, style, bar:GetStatusBarTexture(), quality)
 		end
 		setBevel(bar, state, style.border == "liquid")
+		if style.tide then
+			if not state.tideFrame then buildTide(bar, state) end
+			installTideMotion()
+			if not state.tideHooked and hooksecurefunc then
+				hooksecurefunc(bar, "SetValue", tideValue)
+				hooksecurefunc(bar, "SetMinMaxValues", tideRange)
+				state.tideHooked = true
+			end
+			syncTide(bar, state)
+		end
+		state.tideAsleep = nil
 		animatedBars[bar] = true
 		self:Update(bar, style.wave and WAVE_INTERVAL or 0)
 		ensureDriver():Show()
@@ -807,7 +1240,7 @@ end
 function BarTexture:Apply(bar, setting, quality)
 	if not bar then return end
 
-	setting = self:Normalize(setting, true)
+	if not (FLAT[setting] or ANIMATED[setting]) then setting = "default" end
 	local flat = FLAT[setting]
 	local path = flat and flat.path or self.STATUSBAR_PATH
 

@@ -21,6 +21,12 @@ local JUMP_YARDS = 20
 local MOVE_SPEED = 0.5
 local SNAP_POINTS = 3
 local DIM_ALPHA = 0.55
+local BUMP_POINTS = 5
+local BUMP_FROM = 1.18
+local BUMP_TIME = 0.12
+local TEXT_STEPS = 32
+local SIGN_RATIO = 0.62
+local SIGN_LIFT = 0.08
 local FONT_PATH = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 
 local WAKE_EVENTS = {
@@ -59,6 +65,11 @@ function SpeedMeter.Classify(speed, mode, tintMounted)
         end
     end
     return percent, tint
+end
+
+function SpeedMeter.ShouldBump(shown, percent, route)
+    if route == "last" or type(shown) ~= "number" or type(percent) ~= "number" then return false end
+    return math_abs(percent - shown) >= BUMP_POINTS
 end
 
 function SpeedMeter.Snap(percent, anchor)
@@ -261,31 +272,41 @@ function SpeedMeter:Render()
         percent, tint, route, alive = self:Read()
     end
 
-    local last = self.last
+    local last, face, sign = self.last, self.face, self.sign
     local dim = route == "last"
     local color = tint == "boost" and db.boostColor or tint == "slow" and db.slowColor or db.baseColor
     if last.percent ~= percent or last.dim ~= dim then
+        if db.bump ~= false and SpeedMeter.ShouldBump(last.percent, percent, route) then
+            self.bump:Stop()
+            self.bump:Play()
+        end
         last.percent, last.dim = percent, dim
-        local label = percent and string_format(dim and "~%d%%" or "%d%%", percent) or "--"
+        local label = percent and string_format(dim and "~%d" or "%d", percent) or "--"
         if last.label ~= label then
             last.label = label
             text:SetText(label)
+        end
+        local signed = percent ~= nil
+        if last.signed ~= signed then
+            last.signed = signed
+            sign:SetShown(signed)
         end
     end
     local alpha = dim and DIM_ALPHA or 1
     if last.alpha ~= alpha then
         last.alpha = alpha
-        text:SetAlpha(alpha)
+        face:SetAlpha(alpha)
     end
 
     local visible = not (db.hideAtBaseline and db.locked and tint == "base")
     if last.visible ~= visible then
         last.visible = visible
-        text:SetShown(visible)
+        face:SetShown(visible)
     end
     if last.color ~= color then
         last.color = color
         text:SetTextColor(color.r, color.g, color.b)
+        sign:SetTextColor(color.r, color.g, color.b)
     end
     return alive and true or false
 end
@@ -298,10 +319,12 @@ function SpeedMeter:Apply()
     frame:SetScale(db.scale)
     frame:SetSize(db.fontSize * 4, db.fontSize + GRAB_PADDING * 2)
     self.text:SetFont(FONT_PATH, db.fontSize, "OUTLINE")
-    self.bg:SetShown(not db.locked)
-
-    BarUtils:LoadPosition(frame, db, "", 0, DEFAULT_Y)
-    BarUtils:UpdateVisibility(frame, db)
+    self.sign:SetFont(FONT_PATH, math_floor(db.fontSize * SIGN_RATIO + 0.5), "OUTLINE")
+    self.sign:ClearAllPoints()
+    self.sign:SetPoint("BOTTOMLEFT", self.text, "BOTTOMRIGHT", 1, math_floor(db.fontSize * SIGN_LIFT + 0.5))
+    frame:SetShown(db.enabled and true or false)
+    self.screen:SetLocked(db.locked, db.enabled)
+    self.screen:Place()
 
     if db.enabled and db.locked then
         self:Attach()
@@ -312,12 +335,17 @@ function SpeedMeter:Apply()
     end
 end
 
-function SpeedMeter:ResetPosition()
-    if not self.db then return end
-    self.db.PositionX = 0
-    self.db.PositionY = DEFAULT_Y
-    self:Apply()
+local function textScale(value)
+    value = math_floor(value * TEXT_STEPS + 0.5) / TEXT_STEPS
+    if SpeedMeter.textScale == value then return end
+    SpeedMeter.textScale = value
+    SpeedMeter.text:SetTextScale(value)
+    SpeedMeter.sign:SetTextScale(value)
 end
+
+local function bumpStart() textScale(BUMP_FROM) end
+local function bumpUpdate(animation) textScale(BUMP_FROM + (1 - BUMP_FROM) * animation:GetSmoothProgress()) end
+local function bumpRest() textScale(1) end
 
 function SpeedMeter:Initialize()
     if self.initialized then return end
@@ -327,24 +355,26 @@ function SpeedMeter:Initialize()
     self.track = SpeedMeter.NewTrack()
     self.position = SoundAlerter.PlayerWorldPosition
 
-    self.dragProxy = setmetatable({}, {
-        __index = function(_, key)
-            local db = SpeedMeter.db
-            return db and db[key]
-        end,
-    })
+    self.frame = BarUtils:CreateContainerFrame("SoundAlerterSpeedMeter", self.db.fontSize * 4, self.db.fontSize + GRAB_PADDING * 2, DEFAULT_Y)
+    self.screen = BarUtils:Anchors()
+    self.screen:Add(self.frame, { name = "Speed meter", store = BarUtils.Keys(function() return SpeedMeter.db end, ""), x = 0, y = DEFAULT_Y })
 
-    self.frame = BarUtils:CreateContainerFrame("SoundAlerterSpeedMeter", self.db.fontSize * 4, self.db.fontSize + GRAB_PADDING * 2, DEFAULT_Y, self.dragProxy, function()
-        BarUtils:SavePosition(SpeedMeter.frame, SpeedMeter.db, "")
-    end, false)
-
-    self.bg = self.frame:CreateTexture(nil, "BACKGROUND")
-    self.bg:SetAllPoints()
-    self.bg:SetColorTexture(0, 0, 0, 0.45)
-
-    self.text = BarUtils:CreateFontString(self.frame, self.db.fontSize, "OUTLINE")
+    self.face = CreateFrame("Frame", nil, self.frame)
+    self.face:SetAllPoints()
+    self.text = BarUtils:CreateFontString(self.face, self.db.fontSize, "OUTLINE")
     self.text:ClearAllPoints()
-    self.text:SetPoint("CENTER", self.frame, "CENTER", 0, 0)
+    self.text:SetPoint("CENTER", self.face, "CENTER", 0, 0)
+    self.sign = BarUtils:CreateFontString(self.face, math_floor(self.db.fontSize * SIGN_RATIO + 0.5), "OUTLINE")
+    self.sign:SetText("%")
+
+    self.bump = self.face:CreateAnimationGroup()
+    local grow = self.bump:CreateAnimation("Animation")
+    grow:SetDuration(BUMP_TIME)
+    grow:SetSmoothing("OUT")
+    grow:SetScript("OnPlay", bumpStart)
+    grow:SetScript("OnUpdate", bumpUpdate)
+    grow:SetScript("OnFinished", bumpRest)
+    grow:SetScript("OnStop", bumpRest)
 
     self.events = CreateFrame("Frame")
     self.events:SetScript("OnEvent", function(_, event, unit) SpeedMeter:OnEvent(event, unit) end)
@@ -360,23 +390,29 @@ local SPEED_SAMPLES = { { 130, "boostColor" }, { 100, "baseColor" }, { 60, "slow
 local SpeedPreview = { height = 56 }
 
 function SpeedPreview.build(stage)
-    local state = { labels = {} }
+    local state = { labels = {}, signs = {} }
     for index = 1, #SPEED_SAMPLES do
         local label = stage:CreateFontString(nil, "OVERLAY")
         label:SetPoint("CENTER", stage, "CENTER", (index - 2) * 78, 0)
-        state.labels[index] = label
+        local sign = stage:CreateFontString(nil, "OVERLAY")
+        sign:SetPoint("BOTTOMLEFT", label, "BOTTOMRIGHT", 1, 0)
+        state.labels[index], state.signs[index] = label, sign
     end
     return state
 end
 
 function SpeedPreview.update(state, settings)
+    local size = math_floor(math.min(30, settings.fontSize * settings.scale))
     for index = 1, #SPEED_SAMPLES do
         local sample = SPEED_SAMPLES[index]
-        local label = state.labels[index]
+        local label, sign = state.labels[index], state.signs[index]
         local color = settings[sample[2]]
-        label:SetFont(FONT_PATH, math_floor(math.min(30, settings.fontSize * settings.scale)), "OUTLINE")
+        label:SetFont(FONT_PATH, size, "OUTLINE")
         label:SetTextColor(color.r, color.g, color.b)
-        label:SetText(string_format("%d%%", sample[1]))
+        label:SetText(string_format("%d", sample[1]))
+        sign:SetFont(FONT_PATH, math_floor(size * SIGN_RATIO + 0.5), "OUTLINE")
+        sign:SetTextColor(color.r, color.g, color.b)
+        sign:SetText("%")
     end
 end
 
@@ -400,13 +436,14 @@ function SoundAlerter:BuildSpeedMeterOptions()
         lock = {
             key = "locked",
             hint = "Unlocked: drag the meter. A 100% preview shows while unlocked.",
-            reset = function()
+            screen = function()
                 local active = meter()
-                if active then active:ResetPosition() end
+                return active and active.screen
             end,
         },
         rows = {
             Page.Toggle("hideAtBaseline", "Hide at base speed", "Hide the number at exactly 100% on foot or swimming, so it only shows when something changes your speed. Walking, slows and boosts still show.", false, "General"),
+            Page.Toggle("bump", "Bump on change", "Give the number a short pop when your speed changes by 5 points or more: a form, a mount, a sprint or a slow. Small changes and the dimmed combat value never bump.", false, "Look"),
             Page.Range("fontSize", "Font size", "Size of the number.", 8, 40, 1, false, "Look", " px"),
             Page.Color("boostColor", "Boosted color", "Above 100% on foot or swimming.", false, "Look"),
             Page.Color("slowColor", "Slowed color", "Below 100% on foot or swimming, walking included.", false, "Look"),

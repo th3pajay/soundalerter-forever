@@ -955,6 +955,7 @@ function Methods:SelectTab(key, animate)
     local store = TabStore()
     if store then store[self.spec.title] = key end
     self:Populate(key)
+    self:PlacePreview()
     self.layoutSignature = nil
     self.scroll:SetVerticalScroll(0)
     if self.settings then self:Refresh() end
@@ -1127,7 +1128,19 @@ function Methods:Refresh()
     end
 
     self:Layout(settings)
-    if self.spec.preview then self.spec.preview.update(self.previewState, settings) end
+    if self.spec.preview and self.previewShown ~= false then self.spec.preview.update(self.previewState, settings, self.tab) end
+end
+
+function Methods:PlacePreview()
+    local preview = self.spec.preview
+    if not preview or not self.previewCard then return end
+    local shown = not preview.tabs or preview.tabs[self.tab] == true
+    if shown == self.previewShown then return end
+    self.previewShown = shown
+    self.previewCard:SetShown(shown)
+    local offset = shown and -(preview.height + 42) or 0
+    self.infoCard:SetPoint("TOPLEFT", self.infoCard:GetParent(), "TOPLEFT", 0, offset)
+    self.infoCard:SetPoint("TOPRIGHT", self.infoCard:GetParent(), "TOPRIGHT", 0, offset)
 end
 
 function Methods:AddRow(row, advanced)
@@ -1362,7 +1375,7 @@ local function BuildPage(spec)
     title:SetText(spec.title)
     local blurb = Text(frame, 11.5, COLOR.muted)
     blurb:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
-    blurb:SetPoint("RIGHT", frame, "RIGHT", (spec.lock and spec.lock.reset) and -250 or -150, 0)
+    blurb:SetPoint("RIGHT", frame, "RIGHT", (spec.lock and spec.lock.screen) and -250 or -150, 0)
     blurb:SetText(spec.blurb or "")
 
     page.master = MakeToggle(frame, function(value) page:Change("enabled", value) end)
@@ -1402,7 +1415,7 @@ local function BuildPage(spec)
         pill:SetScript("OnClick", flip)
         SA_MenuFX.Press(pill, fill, label)
         page.lockPill = { frame = pill, label = label, edges = Outline(pill, COLOR.on) }
-        if lock.reset then
+        if lock.screen then
             reset:SetWidth(resetLabel:GetStringWidth() + 4)
             local where = CreateFrame("Button", nil, frame)
             where:SetSize(100, 16)
@@ -1410,7 +1423,10 @@ local function BuildPage(spec)
             local whereLabel = Text(where, 11, COLOR.muted, "RIGHT")
             whereLabel:SetAllPoints(where)
             whereLabel:SetText("Reset position")
-            where:SetScript("OnClick", function() lock.reset() end)
+            where:SetScript("OnClick", function()
+                local group = lock.screen()
+                if group then group:Reset() end
+            end)
             where:SetScript("OnEnter", function() whereLabel:SetTextColor(COLOR.accent[1], COLOR.accent[2], COLOR.accent[3]) end)
             where:SetScript("OnLeave", function() whereLabel:SetTextColor(COLOR.muted[1], COLOR.muted[2], COLOR.muted[3]) end)
         end
@@ -1469,12 +1485,14 @@ local function BuildPage(spec)
         stage:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -24)
         stage:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 6)
         page.previewState = spec.preview.build(stage)
+        page.previewCard = card
     end
 
     local info = CreateFrame("Frame", nil, right)
     info:SetPoint("TOPLEFT", right, "TOPLEFT", 0, -(previewHeight > 0 and previewHeight + 42 or 0))
     info:SetPoint("TOPRIGHT", right, "TOPRIGHT", 0, -(previewHeight > 0 and previewHeight + 42 or 0))
     info:SetHeight(130)
+    page.infoCard = info
     local infoFill = Paint(info, COLOR.card)
     infoFill:SetAllPoints(info)
     Outline(info, COLOR.line)

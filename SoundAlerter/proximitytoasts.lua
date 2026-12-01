@@ -57,19 +57,19 @@ local classColorCache = {}
 ProximityToasts.lastToastTime = {}
 ProximityToasts.initialized = false
 
-local PROXIMITY_TOAST_PREVIEWABLE_KEYS = {}
+local scratch = {}
 
 function ProximityToasts:GetSettings()
-    local db = SoundAlerter.db1.profile
-    db.proximityToasts = db.proximityToasts or {}
-    return db.proximityToasts
+    return self.db
+end
+
+function ProximityToasts:Sighting()
+    for key in pairs(scratch) do scratch[key] = nil end
+    return scratch
 end
 
 function ProximityToasts:Apply(changedKey)
     if changedKey == "toastStyle" then self:ApplyStyle() end
-    if changedKey and self:GetSettings()[changedKey] and PROXIMITY_TOAST_PREVIEWABLE_KEYS[changedKey] then
-        SoundAlerter:PlayVoice(SoundAlerter.db1.profile.sapath..changedKey..".mp3")
-    end
 end
 
 local SafeUnitName = SA_COMPAT.SafeUnitName
@@ -142,7 +142,7 @@ local function PaintWatch(toast, view)
 end
 
 local function PaintBorder(toast, view)
-    if SoundAlerter.db1.profile.proximityToasts.rainbowBorder then return end
+    if ProximityToasts.db.rainbowBorder then return end
     local tint = view.watched and WATCH_RED or BORDER_RED
     toast:SetBackdropBorderColor(tint[1], tint[2], tint[3], 1)
 end
@@ -482,7 +482,7 @@ local function HookSecureButton(secureButton, toast)
         end
         if InCombatLockdown() or not IsShiftKeyDown() then return end
         local unitName = toast.userData and toast.userData.unitName
-        if unitName and SoundAlerter.db1.profile.proximityToasts.enableFocusTarget then
+        if unitName and ProximityToasts.db.enableFocusTarget then
             ApplyFocusMacro(self, unitName)
         end
     end)
@@ -508,7 +508,7 @@ local function ArmSecureButton(button, unitName)
     button:SetAttribute("type1", "macro")
     button:SetAttribute("macrotext1", "/target " .. safeUnitName)
 
-    if SoundAlerter.db1.profile.proximityToasts.enableFocusTarget then
+    if ProximityToasts.db.enableFocusTarget then
         button:SetAttribute("shift-type1", "macro")
         ApplyFocusMacro(button, unitName)
     end
@@ -541,12 +541,12 @@ local function CanDismissOnClick()
     if InCombatLockdown() then
         return false
     end
-    local settings = SoundAlerter.db1.profile.proximityToasts
+    local settings = ProximityToasts.db
     return settings and settings.clickEnabled
 end
 
 local function TickBorder(toast, now)
-    if SoundAlerter.db1.profile.proximityToasts.rainbowBorder then
+    if ProximityToasts.db.rainbowBorder then
         local r, g, b = SA_Toast.RainbowColor(now)
         toast:SetBackdropBorderColor(r, g, b, 1)
     elseif toast.view and toast.view.high and not toast.view.watched then
@@ -605,21 +605,6 @@ function ProximityToasts:Initialize()
         return
     end
     self.inCombat = InCombatLockdown() and true or false
-
-    local sadb = SoundAlerter.db1.profile
-    if not sadb.proximityToasts then
-        sadb.proximityToasts = {}
-    end
-
-    if sadb.proximityToasts.clickEnabled == nil then
-        sadb.proximityToasts.clickEnabled = true
-    end
-    if sadb.proximityToasts.enableClickToTarget == nil then
-        sadb.proximityToasts.enableClickToTarget = true
-    end
-    if sadb.proximityToasts.enableFocusTarget == nil then
-        sadb.proximityToasts.enableFocusTarget = true
-    end
 
     self:ApplyStyle()
     engine:Initialize()
@@ -776,15 +761,17 @@ function ProximityToasts:RefreshWatched()
     end
 end
 
-function ProximityToasts:ShowToast(unitName, className, distance, guid, level, unitToken, customTitle, nearbyCount, secondName, watched)
-    local sadb = SoundAlerter.db1.profile
+function ProximityToasts:ShowToast(sighting)
+    local settings = self.db
+    local unitName, className, distance, guid, level = sighting.name, sighting.class, sighting.band, sighting.guid, sighting.level
+    local unitToken, customTitle, nearbyCount, secondName = sighting.unit, sighting.title, sighting.nearby, sighting.second
 
     if not self.initialized then
         SoundAlerter:Debug("ProximityToasts", "toast blocked: not initialized")
         return
     end
 
-    if not sadb.proximityToasts or not sadb.proximityToasts.enabled then
+    if not settings or not (settings.enabled or sighting.test) then
         SoundAlerter:Debug("ProximityToasts", "toast blocked: toasts disabled in options (%s)", tostring(unitName))
         return
     end
@@ -794,12 +781,12 @@ function ProximityToasts:ShowToast(unitName, className, distance, guid, level, u
         return
     end
 
-    if guid and not self:ShouldShowToast(guid) then
+    if guid and not sighting.test and not self:ShouldShowToast(guid) then
         SoundAlerter:Debug("ProximityToasts", "toast blocked: %s is on the toast cooldown", unitName)
         return
     end
 
-    local maxConcurrent = sadb.proximityToasts.maxConcurrent or 3
+    local maxConcurrent = settings.maxConcurrent or 3
     if #engine.active >= maxConcurrent then
         local oldest = engine.active[1]
         if oldest then engine:Release(oldest) end
@@ -813,7 +800,7 @@ function ProximityToasts:ShowToast(unitName, className, distance, guid, level, u
 
     SoundAlerter:Debug("ProximityToasts", "showing toast for %s (%s), %d/%d active", unitName, className or "UNKNOWN", #engine.active, maxConcurrent)
 
-    if sadb.proximityToasts.useClassColors and className then
+    if settings.useClassColors and className then
 
         local r, g, b = GetClassColor(className)
         toast:SetBackdropColor(r, g, b, 0.85)
@@ -825,22 +812,22 @@ function ProximityToasts:ShowToast(unitName, className, distance, guid, level, u
     if nearbyCount == 0 then nearbyCount = 1 end
 
     local Style = SA_ToastStyle
-    local style = engine.config.style or Style.Normalize(sadb.proximityToasts.toastStyle)
+    local style = engine.config.style or Style.Normalize(settings.toastStyle)
     local classLabel = className and (className:sub(1, 1) .. className:sub(2):lower()) or "Enemy"
     local view = {
         style = style,
         className = className,
         iconTexture = CLASS_ICONS[className] or "Interface\\Icons\\Ability_Rogue_Ambush",
-        primary = (sadb.proximityToasts.showPlayerName and unitName) or classLabel,
-        second = sadb.proximityToasts.showPlayerName and secondName ~= "" and secondName or nil,
+        primary = (settings.showPlayerName and unitName) or classLabel,
+        second = settings.showPlayerName and secondName ~= "" and secondName or nil,
         band = distance,
         bandRank = Style.BandRank(distance),
         levelShort = Style.LevelText(level),
         groupText = Style.GroupText(nearbyCount),
         tag = "NEARBY",
         sideLabel = className and className:upper() or "ENEMY",
-        auras = sadb.proximityToasts.showAuraIcons and CollectAuras(unitToken) or {},
-        watched = watched and true or false,
+        auras = settings.showAuraIcons and CollectAuras(unitToken) or {},
+        watched = sighting.watched and true or false,
     }
     if style == "threat" then
         local threatLevel, _, why = Style.Threat(className, distance, nearbyCount)
@@ -879,7 +866,7 @@ function ProximityToasts:ShowToast(unitName, className, distance, guid, level, u
         end
     end
 
-    engine:Start(toast, sadb.proximityToasts.displayDuration or 3.0)
+    engine:Start(toast, sighting.duration or settings.displayDuration or 3.0)
 end
 
 local function SwitchProfile(module)
@@ -909,6 +896,25 @@ end
 
 local SA_DEBUG_GATE_NOTE = "Debug mode is off — enable it in /sa options to use developer/testing commands."
 
+local function previewVoice(file)
+    local emitter = SoundAlerter.Emitter
+    local context = emitter:Context("preview")
+    context.sound, context.channel = file, "Master"
+    emitter:Emit(context)
+end
+
+local function previewVoices(first, second)
+    previewVoice(first)
+    SoundAlerter:ScheduleTimer(function() previewVoice(second) end, 0.8)
+end
+
+local function testSighting(name, class, duration)
+    local sighting = ProximityToasts:Sighting()
+    sighting.name, sighting.class, sighting.level, sighting.second = name, class, 80, TEST_SECOND_NAME
+    sighting.test, sighting.duration = true, duration
+    return sighting
+end
+
 function SoundAlerter.ProximityToasts:HandleCommand(msg)
     local command, args = msg:match("^(%S*)%s*(.-)$")
     local sadb = SoundAlerter.db1.profile
@@ -918,53 +924,22 @@ function SoundAlerter.ProximityToasts:HandleCommand(msg)
             DEFAULT_CHAT_FRAME:AddMessage(SA_DEBUG_GATE_NOTE)
             return
         end
-        local wasDisabled = not sadb.proximityToasts.enabled
-        if wasDisabled then
-            sadb.proximityToasts.enabled = true
-        end
-
-        if sadb.sapath then
-            SoundAlerter:PlayVoice(sadb.sapath .. "ROGUE.mp3", "Master")
-            SoundAlerter:ScheduleTimer(function()
-                SoundAlerter:PlayVoice(sadb.sapath .. "detected.mp3", "Master")
-            end, 0.8)
-        end
-
+        previewVoices("ROGUE.mp3", "detected.mp3")
         local duration = tonumber(args)
-        if duration and duration > 0 then
-            local savedDuration = sadb.proximityToasts.displayDuration
-            sadb.proximityToasts.displayDuration = duration
-            self:ShowToast("TestEnemy", "ROGUE", nil, nil, 80, nil, nil, nil, TEST_SECOND_NAME)
-            DEFAULT_CHAT_FRAME:AddMessage("|cff00FF00Test toast displayed with " .. duration .. "s duration.|r")
-            sadb.proximityToasts.displayDuration = savedDuration
-        else
-            self:ShowToast("TestEnemy", "ROGUE", nil, nil, 80, nil, nil, nil, TEST_SECOND_NAME)
-            DEFAULT_CHAT_FRAME:AddMessage("|cff00FF00Test toast displayed.|r")
-        end
-
-        if wasDisabled then
-            sadb.proximityToasts.enabled = false
-        end
+        if duration and duration <= 0 then duration = nil end
+        self:ShowToast(testSighting("TestEnemy", "ROGUE", duration))
+        DEFAULT_CHAT_FRAME:AddMessage("|cff00FF00Test toast displayed" .. (duration and (" with " .. duration .. "s duration") or "") .. ".|r")
     elseif command == "multi" then
         if not sadb.debugmode then
             DEFAULT_CHAT_FRAME:AddMessage(SA_DEBUG_GATE_NOTE)
             return
         end
         local count = tonumber(args) or 3
-        local wasDisabled = not sadb.proximityToasts.enabled
-        if wasDisabled then
-            sadb.proximityToasts.enabled = true
-        end
-
         local classes = {"WARRIOR", "PALADIN", "ROGUE", "MAGE", "WARLOCK"}
         for i = 1, math.min(count, 5) do
-            self:ShowToast("TestEnemy"..i, classes[i], nil, nil, 80, nil, nil, nil, TEST_SECOND_NAME)
+            self:ShowToast(testSighting("TestEnemy" .. i, classes[i]))
         end
         DEFAULT_CHAT_FRAME:AddMessage("|cff00FF00Created " .. count .. " test toasts.|r")
-
-        if wasDisabled then
-            sadb.proximityToasts.enabled = false
-        end
     elseif command == "countdown" then
         if not sadb.debugmode then
             DEFAULT_CHAT_FRAME:AddMessage(SA_DEBUG_GATE_NOTE)
@@ -986,39 +961,23 @@ function SoundAlerter.ProximityToasts:HandleCommand(msg)
     elseif command == "init" then
         self:Initialize()
     elseif command == "enable" then
-        sadb.proximityToasts.enabled = true
+        self:SetSetting("enabled", true)
         DEFAULT_CHAT_FRAME:AddMessage("|cff00FF00Toasts enabled|r")
     elseif command == "enableclick" then
-        if not sadb.proximityToasts then
-            sadb.proximityToasts = {}
-        end
-        sadb.proximityToasts.clickEnabled = true
-        sadb.proximityToasts.enableClickToTarget = true
-        sadb.proximityToasts.enableFocusTarget = true
+        self:SetSetting("clickEnabled", true)
+        self:SetSetting("enableClickToTarget", true)
+        self:SetSetting("enableFocusTarget", true)
         DEFAULT_CHAT_FRAME:AddMessage("|cff00FF00Click-to-target enabled|r")
     elseif command == "testcustom" then
         if not sadb.debugmode then
             DEFAULT_CHAT_FRAME:AddMessage(SA_DEBUG_GATE_NOTE)
             return
         end
-        local wasDisabled = not sadb.proximityToasts.enabled
-        if wasDisabled then
-            sadb.proximityToasts.enabled = true
-        end
-
-        if sadb.sapath then
-            SoundAlerter:PlayVoice(sadb.sapath .. "ROGUE.mp3", "Master")
-            SoundAlerter:ScheduleTimer(function()
-                SoundAlerter:PlayVoice(sadb.sapath .. "FlagPickup.mp3", "Master")
-            end, 0.8)
-        end
-
-        self:ShowToast("TestCarrier", "ROGUE", nil, "Player-Test-FLAG", 80, nil, "FLAG CARRIER!")
+        previewVoices("ROGUE.mp3", "FlagPickup.mp3")
+        local sighting = testSighting("TestCarrier", "ROGUE")
+        sighting.guid, sighting.title, sighting.second = "Player-Test-FLAG", "FLAG CARRIER!", nil
+        self:ShowToast(sighting)
         DEFAULT_CHAT_FRAME:AddMessage("|cff00FF00Test toast with custom title displayed.|r")
-
-        if wasDisabled then
-            sadb.proximityToasts.enabled = false
-        end
     elseif command == "swapmetrics" then
         if not sadb.debugmode then
             DEFAULT_CHAT_FRAME:AddMessage(SA_DEBUG_GATE_NOTE)
@@ -1069,9 +1028,9 @@ function SoundAlerter.ProximityToasts:HandleCommand(msg)
         DEFAULT_CHAT_FRAME:AddMessage(string.format("  In Combat: |cffFFFFFF%s|r", tostring(PT.inCombat)))
         DEFAULT_CHAT_FRAME:AddMessage(" ")
         DEFAULT_CHAT_FRAME:AddMessage("|cff00FFFF[Click Settings]|r")
-        DEFAULT_CHAT_FRAME:AddMessage(string.format("  Click Enabled: |cffFFFFFF%s|r", tostring(sadb.proximityToasts and sadb.proximityToasts.clickEnabled or false)))
-        DEFAULT_CHAT_FRAME:AddMessage(string.format("  Click-to-Target: |cffFFFFFF%s|r", tostring(sadb.proximityToasts and sadb.proximityToasts.enableClickToTarget or false)))
-        DEFAULT_CHAT_FRAME:AddMessage(string.format("  Focus Target: |cffFFFFFF%s|r", tostring(sadb.proximityToasts and sadb.proximityToasts.enableFocusTarget or false)))
+        DEFAULT_CHAT_FRAME:AddMessage(string.format("  Click Enabled: |cffFFFFFF%s|r", tostring(ProximityToasts.db and ProximityToasts.db.clickEnabled or false)))
+        DEFAULT_CHAT_FRAME:AddMessage(string.format("  Click-to-Target: |cffFFFFFF%s|r", tostring(ProximityToasts.db and ProximityToasts.db.enableClickToTarget or false)))
+        DEFAULT_CHAT_FRAME:AddMessage(string.format("  Focus Target: |cffFFFFFF%s|r", tostring(ProximityToasts.db and ProximityToasts.db.enableFocusTarget or false)))
         DEFAULT_CHAT_FRAME:AddMessage(" ")
         DEFAULT_CHAT_FRAME:AddMessage("|cff00FFFF[Toast Pool]|r")
         DEFAULT_CHAT_FRAME:AddMessage(string.format("  Active Pool: |cffFFFFFF%s|r", activePoolType))
@@ -1131,7 +1090,7 @@ for index = 1, CHAT_POOL do batch.entries[index] = {} end
 local chatValues = {}
 
 local function settings()
-    return SoundAlerter.db1.profile
+    return Proximity.db
 end
 
 local function cooledDown(p, guid, now)
@@ -1239,8 +1198,10 @@ local function playDetected()
     emitter:Emit(context)
 end
 
-local function fire(p, guid, unitName, unitClass, unitLevel, band, unitToken, nearbyCount, title, shared, secondName)
+local function fire(sighting)
+    local guid, unitName, unitClass, shared = sighting.guid, sighting.name, sighting.class, sighting.shared
     local watched = SoundAlerter:IsWatchedGuid(guid)
+    sighting.watched = watched
     local toastSettings = ProximityToasts:GetSettings()
     local silent = toastSettings.enabled and toastSettings.voice == false
     local emitter = SoundAlerter.Emitter
@@ -1254,9 +1215,7 @@ local function fire(p, guid, unitName, unitClass, unitLevel, band, unitToken, ne
         C_Timer.After(DETECTED_DELAY, playDetected)
     end
     emitter:Emit(context)
-    if ProximityToasts:GetSettings().enabled then
-        ProximityToasts:ShowToast(unitName, unitClass, band, guid, unitLevel, unitToken, title, nearbyCount, secondName, watched)
-    end
+    if toastSettings.enabled then ProximityToasts:ShowToast(sighting) end
 end
 
 local function landed(unit)
@@ -1332,7 +1291,10 @@ function Proximity:Consider(unit, allySpotted)
     SA_Plates.ClearPending(guid)
     if byName then diag.nameKeyed = diag.nameKeyed + 1 end
 
-    fire(p, guid, unitName, unitClass, unitLevel, band, not allySpotted and unit or nil, SA_Plates.Count(), nil, nil, Plain(secondName))
+    local sighting = ProximityToasts:Sighting()
+    sighting.guid, sighting.name, sighting.second, sighting.class, sighting.level = guid, unitName, Plain(secondName), unitClass, unitLevel
+    sighting.band, sighting.unit, sighting.nearby = band, not allySpotted and unit or nil, SA_Plates.Count()
+    fire(sighting)
 
     if SA_AlertText.Ready(p.proximityChat and p.proximityChatText, "proximity") then
         noteChat(unit, unitName, unitClass, unitLevel)
@@ -1349,7 +1311,10 @@ function Proximity:ConsiderShared(guid, unitClass, unitName, unitLevel, sender)
     if not open(p, now) or not bandAllows(p, "Spotted") or not cooledDown(p, guid, now) or SoundAlerter:IsHushed(guid) then return false end
     alerted[guid] = now
     SA_Plates.ClearPending(guid)
-    fire(p, guid, unitName, unitClass, unitLevel or -1, "Spotted", nil, nil, "Spotted by " .. sender, true)
+    local sighting = ProximityToasts:Sighting()
+    sighting.guid, sighting.name, sighting.class, sighting.level = guid, unitName, unitClass, unitLevel or -1
+    sighting.band, sighting.title, sighting.shared = "Spotted", "Spotted by " .. sender, true
+    fire(sighting)
     return true
 end
 

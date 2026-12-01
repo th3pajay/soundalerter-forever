@@ -434,8 +434,9 @@ end
 local function stopDrag(head)
     local frame = head.owner
     frame:StopMovingOrSizing()
+    local x, y = SoundAlerter.BarUtils:Offset(frame)
     local store = charStore()
-    if store then SoundAlerter.BarUtils:SavePosition(frame, store, "") end
+    if store and x then store.PositionX, store.PositionY = x, y end
 end
 
 local function hideFrame(button)
@@ -535,7 +536,7 @@ local function buildDebrief()
 
     local store = charStore()
     if store and store.PositionX then
-        SoundAlerter.BarUtils:LoadPosition(frame, store, "", 0, 0)
+        SoundAlerter.BarUtils:Place(frame, store.PositionX, store.PositionY or 0)
     else
         frame:SetPoint("TOPRIGHT", Minimap, "TOPLEFT", -14, 0)
     end

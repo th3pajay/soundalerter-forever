@@ -8,7 +8,9 @@ Graph.TOP = 22
 Graph.PLOT_H = 150
 Graph.COLUMN_MIN = 6
 Graph.COLUMNS = 60
-Graph.PULL_MIN = 3
+Graph.PULL_GAP = 2
+Graph.STRIP_Y, Graph.STRIP_H = 2, 2
+Graph.AXIS_Y = 3
 Graph.SEGMENT_CAP = 300
 Graph.GRID = 4
 Graph.RISE = 0.45
@@ -39,6 +41,7 @@ local COLOR = {
     boss = { 1, 0.82, 0, 1 },
     death = { 0.835, 0.318, 0.506, 1 },
     track = { 1, 1, 1, 0.045 },
+    strip = { 1, 1, 1, 0.08 },
     average = { 0.906, 0.918, 0.941, 1 },
 }
 Graph.COLOR = COLOR
@@ -161,10 +164,11 @@ function Graph.Build(window, body, width)
     pane.bestMark:Hide()
     pane.lines = { used = 0 }
     pane.flags = { used = 0 }
+    pane.tracks, pane.fills = { used = 0, layer = "BORDER" }, { used = 0, layer = "ARTWORK" }
     pane.first = window:Text(pane, 10, window.COLOR.muted, "LEFT")
-    pane.first:SetPoint("TOPLEFT", plot, "BOTTOMLEFT", 0, -3)
+    pane.first:SetPoint("TOPLEFT", plot, "BOTTOMLEFT", 0, -Graph.AXIS_Y)
     pane.last = window:Text(pane, 10, window.COLOR.muted, "RIGHT")
-    pane.last:SetPoint("TOPRIGHT", plot, "BOTTOMRIGHT", 0, -3)
+    pane.last:SetPoint("TOPRIGHT", plot, "BOTTOMRIGHT", 0, -Graph.AXIS_Y)
     pane.note = window:Text(pane, 10, window.COLOR.dim, "LEFT")
     pane.note:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, -(Graph.TOP + Graph.PLOT_H + 20))
     pane.note:SetWidth(width - 250)
@@ -309,6 +313,28 @@ local function Line(pane, thickness)
     return line
 end
 
+local function Strip(pane, pool, color, x, w)
+    local strip = Take(pool, function()
+        local texture = pane.lineLayer:CreateTexture(nil, pool.layer)
+        texture:SetTexture(Graph.FLAT)
+        return texture
+    end)
+    strip:SetVertexColor(color[1], color[2], color[3], color[4] or 1)
+    strip:ClearAllPoints()
+    strip:SetPoint("TOPLEFT", pane.plot, "BOTTOMLEFT", x, -Graph.STRIP_Y)
+    strip:SetSize(w, Graph.STRIP_H)
+    return strip
+end
+
+local function Axis(pane, drop)
+    if pane.axisDrop == drop then return end
+    pane.axisDrop = drop
+    pane.first:ClearAllPoints()
+    pane.first:SetPoint("TOPLEFT", pane.plot, "BOTTOMLEFT", 0, -drop)
+    pane.last:ClearAllPoints()
+    pane.last:SetPoint("TOPRIGHT", pane.plot, "BOTTOMRIGHT", 0, -drop)
+end
+
 local function Flag(pane, texture, size, color)
     local flag = Take(pane.flags, function() return pane.lineLayer:CreateTexture(nil, "OVERLAY") end)
     flag:SetTexture(texture)
@@ -443,7 +469,8 @@ function Graph.DrawPulls(pane, store, session)
     if not run then return false end
     Model.Pulls(run, pulls, pane.metric)
     if #pulls == 0 then return false end
-    local span, top = Model.PullLayout(pulls, pane.plotW, Graph.PULL_MIN)
+    local span, top, step = Model.PullLayout(pulls, pane.plotW, Graph.PULL_GAP)
+    pane.step = step
     top = Graph.NiceTop(top)
     Graph.Grid(pane, top)
     local Window = SoundAlerter.DamageMeterWindow
@@ -486,6 +513,8 @@ function Graph.DrawPulls(pane, store, session)
             y = math.max(1, pull.v / top * Graph.PLOT_H)
             column:SetSize(pull.w, y)
         end
+        Strip(pane, pane.tracks, COLOR.strip, pull.x, pull.w)
+        Strip(pane, pane.fills, pane.window.COLOR.muted, pull.x, pull.lw)
         local stack = (pull.boss and Graph.FLAG_BOSS + 3 or 0) + (pull.deaths and Graph.FLAG_DEATH or 0)
         local mark = math.min(math.min(Graph.PLOT_H, y) + 6, Graph.PLOT_H + Graph.FLAG_ROOM - stack)
         local center = pull.x + pull.w / 2
@@ -504,9 +533,9 @@ function Graph.DrawPulls(pane, store, session)
         end
     end
     pane.count = #pulls
-    pane.first:SetText("0:00")
-    pane.last:SetText(Model.Clock(span))
-    pane.note:SetText((run.name or "Dungeon") .. ": " .. Graph.METRIC[metric][1] .. " per pull, stacked by member. Width is how long the pull lasted; gaps are walking or resting. Gold marks are bosses, red dots deaths: hover a pull for names and who did what.")
+    pane.first:SetText("Pull 1")
+    pane.last:SetText("Pull " .. #pulls .. " / " .. Model.Clock(span))
+    pane.note:SetText((run.name or "Dungeon") .. ": " .. Graph.METRIC[metric][1] .. " per pull, stacked by member, one column per pull in order. The strip under each column is its length against the longest pull. Gold marks are bosses, red dots deaths: hover a pull for names and who did what.")
     return true
 end
 
@@ -576,7 +605,10 @@ function Graph.Render(pane, session, store)
     pane.bestMark:Hide()
     Release(pane.lines)
     Release(pane.flags)
+    Release(pane.tracks)
+    Release(pane.fills)
     HideGrid(pane)
+    Axis(pane, pane.view == "pull" and Graph.STRIP_Y + Graph.STRIP_H + Graph.AXIS_Y or Graph.AXIS_Y)
     pane.count = 0
     pane.partyAvailable, pane.partyShown = false, false
     local drawn
@@ -632,13 +664,6 @@ function Graph.HoverIndex(pane, cursorX)
     local left = pane.plot:GetLeft()
     if not left then return nil end
     local x = cursorX - left
-    if pane.view == "pull" then
-        for i = 1, pane.count do
-            local pull = pulls[i]
-            if x >= pull.x and x < pull.x + pull.w then return i end
-        end
-        return nil
-    end
     local index = math.floor(x / pane.step) + 1
     if index < 1 or index > pane.count then return nil end
     return index

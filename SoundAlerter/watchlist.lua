@@ -327,7 +327,10 @@ function SoundAlerter:AlertGlobalWatch(record, sender)
     FireWatchAlert(self, guid, record.name, nil, now, spotter)
     local toasts = self.ProximityToasts
     if toasts and toasts:GetSettings().enabled then
-        toasts:ShowToast(record.name, record.class, nil, guid, record.level, nil, spotter and ("WATCHED  spotted by " .. spotter) or "WATCHED", nil, nil, true)
+        local sighting = toasts:Sighting()
+        sighting.name, sighting.class, sighting.guid, sighting.level = record.name, record.class, guid, record.level
+        sighting.title, sighting.watched = spotter and ("WATCHED  spotted by " .. spotter) or "WATCHED", true
+        toasts:ShowToast(sighting)
     end
     return true
 end

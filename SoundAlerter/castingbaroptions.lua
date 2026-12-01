@@ -191,6 +191,10 @@ function SoundAlerter:BuildCastingBarOptions()
         lock = {
             key = "locked",
             hint = "Unlocked: drag any bar. A shaded outline marks each one.",
+            screen = function()
+                local active = bars()
+                return active and active.screen
+            end,
         },
         tabs = castTabs(),
         rows = rows,

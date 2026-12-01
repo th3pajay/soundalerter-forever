@@ -389,7 +389,11 @@ local Controller = {}
 Strip.Controller = Controller
 
 function Controller:Create(meter)
-    local frame = BarUtils:CreateContainerFrame("SoundAlerterDamageMeterStrip", Strip.CELL * 3 + Strip.TAG, Strip.HEIGHT, -230, meter:GetSettings(), nil, true)
+    local frame = BarUtils:CreateContainerFrame("SoundAlerterDamageMeterStrip", Strip.CELL * 3 + Strip.TAG, Strip.HEIGHT, -230)
+    frame:EnableMouse(true)
+    frame:RegisterForDrag("LeftButton")
+    meter.screen = BarUtils:Anchors()
+    self.anchor = meter.screen:Add(frame, { name = "Damage meter", store = BarUtils.Keys(function() return meter:GetSettings() end, ""), x = 0, y = -230 })
     local view = Strip.Build(frame)
     view.frame:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
     view.holder = frame
@@ -409,7 +413,7 @@ function Controller:Create(meter)
 end
 
 function Controller:DragStart(holder)
-    if self.meter:GetSettings().locked and not IsShiftKeyDown() then return end
+    if InCombatLockdown() or not IsShiftKeyDown() then return end
     self.moving = true
     holder:StartMoving()
 end
@@ -418,7 +422,7 @@ function Controller:DragStop(holder)
     holder:StopMovingOrSizing()
     if not self.moving then return end
     self.moving, self.droppedAt = false, GetTime()
-    BarUtils:SavePosition(holder, self.meter:GetSettings(), "")
+    self.anchor:Save()
 end
 
 function Controller:Click(button)
@@ -460,7 +464,8 @@ function Controller:Apply()
     Strip.Fonts(view)
     Strip.ShowTag(view, db.showTag)
     holder:SetSize(view.fullWidth, Strip.HEIGHT)
-    BarUtils:LoadPosition(holder, db, "", 0, -230)
+    meter.screen:SetLocked(db.locked, true)
+    self.anchor:Place()
     if not db.locked then
         Strip.SetKind(view, "run", "Deadmines")
         Strip.SetPlain(view, Strip.SAMPLE[1], Strip.SAMPLE[2], Strip.SAMPLE[3], Strip.SAMPLE_RATIOS)

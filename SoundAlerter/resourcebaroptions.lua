@@ -188,9 +188,9 @@ function SoundAlerter:BuildResourceBarOptions()
         lock = {
             key = "locked",
             hint = "Unlocked: drag any bar or the combo points. A shaded outline marks each one.",
-            reset = function()
+            screen = function()
                 local active = bars()
-                if active then active:ResetPositions() end
+                return active and active.screen
             end,
         },
         rows = {

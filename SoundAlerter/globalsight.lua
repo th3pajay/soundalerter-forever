@@ -18,6 +18,16 @@ local SOURCES = { P = true, T = true, F = true, A = true }
 
 SA_GlobalSight.PREFIX = "SoundAlerterG"
 SA_GlobalSight.SELF = "@self"
+SA_GlobalSight.LIFETIMES = { 2, 5, 10, 15, 30 }
+SA_GlobalSight.DEFAULT_LIFETIME = 15
+
+local LIFETIME_OK = {}
+for _, minutes in ipairs(SA_GlobalSight.LIFETIMES) do LIFETIME_OK[minutes] = true end
+
+function SA_GlobalSight.Lifetime(minutes)
+    if not LIFETIME_OK[minutes] then minutes = SA_GlobalSight.DEFAULT_LIFETIME end
+    return minutes * 60, minutes .. " minutes"
+end
 SA_GlobalSight.BAND_CODE = { Close = "C", Nearby = "N", Medium = "M", Detected = "D", Spotted = "D" }
 
 local string_find, string_sub, string_byte, string_format = string.find, string.sub, string.byte, string.format
@@ -290,8 +300,9 @@ local Plain = SA_COMPAT.Plain
 
 local PREFIX = G.PREFIX
 local TICK = 1
-local RECORD_AGE = 600
+local SENT_AGE = 600
 local WATCHER_AGE = 120
+local recordAge = G.Lifetime()
 local PRESENCE_INTERVAL = 60
 local PRESENCE_JITTER = 5
 local RESEND_AFTER = 90
@@ -408,9 +419,9 @@ local function SendPresence(now, mapID)
 end
 
 local function Sweep(now)
-    counters.swept = counters.swept + G.Sweep(store, now, RECORD_AGE, WATCHER_AGE)
+    counters.swept = counters.swept + G.Sweep(store, now, recordAge, WATCHER_AGE)
     for guid, state in pairs(sentState) do
-        if now - state.at > RECORD_AGE then sentState[guid] = nil end
+        if now - state.at > SENT_AGE then sentState[guid] = nil end
     end
 end
 
@@ -514,6 +525,9 @@ function SoundAlerter:UpdateGlobalSight()
     local profile = self.db1 and self.db1.profile
     local quality = QUALITY[profile and profile.globalQuality] or QUALITY.normal
     receivePerSecond, presencePerSecond, sweepInterval = quality.receive, quality.presence, quality.sweep
+    local lifetime = G.Lifetime(profile and profile.globalLifetime)
+    if lifetime < recordAge then nextSweep = 0 end
+    recordAge = lifetime
     local wasHeld = held
     held = SA_QuickStart.SightingsHeld(self.db1 and self.db1.global)
     if wasHeld and not held then nextPresence = GetTime() + math.random(5, 15) end
