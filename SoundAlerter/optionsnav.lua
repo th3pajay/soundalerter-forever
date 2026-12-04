@@ -19,7 +19,7 @@ Nav.Sections = {
     { name = "Setup", order = 0, keys = { QuickStart = 1, General = 2 } },
     { name = "Alerts", order = 10, sorted = true, keys = { Spells = 11, ProximityAlerts = 12, BattlegroundAlerts = 13 } },
     { name = "Displays", order = 20, sorted = true, keys = {} },
-    { name = "Tools", order = 30, sorted = true, keys = { FindSpell = 32, custom = 33 } },
+    { name = "Tools", order = 30, sorted = true, keys = { FindSpell = 32 } },
     { name = "Profile", order = 40, keys = { profiles = 41 } },
 }
 

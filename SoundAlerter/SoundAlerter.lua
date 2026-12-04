@@ -681,7 +681,7 @@ function SoundAlerter:HandleCommand(input)
         self:Print("  |cffFFFFFF/sa meter|r - Check what the game's damage meter reports for match results")
         self:Print("  |cffFFFFFF/sa perf|r - Show how much frame time and memory SoundAlerter uses")
         self:Print("  |cffFFFFFF/sa procs|r - List the procs seen since login and which have a voice")
-        self:Print("  |cffFFFFFF/sa debrief|r - Open the debrief of your last battleground")
+        self:Print("  |cffFFFFFF/sa debrief [run||bg]|r - Open your latest battleground or dungeon debrief")
         self:Print("  |cffFFFFFF/sa updates|r - Show what the update notice knows")
         self:Print("  |cffFFFFFF/sa global|r - Global sightings status: channel, messages, tracked enemies, ignored senders; |cffFFFFFF/sa global mute <name>|r or |cffFFFFFFunmute <name>|r (saved for all your characters)")
         self:Print("  |cffFFFFFF/sa snooze [minutes]|r / |cffFFFFFF/sa unsnooze|r - Silence proximity and enemy awareness alerts for a while")
@@ -747,7 +747,7 @@ function SoundAlerter:HandleCommand(input)
     elseif command == "perf" then
         self:PerfReport()
     elseif command == "debrief" then
-        self:ShowBGDebrief()
+        self:ShowDebrief(rest)
     elseif command == "procs" then
         self:ProcList()
     elseif command == "updates" then
@@ -1390,6 +1390,10 @@ spellAlerts = SA_SpellAlerts.New({
         local context = emitter:Context("custom")
         context.sound, context.custom = file, true
         emitter:Emit(context)
+    end,
+    CustomVisual = function(css, spellID)
+        local display = SoundAlerter.CustomAlerts
+        if display then display:Flash(css, spellID) end
     end,
     SelfDebuff = function() lossOfControlState.lastSelfDebuffAt = GetTime() end,
     TrapLanded = function(sourceUnit, spellID)

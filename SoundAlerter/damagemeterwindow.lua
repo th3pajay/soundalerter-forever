@@ -1465,7 +1465,7 @@ function Window:BuildParty(body, width)
     pane.detailRows = self:Rows(pane.detail, Window.DETAIL_ROWS, width, COLOR.dmg, 0, -16, "detail")
     pane.detailNote = self:Text(pane.detail, 10, COLOR.dim, "LEFT")
     pane.detailNote:SetPoint("TOPLEFT", pane.detail, "TOPLEFT", 0, -18)
-    pane.detailNote:SetText("The game no longer keeps that fight.")
+    pane.detailNote:SetText("Not saved for this session, and the game no longer keeps that fight.")
     pane.detail:Hide()
     return pane
 end
@@ -1548,9 +1548,10 @@ function Window:RenderParty(session)
     if picked then
         local label = self:StatInfo()
         pane.detailTitle:SetText(picked.name .. ": " .. string.lower(label))
-        local spells = self.meter:MemberSpells(picked, stat, session)
+        local spells, scope = self.meter:MemberSpells(picked, stat, session)
         local rows, sum = Model.Ranked(spells or {}, Window.DETAIL_ROWS, {})
         self:SetRows(pane.detailRows, rows, sum)
+        pane.detailSub:SetText(scope == "session" and "this session" or "their last fight")
         pane.detailNote:SetShown(spells == nil)
         return
     end
@@ -1631,7 +1632,10 @@ function Window:NewSessionClick()
     self.confirming = false
     self.confirmToken = (self.confirmToken or 0) + 1
     label:SetText("New session")
-    self.meter:NewSession()
+    local shown = self.session
+    self.pinned = nil
+    self.memberPick = nil
+    self.meter:NewSession(shown)
     self:Render()
 end
 

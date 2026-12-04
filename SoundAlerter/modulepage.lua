@@ -202,6 +202,11 @@ function Page.When(key, row)
     return row
 end
 
+function Page.Always(row)
+    row.always = true
+    return row
+end
+
 function Page.Experimental(row)
     row.experimental = true
     return row
@@ -1122,7 +1127,7 @@ function Methods:Refresh()
             local value = Resolve(settings, negate and row.requires:sub(2) or row.requires)
             met = (value and true or false) ~= negate
         end
-        local active = enabled and met
+        local active = (enabled or row.always == true) and met
         entry.frame:SetAlpha(active and 1 or 0.45)
         entry.control.frame:EnableMouse(active)
     end
@@ -1888,6 +1893,14 @@ local function AddRow(card, row, after)
         entry.button = button
         control = button
         rightEdge = button.frame
+    elseif row.kind == "range" then
+        control = MakeRange(frame, row, changed)
+        control.frame:SetPoint("RIGHT", frame, "RIGHT", -2, 0)
+        rightEdge = control.frame
+    elseif row.kind == "color" then
+        control = MakeColor(frame, changed)
+        control.frame:SetPoint("RIGHT", frame, "RIGHT", -2, 0)
+        rightEdge = control.frame
     else
         control = MakeToggle(frame, changed)
         control.frame:SetPoint("RIGHT", frame, "RIGHT", -2, 0)

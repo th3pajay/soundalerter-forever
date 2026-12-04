@@ -66,6 +66,26 @@ function Report.PulseLine()
         counts.events, counts.events > 0 and (counts.ms or 0) * 1000 / counts.events or 0, counts.reads, counts.rejects, counts.arms, counts.ready, stats.pulses, stats.callbacks, live, made)
 end
 
+function Report.MeterLine(meter, store)
+    local perf = meter and meter.PerfStats and meter:PerfStats()
+    local parts = {}
+    if perf and perf.fightCount > 0 then
+        parts[#parts + 1] = string.format("%d fights recorded, %.2f ms each, slowest %.2f ms", perf.fightCount, perf.fightMs / perf.fightCount, perf.fightMax)
+    end
+    if perf and perf.memberCount > 0 then
+        parts[#parts + 1] = string.format("%d party breakdowns one per frame (%d reads), %.2f ms each, slowest %.2f ms", perf.memberCount, perf.memberReads, perf.memberMs / perf.memberCount, perf.memberMax)
+    end
+    if perf and ((perf.portraitDrawn or 0) > 0 or (perf.portraitKept or 0) + (perf.portraitMissed or 0) > 0) then
+        parts[#parts + 1] = string.format("boss portraits %d drawn, %d shown, %d bosses without one", perf.portraitDrawn or 0, perf.portraitKept or 0, perf.portraitMissed or 0)
+    end
+    if type(store) == "table" and SA_MeterModel and SA_MeterModel.Footprint then
+        local footprint = SA_MeterModel.Footprint(store)
+        parts[#parts + 1] = string.format("saved data about %d KB (%d full sessions, %d summaries, %d fights)", math.floor(footprint.bytes / 1024 + 0.5), footprint.full, footprint.summaries, footprint.fights)
+    end
+    if #parts == 0 then return nil end
+    return "Damage Meter: " .. table.concat(parts, "; ")
+end
+
 function SoundAlerter:PerfReport()
     local kb = memory()
     local lines = {}
@@ -82,6 +102,9 @@ function SoundAlerter:PerfReport()
     if kb then lines[#lines + 1] = string.format("Memory: %.1f MB", kb / 1024) end
     local pulse = Report.PulseLine()
     if pulse then lines[#lines + 1] = pulse end
+    local char = not InCombatLockdown() and self.db1 and self.db1.char
+    local meter = Report.MeterLine(self.DamageMeter, char and char.damageMeter)
+    if meter then lines[#lines + 1] = meter end
     self:Print("|cffFFD700=== SoundAlerter performance ===|r")
     for _, text in ipairs(lines) do self:Print("  " .. text) end
     local global = self.db1 and self.db1.global

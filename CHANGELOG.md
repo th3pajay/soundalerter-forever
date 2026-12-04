@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.4.04
+
+## Cross the line
+
+![Custom alerts: a low health badge with its icon above it and a glow on the left and right edges, beside the rule editor](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/custom-alerts.png)
+
+### New
+
+Custom alerts
+- New resource alerts: a text badge, an edge glow or an icon on your screen when health, mana, rage, energy or combo points cross a line you set. Make one with + Resource alert on the Custom alerts page in Tools. Whose picks the unit: you, your target, your focus, your pet, or Party 1-4, where every member gets their own badge. On yourself you can watch all five values; on other units, health or mana.
+- Each rule has one or two checks. When it is sets Below, Above or Between, with the numbers in percent; combo points count points instead and add Exactly. Fade in over makes the alert grow from nothing at your line to full strength that many percent further on, so it never flickers when a value hovers at the line; 0 switches it on at once. Second check (AND) adds another value that must hold at the same time, like health below 40% and energy above 50%. For OR, make two alerts.
+- Only when narrows a rule further: in or out of combat, a zone (world, battlegrounds, arenas or dungeons), one of your own forms or stances or no form, and one of your buffs being up or missing, like low health while Barkskin is missing. The checks and every filter must all pass, your alert zones and the quiet and snooze rules from General apply on top, and a unit that is missing or dead shows nothing.
+- Show picks any mix of a text badge, an edge glow and an icon. The badge text is the alert's name unless you write your own, %name puts in the party member's name, and the colour is yours. The edge glow has its own strength from 10 to 100%, and each screen edge, top, bottom, left and right, can be turned off, like a low health glow on the sides only. The icon is a potion or ability icon for resources and the spell's own icon for spell alerts.
+- The game hides health, mana, rage and energy from addons, so for those the game itself draws the alert from your numbers: it shows for as long as the rule holds and cannot play a sound or post in chat, and the page greys both out and says why. Combo points are readable, so a combo rule can also play your sound and post a chat line, once each time it becomes true, like a finisher cue at exactly 5 points.
+- Spell alerts can now show a badge, an edge glow or the spell icon as well, for 1 to 10 seconds, in a colour you pick.
+
+![How a resource rule decides: two checks joined with AND, then the Only when filters, then the alert zone and quiet rules, then the badge, glow and icon; below, a hard switch against a fade in over 10%](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/custom-alerts-logic.png)
+
+Damage Meter
+- Dungeon debrief: when you leave a dungeon alive after killing at least one boss, a pill under the minimap button shows the dungeon's crest, your clear time and a gold pip per boss for two minutes; click it to open the debrief, in the same window as the battleground debrief. The top shows your clear time against your best run of that dungeon, NEW when you beat it, and your pulls, bosses, deaths and DPS. Dying and releasing does not count as leaving, and coming back within 15 minutes carries on the same run. Runs with no boss kill get no debrief. Needs the Damage Meter on.
+- Run tab: every pull as a column, as tall as its damage, with bosses in gold, a red dot for each death and its length below. Each boss shows its kill time, wipes, deaths and DPS, with the change against your best kill of that boss, or first for a first kill; a boss's last pull counts as the kill and the ones before as wipes. Against your runs compares run time, DPS, damage and deaths with your best other run of the dungeon.
+
+![Dungeon debrief: the pill under the minimap button with the crest, clear time and a gold pip per boss, and the Run tab with the clear time against your best, a column per pull with bosses in gold and deaths in red, and each boss against your best kill](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/dungeon-debrief.png)
+
+- Party tab: everyone ranked tank, healer, then damage, with damage, healing, damage taken, kicks, dispels and deaths, each role's main number in gold and your row marked. Roles come from the group finder when the game gives them, and are otherwise guessed from healing and damage taken. Awards go to top damage, most kicks, top healing, most damage taken and most dispels. You tab: your top 5 spells as a ring with their share, the mobs you hit hardest and what hit you hardest, and your loot split into coins, quests, items and other, with the best items looted.
+
+![Dungeon debrief: the Party tab ranked by role with each role's main number in gold and five awards, and the You tab with your top 5 spells as a ring, the mobs you hit hardest and what hit you hardest, and your loot split](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/dungeon-debrief-tabs.png)
+
+- The Damage Meter page is split into General, Look and Debrief tabs. Debrief has a switch for the debrief, one for the pill, and one for each section, and changes show at once in an open debrief. /sa debrief opens the newer of your last battleground and your last dungeon run; /sa debrief run or /sa debrief bg picks one, and with the dungeon debrief off it says so.
+
+Notices
+- Drowning: a voice warns once per dive when your breath runs low, then a blue ring under the game's breath bar counts down the last seconds and fades when you surface. Warn at sets how many seconds are left when it warns (5-30, default 15). It ignores the quiet rules, Water Breathing and Aquatic Form never set it off, and the ring can be dragged and resized on the new Swimming tab of the Notices page.
+
+![Drowning: a blue ring under the game's breath bar counting down, one dive from the voice warning to the fade at the surface, and the Swimming tab with Warn at, Try it and the ring preview](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/notices-drowning.png)
+
+### Improved
+
+Custom alerts
+- The page is rebuilt and moves from Advanced to Custom alerts in Tools. The list holds spell and resource alerts side by side. Each rule reads as a sentence that updates while you edit, like "When your health is below 30%, in combat, show LOW HEALTH as a badge and an edge glow", with short notes on what the rule can and cannot do. A live preview shows the badge, glow and icon, and sliders let you try any value to see whether the rule would show. Test puts the visual on screen and plays the sound. An alert can be switched off without deleting it.
+- Play a sound and Chat alert are now separate switches, so one alert can do both. Alerts that used the chat alert before keep posting in chat only.
+- Every alert sits in one stack you can move: Move the alerts shows each badge and icon in its place so you can drag them, with sizes for badges and icons, a gentle pulse you can turn off, and Reset position. An alert's icon sits centred above its own text; Icon position moves it below, left or right instead.
+- Export and import carry the new alerts, and older export strings still import.
+
+Notices
+- Buff reminders can show the buff's icon, small, to the left of its name. Turn on Spell icon in the Buff reminders tab, where the preview shows it too. Off by default.
+
+Damage Meter
+- PARTY: clicking a member now shows what their damage, healing and damage taken came from for the whole session, saved when each fight is recorded. Before, it asked the game for their last fight only, and once the game dropped that fight, or after a reload, it showed nothing. Sessions recorded before this update still show the last fight while the game keeps it.
+- Recording a fight after combat reads one party member per frame, so it never causes a hitch. An open session keeps its last 80 fights instead of 200, which keeps saved data small; its totals still count every fight. /sa perf now shows how long recording takes and about how much the meter saves.
+- GRAPH, Pulls: a boss pull shows the boss's portrait instead of the gold diamond. The portrait is taken from the boss frame when the encounter starts, or from your dead target after the kill when there is no boss frame, and lasts for your current play session; pulls from before a reload, or bosses that had neither, keep the gold diamond. /sa perf counts portraits drawn and shown.
+
+Battleground Alerts
+- The battleground pill and debrief switches move from Statistics to a new Debrief tab on the Battleground Alerts page, laid out like the dungeon one. It adds a switch for each debrief section, Match, Team podium, Your records and Top spells, and changes show at once in an open debrief. The tab still works with Battleground Alerts off; the pill needs Statistics on.
+
+### Fixed
+
+Damage Meter
+- New session resets the session the window is showing. Before, a session picked in the session list stayed on screen after the second click, so the reset looked like it did nothing. The reset also chose the session by where you stood rather than what the window showed. The strip now shows the fresh totals at once instead of waiting for the next fight, and a member you had clicked in PARTY is cleared.
+
 ## 0.4.03
 
 ## Turn the tide

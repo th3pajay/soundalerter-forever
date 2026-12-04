@@ -65,6 +65,9 @@ local function importAlerts()
         return false
     end
     current.custom = parsed
+    if SoundAlerter.InvalidateTrackedAuraIDs then SoundAlerter:InvalidateTrackedAuraIDs() end
+    local display = SoundAlerter.CustomAlerts
+    if display and display.Rebuild then display:Rebuild() end
     local registry = LibStub("AceConfigRegistry-3.0", true)
     if registry then registry:NotifyChange("SoundAlerter") end
 end

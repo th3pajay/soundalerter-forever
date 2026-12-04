@@ -44,7 +44,9 @@ function Statistics:GetSettings()
 	return db.statistics
 end
 
-function Statistics:Apply()
+function Statistics:Apply(changedKey)
+	local ui = SA_BGResultUI
+	if ui then ui.Settings(changedKey) end
 end
 
 local STATS_CONSTANTS = {

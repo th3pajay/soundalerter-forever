@@ -3,7 +3,7 @@
 ## Title: SoundAlerter
 ## Notes: Voice alerts and chat announcements for critical PvP spells (CC, interrupts, cooldowns).
 ## Author: th3pajay
-## Version: 0.4.03
+## Version: 0.4.04
 ## IconTexture: Interface\AddOns\SoundAlerter\Textures\addon_icon.tga
 ## AddonCompartmentFunc: SoundAlerter_OnAddonCompartmentClick
 ## AddonCompartmentFuncOnEnter: SoundAlerter_OnAddonCompartmentEnter
@@ -77,6 +77,7 @@ generaloptions.lua
 statsvennmodel.lua
 bgresultmodel.lua
 damagemetermodel.lua
+rundebriefmodel.lua
 damagemeter.lua
 damagemeterstrip.lua
 damagemeterwindow.lua
@@ -94,6 +95,7 @@ spelltestmodel.lua
 spelltest.lua
 noticesmodel.lua
 notices.lua
+resourcealerts.lua
 spellfinderformat.lua
 finderlist.lua
 finderwindow.lua
@@ -110,7 +112,9 @@ updatecheck.lua
 profilepage.lua
 customalertpage.lua
 statistics.lua
+debriefframe.lua
 bgresult.lua
+rundebrief.lua
 spelltrackermodel.lua
 spelltrackeroptions.lua
 quickstart.lua

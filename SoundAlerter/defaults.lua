@@ -326,6 +326,16 @@ dbDefaults = {
 			combatOnly = false,
 			showTag = true,
 			windowScale = 1,
+			debrief = true,
+			debriefPill = true,
+			dbTimeline = true,
+			dbBosses = true,
+			dbHistory = true,
+			dbParty = true,
+			dbAwards = true,
+			dbSpells = true,
+			dbMobs = true,
+			dbLoot = true,
 		},
 
 		speedMeter = {
@@ -425,6 +435,11 @@ dbDefaults = {
 			readyCheck = true,
 			durability = true,
 			durabilityThreshold = 20,
+			drowning = true,
+			drowningSeconds = 15,
+			breathSize = 20,
+			breathPositionX = 0,
+			breathPositionY = 330,
 			defense = false,
 			defenseTick = true,
 			defenseSize = 22,
@@ -434,10 +449,21 @@ dbDefaults = {
 			buffParty = true,
 			buffExpire = true,
 			buffChime = true,
+			buffIcon = false,
 			buffSize = 20,
 			buffPositionX = 0,
 			buffPositionY = 60,
 			locked = true,
+		},
+
+		customAlerts = {
+			locked = true,
+			anchorPositionX = 0,
+			anchorPositionY = 200,
+			badgeSize = 20,
+			iconSize = 36,
+			iconSide = "above",
+			pulse = true,
 		},
 
 		footsteps = {
@@ -551,6 +577,10 @@ dbDefaults = {
 			overviewMode = "all",
 			bgPill = true,
 			bgDebrief = true,
+			bgdbMatch = true,
+			bgdbPodium = true,
+			bgdbRecords = true,
+			bgdbSpells = true,
 
 			session = {
 				totalAlerts = 0,

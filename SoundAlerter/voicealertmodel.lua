@@ -708,7 +708,7 @@ Model.CHAT_AREAS = {
     { key = "spells", label = "Spell alerts", icon = "Interface\\Icons\\Spell_Nature_Polymorph", hint = "CC, stealth, enemy cooldowns and interrupts." },
     { key = "proximity", label = "Proximity", icon = "Interface\\Icons\\Ability_Hunter_SniperShot", toggle = "proximityChat", page = "ProximityAlerts", pageLabel = "Proximity Alerts", hint = "Enemies spotted near you. Several within 1.5 s become one line." },
     { key = "battleground", label = "Battlegrounds", icon = "Interface\\Icons\\INV_BannerPVP_02", toggle = "flagChatEnabled", page = "BattlegroundAlerts", pageLabel = "Battleground Alerts", hint = "Flag and base events." },
-    { key = "custom", label = "Custom alerts", icon = "Interface\\Icons\\INV_Misc_Note_01", page = "custom", pageLabel = "Custom Alerts", hint = "Each custom alert has its own chat switch and text. This card only sets where those lines go." },
+    { key = "custom", label = "Custom alerts", icon = "Interface\\Icons\\INV_Misc_Note_01", page = "CustomAlerts", pageLabel = "Custom Alerts", hint = "Each custom alert has its own chat switch and text. This card only sets where those lines go." },
 }
 
 Model.CHAT_TEXTS = {

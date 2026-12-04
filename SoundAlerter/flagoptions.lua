@@ -15,6 +15,13 @@ local PREVIEW_CLASSES = {
     { "DRUID", "Druid" }, { "PALADIN", "Paladin" }, { "WARLOCK", "Warlock" }, { "SHAMAN", "Shaman" },
 }
 local TEXTURES = { { "Solid", "Solid (Default)" }, { "DialogBox", "Dialog Box" } }
+local DEBRIEF_NOTE = "After each battleground a pill under the minimap opens a debrief of the match: the score against the enemy team, your team's podium, your personal records and your top spells. It needs Statistics switched on, and works with Battleground Alerts off. Type /sa debrief bg to open the last match any time."
+local SECTIONS = {
+    { "s.bgdbMatch", "Match", "Your team against the enemy team, stat by stat." },
+    { "s.bgdbPodium", "Team podium", "Your team's top three players." },
+    { "s.bgdbRecords", "Your records", "Personal bests you set in the match." },
+    { "s.bgdbSpells", "Top spells", "Your spells that did the most." },
+}
 local ENEMY_RED = { 0.35, 0.05, 0.05, 0.95 }
 local FRIENDLY_GREEN = { 0.05, 0.3, 0.08, 0.95 }
 
@@ -24,6 +31,10 @@ end
 
 local function toasts()
     return SoundAlerter.ProximityToasts
+end
+
+local function statistics()
+    return SoundAlerter.Statistics
 end
 
 local function TeamOf(settings)
@@ -37,8 +48,9 @@ local function view()
     if not active then return nil end
     local settings = active:GetSettings()
     local shared = toasts()
+    local stats = statistics()
     return {
-        enabled = settings.battlegroundAlertsEnabled, f = settings, t = shared and shared:GetSettings(),
+        enabled = settings.battlegroundAlertsEnabled, f = settings, t = shared and shared:GetSettings(), s = stats and stats:GetSettings(),
         team = TeamOf(settings), previewClass = active.previewClass or "ROGUE",
     }
 end
@@ -64,6 +76,11 @@ local function write(key, value)
     if scope == "t" then
         local shared = toasts()
         if shared then shared:SetSetting(name, value) end
+        return
+    end
+    if scope == "s" then
+        local stats = statistics()
+        if stats then stats:SetSetting(name, value and true or false) end
         return
     end
     if scope ~= "f" then return end
@@ -96,7 +113,7 @@ local function testToasts()
     DEFAULT_CHAT_FRAME:AddMessage("|cff00FF00SoundAlerter:|r Test flag toasts displayed at actual alert position!")
 end
 
-local FlagPreview = { height = 100 }
+local FlagPreview = { height = 100, tabs = { events = true, visual = true, chat = true } }
 
 function FlagPreview.build(stage)
     local Page = SoundAlerter.Page
@@ -149,6 +166,17 @@ local function summary(settings)
         "chat " .. (settings.f.flagChatEnabled and "on" or "off"))
 end
 
+local function debriefRows(rows)
+    local Page = SoundAlerter.Page
+    rows[#rows + 1] = Page.Always(Page.Block("Battleground debrief", function() return DEBRIEF_NOTE end, false, "Debrief"))
+    rows[#rows + 1] = Page.Always(Page.When("s.enabled", Page.Toggle("s.bgPill", "Pill after each match", "A small pill under the minimap for 2 minutes after each match. Off still lets /sa debrief bg open the debrief.", false, "Debrief")))
+    rows[#rows + 1] = Page.Always(Page.When("s.bgPill", Page.Toggle("s.bgDebrief", "Pill opens the debrief", "Clicking the pill opens the debrief you can drag. Off, the pill opens the small result card.", false, "Debrief")))
+    for _, section in ipairs(SECTIONS) do
+        rows[#rows + 1] = Page.Always(Page.When("s.enabled", Page.Toggle(section[1], section[2], section[3], false, "Sections")))
+    end
+    return rows
+end
+
 function SoundAlerter:BuildFlagOptions()
     local Page = SoundAlerter.Page
     local spec = Page.Spec({
@@ -158,7 +186,7 @@ function SoundAlerter:BuildFlagOptions()
         get = view,
         set = write,
         defaults = function()
-            return { f = dbDefaults.profile, t = dbDefaults.profile.proximityToasts, team = TeamOf(dbDefaults.profile), previewClass = "ROGUE" }
+            return { f = dbDefaults.profile, t = dbDefaults.profile.proximityToasts, s = dbDefaults.profile.statistics, team = TeamOf(dbDefaults.profile), previewClass = "ROGUE" }
         end,
         summary = summary,
         preview = FlagPreview,
@@ -166,8 +194,9 @@ function SoundAlerter:BuildFlagOptions()
             { key = "events", label = "Flag events", groups = { "Flag events" } },
             { key = "visual", label = "Visual alerts", groups = { "Visual alerts" } },
             { key = "chat", label = "Chat & bases", groups = { "Chat", "Arathi Basin bases", "Performance" } },
+            { key = "debrief", label = "Debrief", groups = { "Debrief", "Sections" } },
         },
-        rows = {
+        rows = debriefRows({
             Page.Playable(Page.Toggle("f.flagPickupAudio", "Flag pickups", "A player picks up a flag.", false, "Flag events"), function() previewEvent("PICKUP") end),
             Page.Playable(Page.Toggle("f.flagDropAudio", "Flag drops", "A flag is dropped.", false, "Flag events"), function() previewEvent("DROP") end),
             Page.Playable(Page.Toggle("f.flagCaptureAudio", "Flag captures", "A flag is captured.", false, "Flag events"), function() previewEvent("CAPTURE") end),
@@ -209,7 +238,7 @@ function SoundAlerter:BuildFlagOptions()
                     SoundAlerter:Print("|cffFF0000Error: FlagAlerts module not loaded|r")
                 end
             end, true, "Performance"),
-        },
+        }),
     })
     local options = Page.Options(spec, "Battleground Alerts", "Interface\\Icons\\INV_BannerPVP_02", "Track battlefield objectives: flag pickups, captures, base assaults, and more.", 2.7)
     return Page.Guard(options, "Battleground Alerts", "FlagAlerts", flags)

@@ -13,7 +13,7 @@ local PARTY_UNITS = { "party1", "party2", "party3", "party4" }
 local EVENTS = {
     "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "DAMAGE_METER_COMBAT_SESSION_UPDATED", "DAMAGE_METER_CURRENT_SESSION_UPDATED", "DAMAGE_METER_RESET",
-    "PLAYER_DEAD",
+    "PLAYER_DEAD", "ENCOUNTER_START", "INSTANCE_ENCOUNTER_ENGAGE_UNIT",
     "PLAYER_MONEY", "QUEST_TURNED_IN", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_LOGOUT",
 }
 local DEATH_ROW_MAX = 20
@@ -181,6 +181,25 @@ local function AddMembers(members, session, field, measure)
     end
 end
 
+local ROLE_UNITS = { "player", "party1", "party2", "party3", "party4" }
+
+local function NoteRoles(members)
+    if not UnitGroupRolesAssigned then return end
+    for i = 1, #ROLE_UNITS do
+        local unit = ROLE_UNITS[i]
+        local guid = Text(UnitGUID(unit))
+        local role = guid and Text(UnitGroupRolesAssigned(unit))
+        if role and role ~= "NONE" then
+            for _, m in pairs(members) do
+                if m.guid == guid then
+                    m.role = role
+                    break
+                end
+            end
+        end
+    end
+end
+
 function DamageMeter:PlayerGUID()
     if not self.guid then self.guid = Plain(UnitGUID("player")) end
     return self.guid
@@ -253,21 +272,23 @@ function DamageMeter:ReadFight(id, entry, place)
     if grouped then
         AddMembers(members, ReadSession(id, "Interrupts"), "interrupts")
         AddMembers(members, ReadSession(id, "Dispels"), "dispels")
+        NoteRoles(members)
     end
     fight.members = members
     if grouped or place.zone == "instance" then
         fight.party = Model.TopParty(members, Model.PARTY, {})
+        self:OwnPartySpells(fight)
     end
     return fight
 end
 
-function DamageMeter:MemberSpells(member, field, session)
-    if self.inCombat or not member or not member.lastId or not member.guid then return nil end
-    if session and session.epoch ~= (self:Store().epoch or 1) then return nil end
-    local name = ({ damage = "DamageDone", healing = "HealingDone", taken = "DamageTaken" })[field]
+local SPELL_METERS = { damage = "DamageDone", healing = "HealingDone", taken = "DamageTaken" }
+
+function DamageMeter:SourceSpells(id, field, guid)
+    local name = SPELL_METERS[field]
     local meterType = name and MeterType(name)
-    if not meterType then return nil end
-    local ok, source = pcall(C_DamageMeter.GetCombatSessionSourceFromID, member.lastId, meterType, member.guid)
+    if not meterType or not guid then return nil end
+    local ok, source = pcall(C_DamageMeter.GetCombatSessionSourceFromID, id, meterType, guid)
     local spells = ok and type(source) == "table" and Plain(source.combatSpells)
     if type(spells) ~= "table" then return nil end
     local ids = self.iconIds
@@ -275,6 +296,163 @@ function DamageMeter:MemberSpells(member, field, session)
     local out = Model.GroupSpells(spells, field == "taken" and TakenName or SpellName, {}, ids)
     Model.NoteIcons(self:Store(), ids)
     return out
+end
+
+function DamageMeter:OwnPartySpells(fight)
+    local members = fight.members
+    for _, entry in ipairs(fight.party or {}) do
+        local m = members[entry.name]
+        if m and m.me then
+            m.spells = { damage = fight.spells, healing = fight.healSpells, taken = fight.takenSpells }
+        end
+    end
+end
+
+function DamageMeter:MemberQueue(fight)
+    local members, left = fight.members, {}
+    local party = fight.party or {}
+    for i = #party, 1, -1 do
+        local m = members[party[i].name]
+        if m and not m.me and m.guid then left[#left + 1] = party[i].name end
+    end
+    return left
+end
+
+function DamageMeter:ReadMember(id, fight, name)
+    local m = fight.members[name]
+    if not m then return end
+    local spells = {}
+    for _, field in ipairs(Model.MEMBER_SPELL_FIELDS) do
+        if (m[field] or 0) > 0 then
+            local read = self:SourceSpells(id, field, m.guid)
+            self.perf.memberReads = self.perf.memberReads + 1
+            if read and next(read) then spells[field] = read end
+        end
+    end
+    if next(spells) then m.spells = spells end
+end
+
+local function Clock()
+    return debugprofilestop and debugprofilestop() or 0
+end
+
+local function Note(perf, prefix, ms)
+    perf[prefix .. "Count"] = perf[prefix .. "Count"] + 1
+    perf[prefix .. "Ms"] = perf[prefix .. "Ms"] + ms
+    if ms > perf[prefix .. "Max"] then perf[prefix .. "Max"] = ms end
+end
+
+local PORTRAIT_UNITS = { "boss1", "boss2", "boss3", "boss4", "boss5" }
+local PORTRAIT_CAP = 30
+local ENCOUNTER_PORTRAIT_AGE = 900
+
+local function BossUnit()
+    for i = 1, #PORTRAIT_UNITS do
+        local unit = PORTRAIT_UNITS[i]
+        if Plain(UnitExists(unit)) == true then return unit end
+    end
+    return nil
+end
+
+local function PortraitUnit()
+    local boss = BossUnit()
+    if boss then return boss end
+    if Plain(UnitExists("target")) == true and Plain(UnitIsPlayer("target")) ~= true and Plain(UnitIsDead("target")) == true then return "target" end
+    return nil
+end
+
+function DamageMeter:SparePortrait(texture)
+    texture:Hide()
+    texture:SetParent(self.portraitHolder)
+    self.portraitSpare[#self.portraitSpare + 1] = texture
+end
+
+function DamageMeter:DrawPortrait(unit)
+    if not SetPortraitTexture or not unit then return nil end
+    local holder = self.portraitHolder
+    if not holder then
+        holder = CreateFrame("Frame", nil, UIParent)
+        holder:Hide()
+        self.portraitHolder = holder
+    end
+    local texture = table.remove(self.portraitSpare) or holder:CreateTexture(nil, "OVERLAY")
+    if pcall(SetPortraitTexture, texture, unit) then
+        self.perf.portraitDrawn = self.perf.portraitDrawn + 1
+        return texture
+    end
+    self:SparePortrait(texture)
+    return nil
+end
+
+function DamageMeter:CapturePortrait()
+    if self.pendingPortrait then self:SparePortrait(self.pendingPortrait) end
+    self.pendingPortrait = nil
+    if not SetPortraitTexture then return end
+    self.pendingPortrait = self:DrawPortrait(PortraitUnit())
+end
+
+function DamageMeter:CaptureEncounter(fresh)
+    if fresh and self.encounterPortrait then
+        self:SparePortrait(self.encounterPortrait)
+        self.encounterPortrait = nil
+    end
+    if self.encounterPortrait or not SetPortraitTexture then return end
+    local texture = self:DrawPortrait(BossUnit())
+    if texture then
+        self.encounterPortrait, self.encounterAt = texture, GetTime()
+    end
+end
+
+function DamageMeter:TakeBossPortrait(id, newest)
+    local texture = self.encounterPortrait
+    if texture and GetTime() - (self.encounterAt or 0) <= ENCOUNTER_PORTRAIT_AGE then
+        self.encounterPortrait = nil
+        return texture
+    end
+    if texture then
+        self:SparePortrait(texture)
+        self.encounterPortrait = nil
+    end
+    if id == newest and self.pendingPortrait then
+        texture = self.pendingPortrait
+        self.pendingPortrait = nil
+        return texture
+    end
+    return nil
+end
+
+function DamageMeter:KeepPortrait(id, texture)
+    local order = self.portraitOrder
+    self.portraits[id] = texture
+    order[#order + 1] = id
+    while #order > PORTRAIT_CAP do
+        local old = table.remove(order, 1)
+        local gone = self.portraits[old]
+        self.portraits[old] = nil
+        if gone then self:SparePortrait(gone) end
+    end
+end
+
+function DamageMeter:Portrait(id)
+    return id and self.portraits[id] or nil
+end
+
+DamageMeter.portraits, DamageMeter.portraitOrder, DamageMeter.portraitSpare = {}, {}, {}
+
+DamageMeter.perf = { fightCount = 0, fightMs = 0, fightMax = 0, memberCount = 0, memberMs = 0, memberMax = 0, memberReads = 0, portraitDrawn = 0, portraitKept = 0, portraitMissed = 0 }
+
+function DamageMeter:PerfStats()
+    return self.perf
+end
+
+function DamageMeter:MemberSpells(member, field, session)
+    local stored = Model.MemberBreakdown(member, field, session)
+    if stored then return stored, "session" end
+    if self.inCombat or not member or not member.lastId or not member.guid then return nil end
+    if session and session.epoch ~= (self:Store().epoch or 1) then return nil end
+    local live = self:SourceSpells(member.lastId, field, member.guid)
+    if live and next(live) then return live, "fight" end
+    return nil
 end
 
 function DamageMeter:PostTop(field, label, viewed)
@@ -356,6 +534,7 @@ function DamageMeter:Fold()
     local list = not (self.inCombat or InCombatLockdown()) and Available() and self:SessionList()
     if not list then
         if waiting then self:Notify("saved") end
+        self:CheckLeave()
         return
     end
     local store = self:Store()
@@ -377,6 +556,20 @@ end
 function DamageMeter:Step()
     local job = self.folding
     if not job or not self.attached then return end
+    local pending = job.pending
+    if pending then
+        local name = not self.inCombat and table.remove(pending.left) or nil
+        if name then
+            local start = Clock()
+            self:ReadMember(pending.id, pending.fight, name)
+            Note(self.perf, "member", Clock() - start)
+        else
+            job.pending = nil
+            self:Commit(job, pending.id, pending.fight)
+        end
+        C_Timer.After(0, self.stepFn)
+        return
+    end
     local id = table.remove(queue)
     if not id then
         self.folding = nil
@@ -384,12 +577,39 @@ function DamageMeter:Step()
         if job.busy then self:ScheduleFold(RETRY_DELAY) end
         return
     end
+    local start = Clock()
     local fight = self:ReadFight(id, job.byID[id], job.place)
+    Note(self.perf, "fight", Clock() - start)
     if fight == false then
         self.folding = nil
         self:FlushFold()
         self:ScheduleFold(RETRY_DELAY)
         return
+    end
+    if fight and fight.party then
+        local left = self:MemberQueue(fight)
+        if #left > 0 then
+            job.pending = { id = id, fight = fight, left = left }
+            C_Timer.After(0, self.stepFn)
+            return
+        end
+    end
+    self:Commit(job, id, fight)
+    C_Timer.After(0, self.stepFn)
+end
+
+function DamageMeter:Commit(job, id, fight)
+    if fight and fight.boss then
+        local texture = self:TakeBossPortrait(id, job.newest)
+        if texture then
+            self:KeepPortrait(id, texture)
+            self.perf.portraitKept = self.perf.portraitKept + 1
+        else
+            self.perf.portraitMissed = self.perf.portraitMissed + 1
+        end
+    elseif id == job.newest and self.pendingPortrait then
+        self:SparePortrait(self.pendingPortrait)
+        self.pendingPortrait = nil
     end
     local store = self:Store()
     if fight then
@@ -407,16 +627,24 @@ function DamageMeter:Step()
     else
         store.last = id
     end
-    C_Timer.After(0, self.stepFn)
 end
 
 function DamageMeter:FlushFold()
     if not self.foldPending then
         self:Notify("saved")
+        self:CheckLeave()
         return
     end
     self.foldPending = nil
     self:Notify("fold", self.lastFold)
+    self:CheckLeave()
+end
+
+function DamageMeter:CheckLeave()
+    if not self.leaveCheck then return end
+    self.leaveCheck = nil
+    local run = Model.Left(self:Store(), self:Place(), UnitIsDeadOrGhost("player") == true, time())
+    if run then self:Notify("runleft", run) end
 end
 
 function DamageMeter:Place()
@@ -508,7 +736,16 @@ function ON.PLAYER_REGEN_DISABLED(self)
 end
 
 function ON.PLAYER_REGEN_ENABLED(self)
+    self:CapturePortrait()
     self:OnCombatEnd()
+end
+
+function ON.ENCOUNTER_START(self)
+    self:CaptureEncounter(true)
+end
+
+function ON.INSTANCE_ENCOUNTER_ENGAGE_UNIT(self)
+    self:CaptureEncounter(false)
 end
 
 function ON.PLAYER_DEAD()
@@ -527,6 +764,7 @@ end
 
 function ON.PLAYER_ENTERING_WORLD(self, isInitialLogin)
     if isInitialLogin == true then Model.OnLogin(self:Store(), time()) end
+    self.leaveCheck = true
     self:GoldReset()
     self:ScheduleFold(FOLD_DELAY)
 end
@@ -807,10 +1045,17 @@ function DamageMeter:ToggleWindow()
     SoundAlerter.DamageMeterWindow:Toggle(self)
 end
 
-function DamageMeter:NewSession()
-    local _, kind = self:CurrentSession()
-    Model.Close(self:Store(), kind, time())
-    self:Notify("fold")
+function DamageMeter:NewSession(shown)
+    local store = self:Store()
+    local kind
+    if shown and shown.kind and store.current[shown.kind] == shown then
+        kind = shown.kind
+    else
+        local _, here = self:CurrentSession()
+        kind = here
+    end
+    Model.Close(store, kind, time())
+    self:Notify("reset", kind)
 end
 
 function DamageMeter:Counts()
@@ -870,6 +1115,8 @@ local function OnStrip(reason, changed)
         strip:OnCombatEnd()
     elseif reason == "fold" then
         strip:OnFold(changed)
+    elseif reason == "reset" then
+        strip:OnReset()
     end
 end
 
@@ -881,15 +1128,18 @@ function DamageMeter:Apply(changedKey)
         self:Attach(changedKey == "enabled")
         if not strip.view then strip:Create(self) end
         self:Subscribe("strip", OnStrip)
+        if SoundAlerter.RunDebrief then self:Subscribe("debrief", SoundAlerter.RunDebrief.OnMeter) end
         strip:Apply()
         local window = SoundAlerter.DamageMeterWindow
         if window:IsOpen() and changedKey == "windowScale" then window.frame:SetScale(db.windowScale) window:Fonts() end
     else
         self:Unsubscribe("strip")
+        self:Unsubscribe("debrief")
         strip:Hide()
         SoundAlerter.DamageMeterWindow:Close()
         self:Detach()
     end
+    if SoundAlerter.RunDebrief and changedKey then SoundAlerter.RunDebrief.Settings(changedKey) end
     if self.ticker and changedKey == "refresh" then
         self.ticker:Cancel()
         self.ticker = C_Timer.NewTicker(db.refresh, function() self:Tick() end)

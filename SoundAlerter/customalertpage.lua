@@ -14,8 +14,11 @@ local RAIL_WIDTH = 230
 local RAIL_GAP = 14
 local RAIL_ROW = 32
 local RAIL_TOP = 44
+local PREVIEW_HEIGHT = 84
+local TRY_ROW = 26
 local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
 local DANGER = { 1, 0.36, 0.36 }
+local KIND_LABEL = { spell = "Spell", resource = "Resource" }
 
 local Custom = {}
 
@@ -30,7 +33,6 @@ local function SetLabel(button, text)
     if button.shownText ~= text then
         button.shownText = text
         button.label:SetText(text)
-        button.frame:SetWidth(math.max(70, button.label:GetStringWidth() + 24))
     end
 end
 
@@ -62,11 +64,45 @@ function Custom:Arm(key)
     return false
 end
 
+function Custom:Changed(field)
+    local alert = self:Alert()
+    if alert then Model.Normalize(alert) end
+    if Model.TouchesTracking(field) then self.spec.invalidate() end
+    self.spec.rebuild()
+end
+
 function Custom:Write(field, value)
     local alert = self:Alert()
     if not alert then return end
     alert[field] = value
-    if Model.TouchesTracking(field) then self.spec.invalidate() end
+    self:Changed(field)
+end
+
+function Custom:WriteVisual(field, value)
+    local alert = self:Alert()
+    if not alert then return end
+    alert.visual = alert.visual or {}
+    alert.visual[field] = value and true or false
+    self:Changed("visual")
+end
+
+function Custom:WriteCheck(index, field, value)
+    local alert = self:Alert()
+    if not alert or not Model.SetCheck(alert, index, field, value) then return end
+    self:Changed("checks")
+end
+
+function Custom:WriteUnit(value)
+    local alert = self:Alert()
+    if not alert or not Model.SetUnit(alert, value) then return end
+    self:Changed("unit")
+end
+
+function Custom:SetSecond(on)
+    local alert = self:Alert()
+    if not alert then return end
+    if on then Model.AddCheck(alert) else Model.RemoveCheck(alert, 2) end
+    self:Changed("checks")
 end
 
 function Custom:Rename(value)
@@ -77,6 +113,7 @@ function Custom:Rename(value)
         return
     end
     self.key = newKey
+    self.spec.rebuild()
     self:Resort()
 end
 
@@ -89,14 +126,14 @@ function Custom:CommitSpellId(value)
         FX.Shake(self.spellRow.control.frame)
         return
     end
-    self.spec.invalidate()
+    self:Changed("spellid")
 end
 
 function Custom:ToggleEvent(event)
     local alert = self:Alert()
     if not alert then return end
     Model.SetEvent(alert, event, not (alert.eventtype and alert.eventtype[event]))
-    self.spec.invalidate()
+    self:Changed("eventtype")
     self:BindEditor()
     self:BindRail()
 end
@@ -126,17 +163,17 @@ function Custom:Select(key)
     FX.SlideIn(self.editor.frame, self.host)
 end
 
-function Custom:AddAlert()
+function Custom:AddAlert(kind)
     local custom = self:Custom()
-    local name = self.spec.newName()
-    local alert = Model.Add(custom, name, self.spec.everything())
+    local name = self.spec.newName(kind)
+    local alert = Model.Add(custom, name, self.spec.everything(), kind)
     if not alert then return end
-    self.spec.invalidate()
+    Model.Normalize(alert)
+    self:Changed("kind")
     self.keys = Model.Sorted(custom, self.keys)
     self.key = nil
     self:Select(name)
     self:BindHeader()
-    self:Layout()
 end
 
 function Custom:RemoveAlert()
@@ -145,6 +182,7 @@ function Custom:RemoveAlert()
     if not key or not self:Arm("remove") then return end
     Model.Remove(custom, key)
     self.spec.invalidate()
+    self.spec.rebuild()
     local index = 1
     for position, candidate in ipairs(self.keys) do
         if candidate == key then index = position end
@@ -152,7 +190,14 @@ function Custom:RemoveAlert()
     self.keys = Model.Sorted(custom, self.keys)
     self.key = self.keys[math.min(index, #self.keys)]
     self:Resort()
-    self:Layout()
+end
+
+function Custom:Test()
+    local alert = self:Alert()
+    if not alert then return end
+    local spec = self.spec
+    spec.flash(alert)
+    if Model.SoundActive(alert) and alert.soundfilepath ~= "" then spec.play(Model.SoundPath(alert, spec.soundFolder)) end
 end
 
 function Custom:BuildRail()
@@ -162,10 +207,13 @@ function Custom:BuildRail()
     rail:SetPoint("BOTTOMLEFT", self.body, "BOTTOMLEFT", 0, 0)
     rail:EnableMouseWheel(true)
     self.rail = rail
-    self.newButton = Kit.MakeButton(rail, "New alert", function() self:AddAlert() end)
-    self.newButton.frame:SetWidth(RAIL_WIDTH)
-    self.newButton.frame:SetHeight(26)
-    self.newButton.frame:SetPoint("TOPLEFT", rail, "TOPLEFT", 0, 0)
+    local half = (RAIL_WIDTH - 4) / 2
+    self.newSpell = Kit.MakeButton(rail, "+ Spell alert", function() self:AddAlert("spell") end)
+    self.newSpell.frame:SetSize(half, 26)
+    self.newSpell.frame:SetPoint("TOPLEFT", rail, "TOPLEFT", 0, 0)
+    self.newResource = Kit.MakeButton(rail, "+ Resource alert", function() self:AddAlert("resource") end)
+    self.newResource.frame:SetSize(half, 26)
+    self.newResource.frame:SetPoint("TOPLEFT", rail, "TOPLEFT", half + 4, 0)
     self.railRows = 10
     self.rows = {}
     self.scrollbar = Kit.MakeScrollbar(rail, function(fraction)
@@ -184,7 +232,7 @@ function Custom:BuildRail()
     self.empty:SetWidth(RAIL_WIDTH - 20)
     if self.empty.SetWordWrap then self.empty:SetWordWrap(true) end
     self.empty:SetJustifyV("TOP")
-    self.empty:SetText("No custom alerts yet. Create one to play your own sound for any spell event.")
+    self.empty:SetText("No custom alerts yet. A spell alert plays your sound when a spell happens. A resource alert shows a badge, glow or icon when health, mana, rage, energy or combo points cross your line.")
     rail:SetScript("OnMouseWheel", function(_, delta)
         self.top = List.Wheel(self.top or 1, delta, #self.keys, self.railRows)
         self:BindRail()
@@ -216,13 +264,13 @@ function Custom:AcquireRow(index)
     local icon = frame:CreateTexture(nil, "ARTWORK")
     icon:SetSize(22, 22)
     icon:SetPoint("LEFT", frame, "LEFT", 10, 0)
-    local count = Text(frame, 11, COLOR.muted, "RIGHT")
-    count:SetPoint("RIGHT", frame, "RIGHT", -8, 0)
-    count:SetWidth(24)
+    local kind = Text(frame, 10.5, COLOR.muted, "RIGHT")
+    kind:SetPoint("RIGHT", frame, "RIGHT", -8, 0)
+    kind:SetWidth(52)
     local name = Text(frame, 12.5, COLOR.text)
     name:SetPoint("LEFT", icon, "RIGHT", 8, 0)
-    name:SetPoint("RIGHT", count, "LEFT", -6, 0)
-    row = { frame = frame, selected = selected, bar = bar, icon = icon, name = name, count = count }
+    name:SetPoint("RIGHT", kind, "LEFT", -6, 0)
+    row = { frame = frame, selected = selected, bar = bar, icon = icon, name = name, kind = kind }
     frame:SetScript("OnClick", function()
         if row.key then self:Select(row.key) end
     end)
@@ -235,11 +283,11 @@ function Custom:BindRail()
     local custom = self:Custom()
     local count = #self.keys
     self.top = List.ClampTop(self.top, count, self.railRows)
-    local exists = custom[self.spec.newName()] ~= nil
-    SetLabel(self.newButton, exists and "Rename the New Alert entry" or "New alert")
-    self.newButton.frame:SetWidth(RAIL_WIDTH)
-    self.newButton.frame:SetAlpha(exists and 0.4 or 1)
-    self.newButton.frame:EnableMouse(not exists)
+    for kind, button in pairs({ spell = self.newSpell, resource = self.newResource }) do
+        local exists = custom[self.spec.newName(kind)] ~= nil
+        button.frame:SetAlpha(exists and 0.4 or 1)
+        button.frame:EnableMouse(not exists)
+    end
     self.empty:SetShown(count == 0)
     for slot = 1, self.railRows do
         local row = self:AcquireRow(slot)
@@ -247,13 +295,13 @@ function Custom:BindRail()
         local alert = key and custom[key]
         if alert then
             row.key = key
-            row.icon:SetTexture(self.spec.icon(tonumber(alert.spellid)) or QUESTION)
+            row.icon:SetTexture(Model.Icon(alert, self.spec.icon(tonumber(alert.spellid))) or QUESTION)
             SetIf(row.name, "cached", alert.name or key)
-            SetIf(row.count, "cached", tostring(Model.EventCount(alert)))
+            SetIf(row.kind, "cached", Model.IsEnabled(alert) and KIND_LABEL[alert.kind or "spell"] or "Off")
             local on = key == self.key
             row.selected:SetShown(on)
             row.bar:SetShown(on)
-            Tint(row.name, on and COLOR.accent or COLOR.text)
+            Tint(row.name, on and COLOR.accent or (Model.IsEnabled(alert) and COLOR.text or COLOR.muted))
             row.frame:Show()
         else
             row.key = nil
@@ -271,13 +319,94 @@ end
 function Custom:AddRow(card, row)
     local page = self
     local entry = Kit.AddRow(card, row, function() page:AfterEdit() end)
-    self.entries[#self.entries + 1] = entry
+    card.all = card.all or {}
+    card.all[#card.all + 1] = entry
     return entry
+end
+
+function Custom:ShowRows(card, visible)
+    local rows = card.rows
+    for index = #rows, 1, -1 do rows[index] = nil end
+    for _, entry in ipairs(card.all or {}) do
+        local on = visible[entry] and true or false
+        entry.frame:SetShown(on)
+        if on then rows[#rows + 1] = entry end
+    end
 end
 
 function Custom:AfterEdit()
     self:BindEditor()
     self:BindRail()
+end
+
+local function CheckRows(page, card, index)
+    local rows = {}
+    rows.res = page:AddRow(card, { kind = "select", label = index == 1 and "Watch" or "And watch", options = Model.RESOURCES,
+        set = function(value) page:WriteCheck(index, "res", value) end })
+    rows.op = page:AddRow(card, { kind = "select", label = "When it is", options = Model.COMBO_OPS,
+        set = function(value) page:WriteCheck(index, "op", value) end })
+    rows.aPct = page:AddRow(card, { kind = "range", label = "Value", min = 0, max = 100, step = 1, unit = " %",
+        set = function(value) page:WriteCheck(index, "a", value) end })
+    rows.aCount = page:AddRow(card, { kind = "range", label = "Points", min = 0, max = Model.COMBO_MAX, step = 1,
+        set = function(value) page:WriteCheck(index, "a", value) end })
+    rows.bPct = page:AddRow(card, { kind = "range", label = "Up to", min = 0, max = 100, step = 1, unit = " %",
+        set = function(value) page:WriteCheck(index, "b", value) end })
+    rows.bCount = page:AddRow(card, { kind = "range", label = "Up to", min = 0, max = Model.COMBO_MAX, step = 1,
+        set = function(value) page:WriteCheck(index, "b", value) end })
+    rows.ramp = page:AddRow(card, { kind = "range", label = "Fade in over", hint = "0 switches it on at once. 10 fades it in over 10 percent, so it never flickers at the line.", min = 0, max = Model.MAX_RAMP, step = 1, unit = " %",
+        set = function(value) page:WriteCheck(index, "ramp", value) end })
+    return rows
+end
+
+function Custom:BuildTryControls(card)
+    self.try = {}
+    for index = 1, Model.MAX_CHECKS do
+        local slot = { value = { pct = 25, count = Model.COMBO_MAX } }
+        slot.label = Text(card.frame, 11.5, COLOR.muted)
+        slot.pct = Kit.MakeRange(card.frame, { min = 0, max = 100, step = 1, unit = " %" }, function(value)
+            slot.value.pct = value
+            self:BindPreview()
+        end)
+        slot.count = Kit.MakeRange(card.frame, { min = 0, max = Model.COMBO_MAX, step = 1 }, function(value)
+            slot.value.count = value
+            self:BindPreview()
+        end)
+        slot.pct:Set(slot.value.pct)
+        slot.count:Set(slot.value.count)
+        self.try[index] = slot
+    end
+end
+
+function Custom:BuildPreview(card)
+    local box = CreateFrame("Frame", nil, card.frame)
+    local fill = Paint(box, COLOR.bg or { 0.04, 0.05, 0.07 }, 1)
+    fill:SetAllPoints(box)
+    Kit.Outline(box, COLOR.line)
+    local edges = {}
+    for index, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
+        local edge = box:CreateTexture(nil, "ARTWORK")
+        edge:SetTexture(Kit.FLAT)
+        edge:SetPoint(side == "RIGHT" and "TOPRIGHT" or "TOPLEFT", box, side == "RIGHT" and "TOPRIGHT" or "TOPLEFT", 0, 0)
+        if side == "TOP" or side == "BOTTOM" then
+            edge:ClearAllPoints()
+            edge:SetPoint(side .. "LEFT", box, side .. "LEFT", 0, 0)
+            edge:SetPoint(side .. "RIGHT", box, side .. "RIGHT", 0, 0)
+            edge:SetHeight(6)
+        else
+            edge:SetPoint("BOTTOM" .. side, box, "BOTTOM" .. side, 0, 0)
+            edge:SetWidth(6)
+        end
+        edges[index] = edge
+    end
+    local icon = box:CreateTexture(nil, "OVERLAY")
+    icon:SetSize(30, 30)
+    icon:SetPoint("BOTTOM", box, "BOTTOM", 0, 10)
+    icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    local badge = box:CreateFontString(nil, "OVERLAY")
+    badge:SetFont("Fonts\\FRIZQT__.TTF", 16, "OUTLINE")
+    badge:SetPoint("TOP", box, "TOP", 0, -12)
+    local status = Text(card.frame, 11.5, COLOR.text)
+    self.preview = { box = box, edges = edges, icon = icon, badge = badge, status = status }
 end
 
 function Custom:BuildEditor()
@@ -288,15 +417,33 @@ function Custom:BuildEditor()
     local view = NewView(host)
     self.editor = view
     local child = view.child
-    self.entries = {}
     local spec = self.spec
     local page = self
 
-    self.alertCard = NewCard(child, "Alert")
-    self.removeButton = Kit.MakeButton(self.alertCard.frame, "Remove", function() page:RemoveAlert() end)
-    self.removeButton.frame:SetPoint("TOPRIGHT", self.alertCard.frame, "TOPRIGHT", -10, -5)
-    self.nameRow = self:AddRow(self.alertCard, { kind = "text", label = "Entry name", hint = "The name in the list on the left.", width = 210,
+    self.ruleCard = NewCard(child, "Rule")
+    self.removeButton = Kit.MakeButton(self.ruleCard.frame, "Remove", function() page:RemoveAlert() end)
+    self.removeButton.frame:SetPoint("TOPRIGHT", self.ruleCard.frame, "TOPRIGHT", -10, -5)
+    self.nameRow = self:AddRow(self.ruleCard, { kind = "text", label = "Name", width = 210,
         set = function(value) page:Rename(value) end })
+    self.enabledRow = self:AddRow(self.ruleCard, { kind = "toggle", label = "Enabled",
+        set = function(value) page:Write("enabled", value) end })
+    self.sentence = Text(self.ruleCard.frame, 13, COLOR.text)
+    self.notes = Text(self.ruleCard.frame, 11.5, COLOR.muted)
+    for _, region in ipairs({ self.sentence, self.notes }) do
+        if region.SetWordWrap then region:SetWordWrap(true) end
+        region:SetJustifyV("TOP")
+    end
+    self.ruleCard.content = function(card, width, y)
+        local textWidth = width - 28
+        self.sentence:ClearAllPoints()
+        self.sentence:SetPoint("TOPLEFT", card.frame, "TOPLEFT", 14, -(y + 8))
+        self.sentence:SetWidth(textWidth)
+        local sentenceHeight = self.sentence:GetStringHeight()
+        self.notes:ClearAllPoints()
+        self.notes:SetPoint("TOPLEFT", self.sentence, "BOTTOMLEFT", 0, -8)
+        self.notes:SetWidth(textWidth)
+        return y + 8 + sentenceHeight + 8 + self.notes:GetStringHeight() + 6
+    end
 
     self.spellCard = NewCard(child, "Spell")
     self.spellRow = self:AddRow(self.spellCard, { kind = "text", label = "Spell ID", hint = "", width = 120, tip = "Visible in the spell tooltip when tooltip spell IDs are enabled. Numbers only.",
@@ -305,20 +452,6 @@ function Custom:BuildEditor()
         set = function(value) page:Write("acceptSpellName", value) end })
     self.nameMatchRow = self:AddRow(self.spellCard, { kind = "text", label = "Spell name to match", indent = 18, width = 190,
         set = function(value) page:Write("spellname", value) end })
-
-    self.soundCard = NewCard(child, "Sound")
-    self.soundRow = self:AddRow(self.soundCard, { kind = "text", label = "Sound file", hint = "Put your ogg, mp3 or wav in the CustomSounds folder of the addon.", width = 170, tip = "Place your ogg, mp3 or wav custom sound in the CustomSounds folder in Interface/Addons/SoundAlerter/. A chat alert replaces the sound.",
-        button = { label = "Test", onClick = function()
-            local alert = page:Alert()
-            if alert then spec.play(Model.SoundPath(alert, spec.soundFolder)) end
-        end },
-        set = function(value) page:Write("soundfilepath", value) end })
-
-    self.chatCard = NewCard(child, "Chat")
-    self.chatRow = self:AddRow(self.chatCard, { kind = "toggle", label = "Chat alert", hint = "Say it in chat instead of playing the sound. Channels: Voice Alerts, Chat Alerts tab, Custom alerts row.",
-        set = function(value) page:Write("chatAlert", value) end })
-    self.chatTextRow = self:AddRow(self.chatCard, { kind = "text", label = "Chat alert text", full = true, tip = "For example #enemy# casted #spell# on me! Use %t when you cast the spell on an enemy.",
-        set = function(value) page:Write("chatalerttext", value) end })
 
     self.eventsCard = NewCard(child, "Events")
     self.chips = {}
@@ -341,6 +474,108 @@ function Custom:BuildEditor()
         return bottom + 22
     end
 
+    self.triggerCard = NewCard(child, "Trigger")
+    self.unitRow = self:AddRow(self.triggerCard, { kind = "select", label = "Whose", hint = "Party 1-4 gives each member their own badge.", options = Model.UNITS,
+        set = function(value) page:WriteUnit(value) end })
+    self.checkRows = { CheckRows(self, self.triggerCard, 1) }
+    self.secondRow = self:AddRow(self.triggerCard, { kind = "toggle", label = "Second check (AND)", hint = "Both checks must hold at once.",
+        set = function(value) page:SetSecond(value) end })
+    self.checkRows[2] = CheckRows(self, self.triggerCard, 2)
+
+    self.whenCard = NewCard(child, "Only when")
+    self.combatRow = self:AddRow(self.whenCard, { kind = "select", label = "Combat", options = Model.COMBAT,
+        set = function(value) page:Write("combat", value) end })
+    self.zoneRow = self:AddRow(self.whenCard, { kind = "select", label = "Zone", options = Model.ZONES,
+        set = function(value) page:Write("zone", value) end })
+    self.formRow = self:AddRow(self.whenCard, { kind = "select", label = "Form or stance", hint = "Only your own forms are listed.", options = spec.forms(),
+        set = function(value) page:Write("form", value) end })
+    self.auraRow = self:AddRow(self.whenCard, { kind = "text", label = "Your buff", hint = "Exact buff name, for example Barkskin. Empty means no buff check.", width = 160,
+        set = function(value) page:Write("aura", value) end })
+    self.auraWantRow = self:AddRow(self.whenCard, { kind = "select", label = "That buff", options = Model.AURA_WANT, indent = 18,
+        set = function(value) page:Write("auraWant", value) end })
+
+    self.showCard = NewCard(child, "Show")
+    self.badgeRow = self:AddRow(self.showCard, { kind = "toggle", label = "Text badge", hint = "A word in the alert stack, pulsing gently.",
+        set = function(value) page:WriteVisual("badge", value) end })
+    self.glowRow = self:AddRow(self.showCard, { kind = "toggle", label = "Edge glow", hint = "Tints the edges of the screen in the alert colour.",
+        set = function(value) page:WriteVisual("glow", value) end })
+    self.glowStrengthRow = self:AddRow(self.showCard, { kind = "range", label = "Glow strength", indent = 18, min = 10, max = 100, step = 5, unit = " %",
+        set = function(value) page:Write("glowStrength", value) end })
+    self.edgeChips = {}
+    for _, side in ipairs(Model.GLOW_SIDES) do
+        local key = side[1]
+        local chip = Kit.MakeChip(self.showCard.frame, side[2], function()
+            local alert = page:Alert()
+            if alert then page:Write(key, alert[key] == false) end
+            page:AfterEdit()
+        end)
+        chip.key = key
+        self.edgeChips[#self.edgeChips + 1] = chip
+    end
+    self.edgeLabel = Text(self.showCard.frame, 12.5, COLOR.text)
+    self.edgeLabel:SetText("Glow edges")
+    self.iconRow = self:AddRow(self.showCard, { kind = "toggle", label = "Icon", hint = "The spell icon, or a potion or ability icon for resources.",
+        set = function(value) page:WriteVisual("icon", value) end })
+    self.textRow = self:AddRow(self.showCard, { kind = "text", label = "Badge text", hint = "Empty uses the alert name. %name puts in the party member.", width = 170,
+        set = function(value) page:Write("text", value) end })
+    self.colorRow = self:AddRow(self.showCard, { kind = "color", label = "Colour",
+        set = function(value) page:Write("color", value) end })
+    self.durationRow = self:AddRow(self.showCard, { kind = "range", label = "Show for", min = 1, max = 10, step = 0.5, unit = " s",
+        set = function(value) page:Write("duration", value) end })
+    self.testRow = self:AddRow(self.showCard, { kind = "button", label = "Try it on screen", hint = "Shows the visual for a few seconds and plays the sound.", button = "Test",
+        onClick = function() page:Test() end })
+    self:BuildPreview(self.showCard)
+    self:BuildTryControls(self.showCard)
+    self.showCard.content = function(card, width, y)
+        local glow = self.edgesShown
+        self.edgeLabel:SetShown(glow)
+        for _, chip in ipairs(self.edgeChips) do chip.frame:SetShown(glow) end
+        if glow then
+            self.edgeLabel:ClearAllPoints()
+            self.edgeLabel:SetPoint("TOPLEFT", card.frame, "TOPLEFT", 30, -(y + 8))
+            y = Kit.Flow(card.frame, self.edgeChips, width - 140, 6, 120, y + 4, 28)
+        end
+        local preview = self.preview
+        preview.box:ClearAllPoints()
+        preview.box:SetPoint("TOPLEFT", card.frame, "TOPLEFT", 12, -(y + 8))
+        preview.box:SetSize(width - 24, PREVIEW_HEIGHT)
+        local bottom = y + 8 + PREVIEW_HEIGHT + 6
+        preview.status:ClearAllPoints()
+        preview.status:SetPoint("TOPLEFT", card.frame, "TOPLEFT", 14, -bottom)
+        preview.status:SetWidth(width - 28)
+        bottom = bottom + 18
+        for _, slot in ipairs(self.try) do
+            local shown = slot.shown
+            slot.label:SetShown(shown)
+            slot.pct.frame:SetShown(shown and not slot.plain)
+            slot.count.frame:SetShown(shown and slot.plain)
+            if shown then
+                slot.label:ClearAllPoints()
+                slot.label:SetPoint("TOPLEFT", card.frame, "TOPLEFT", 14, -(bottom + 5))
+                local control = slot.plain and slot.count or slot.pct
+                control.frame:ClearAllPoints()
+                control.frame:SetPoint("TOPRIGHT", card.frame, "TOPRIGHT", -12, -(bottom + 2))
+                bottom = bottom + TRY_ROW
+            end
+        end
+        return bottom + 4
+    end
+
+    self.soundCard = NewCard(child, "Sound and chat")
+    self.playRow = self:AddRow(self.soundCard, { kind = "toggle", label = "Play a sound",
+        hint = "Put your ogg, mp3 or wav in the CustomSounds folder of the addon.",
+        set = function(value) page:Write("playSound", value) end })
+    self.soundRow = self:AddRow(self.soundCard, { kind = "text", label = "Sound file", width = 170, indent = 18, tip = "Place your ogg, mp3 or wav custom sound in the CustomSounds folder in Interface/Addons/SoundAlerter/.",
+        button = { label = "Play", onClick = function()
+            local alert = page:Alert()
+            if alert then spec.play(Model.SoundPath(alert, spec.soundFolder)) end
+        end },
+        set = function(value) page:Write("soundfilepath", value) end })
+    self.chatRow = self:AddRow(self.soundCard, { kind = "toggle", label = "Chat alert", hint = "Also say it in chat. Channels: Voice Alerts, Chat Alerts tab, Custom alerts row.",
+        set = function(value) page:Write("chatAlert", value) end })
+    self.chatTextRow = self:AddRow(self.soundCard, { kind = "text", label = "Chat alert text", full = true, tip = "For example #enemy# casted #spell# on me! Use %t when you cast the spell on an enemy.",
+        set = function(value) page:Write("chatalerttext", value) end })
+
     self.moreDivider = NewDivider(child, "MORE OPTIONS")
     self.sourceCard = NewCard(child, "Source")
     self.sourceUnit = self:AddRow(self.sourceCard, { kind = "select", label = "Source unit", hint = "Is the caster your target, focus or mouseover?", options = spec.units,
@@ -357,9 +592,28 @@ function Custom:BuildEditor()
     self.destName = self:AddRow(self.destCard, { kind = "text", label = "Custom destination name", hint = "A specific player or boss.", width = 170,
         set = function(value) page:Write("destcustomname", value) end })
 
+    self.placeDivider = NewDivider(child, "EVERY ALERT")
+    self.placeCard = NewCard(child, "Placement")
+    self.moveRow = self:AddRow(self.placeCard, { kind = "toggle", label = "Move the alerts", hint = "Shows every badge and icon in its place so you can drag the stack. Turn it off when you are done.",
+        set = function(value) spec.setDisplay("locked", not value) end })
+    self.badgeSizeRow = self:AddRow(self.placeCard, { kind = "range", label = "Badge size", min = 12, max = 34, step = 1,
+        set = function(value) spec.setDisplay("badgeSize", value) end })
+    self.iconSizeRow = self:AddRow(self.placeCard, { kind = "range", label = "Icon size", min = 20, max = 64, step = 2,
+        set = function(value) spec.setDisplay("iconSize", value) end })
+    self.iconSideRow = self:AddRow(self.placeCard, { kind = "select", label = "Icon position", hint = "Where an alert's icon sits next to its text.", options = { { "above", "Above" }, { "below", "Below" }, { "left", "Left" }, { "right", "Right" } },
+        set = function(value) spec.setDisplay("iconSide", value) end })
+    self.pulseRow = self:AddRow(self.placeCard, { kind = "toggle", label = "Pulse badges", hint = "Badges breathe gently while they show.",
+        set = function(value) spec.setDisplay("pulse", value) end })
+    self.resetRow = self:AddRow(self.placeCard, { kind = "button", label = "Reset position", button = "Reset",
+        onClick = function() spec.resetPosition() end })
+
     self.none = Text(host, 12.5, COLOR.muted, "CENTER")
     self.none:SetPoint("CENTER", host, "CENTER", 0, 20)
     self.none:SetText("Nothing selected. Create an alert on the left.")
+
+    self.spellCards = { self.spellCard, self.eventsCard, self.showCard, self.soundCard }
+    self.resourceCards = { self.triggerCard, self.whenCard, self.showCard, self.soundCard }
+    self.allCards = { self.ruleCard, self.spellCard, self.eventsCard, self.triggerCard, self.whenCard, self.showCard, self.soundCard, self.sourceCard, self.destCard, self.placeCard }
 
     view.onWidth = function(width)
         self.width = width
@@ -370,36 +624,181 @@ end
 function Custom:Layout()
     local width = self.width
     if not width then return end
+    local alert = self:Alert()
     local child = self.editor.child
+    local resource = Model.IsResource(alert)
+    local used = {}
+    local order = { self.ruleCard }
+    for _, card in ipairs(resource and self.resourceCards or self.spellCards) do order[#order + 1] = card end
     local y = 0
-    for _, card in ipairs({ self.alertCard, self.spellCard, self.soundCard, self.chatCard, self.eventsCard }) do
+    for _, card in ipairs(order) do
+        used[card] = true
         y = y + PlaceCard(card, child, 0, y, width) + 12
     end
-    y = PlaceDivider(self.moreDivider, child, width, y - 4)
-    for _, card in ipairs({ self.sourceCard, self.destCard }) do
-        y = y + PlaceCard(card, child, 0, y, width) + 12
+    local more = not resource
+    self.moreDivider.line:SetShown(more)
+    self.moreDivider.label:SetShown(more)
+    if more then
+        y = PlaceDivider(self.moreDivider, child, width, y - 4)
+        for _, card in ipairs({ self.sourceCard, self.destCard }) do
+            used[card] = true
+            y = y + PlaceCard(card, child, 0, y, width) + 12
+        end
     end
+    y = PlaceDivider(self.placeDivider, child, width, y - 4)
+    used[self.placeCard] = true
+    y = y + PlaceCard(self.placeCard, child, 0, y, width) + 12
+    for _, card in ipairs(self.allCards) do card.frame:SetShown(used[card] and true or false) end
     self.editor:SetContentHeight(y + 8)
 end
 
-function Custom:BindEditor()
+local function Visible(...)
+    local set = {}
+    for index = 1, select("#", ...) do
+        local entry = select(index, ...)
+        if entry then set[entry] = true end
+    end
+    return set
+end
+
+function Custom:BindChecks(alert)
+    local visible = { [self.unitRow] = true, [self.secondRow] = true }
+    self.unitRow.control:Set(alert.unit)
+    self.secondRow.control:Set(#alert.checks > 1)
+    self.secondRow:SetActive(true)
+    for index = 1, Model.MAX_CHECKS do
+        local rows, check = self.checkRows[index], alert.checks[index]
+        if check then
+            local plain = Model.PLAIN[check.res] and true or false
+            rows.res.control:SetOptions(Model.ResourceOptions(alert.unit))
+            rows.res.control:Set(check.res)
+            rows.op.control:SetOptions(Model.OpOptions(check.res))
+            rows.op.control:Set(check.op)
+            local a = plain and rows.aCount or rows.aPct
+            local b = plain and rows.bCount or rows.bPct
+            a.control:Set(check.a)
+            b.control:Set(check.b)
+            a.labelText:SetText(check.op == "between" and "From" or (plain and "Points" or "Value"))
+            visible[rows.res], visible[rows.op], visible[a] = true, true, true
+            if check.op == "between" then visible[b] = true end
+            if not plain and (check.op == "below" or check.op == "above") then
+                rows.ramp.control:Set(check.ramp or 0)
+                visible[rows.ramp] = true
+            end
+        end
+    end
+    self:ShowRows(self.triggerCard, visible)
+end
+
+function Custom:BindWhen(alert)
+    self.combatRow.control:Set(alert.combat)
+    self.zoneRow.control:Set(alert.zone)
+    self.formRow.control:SetOptions(self.spec.forms())
+    self.formRow.control:Set(alert.form)
+    self.auraRow.control:Set(alert.aura)
+    self.auraWantRow.control:Set(alert.auraWant)
+    self:ShowRows(self.whenCard, Visible(self.combatRow, self.zoneRow, self.formRow, self.auraRow, alert.aura ~= "" and self.auraWantRow))
+end
+
+function Custom:BindShow(alert)
+    local visual = alert.visual or {}
+    self.badgeRow.control:Set(visual.badge and true or false)
+    self.glowRow.control:Set(visual.glow and true or false)
+    self.glowStrengthRow.control:Set(alert.glowStrength or Model.GLOW_STRENGTH)
+    self.edgesShown = visual.glow and true or false
+    for _, chip in ipairs(self.edgeChips) do chip:Set(alert[chip.key] ~= false, true) end
+    self.iconRow.control:Set(visual.icon and true or false)
+    self.textRow.control:Set(alert.text or "")
+    self.colorRow.control:Set(alert.color)
+    self.durationRow.control:Set(alert.duration or Model.DURATION)
+    self:ShowRows(self.showCard, Visible(self.badgeRow, self.glowRow, visual.glow and self.glowStrengthRow, self.iconRow, self.textRow, self.colorRow, not Model.IsResource(alert) and self.durationRow, self.testRow))
+    for index, slot in ipairs(self.try) do
+        local check = Model.IsResource(alert) and alert.checks[index]
+        slot.shown = check and true or false
+        if check then
+            slot.plain = Model.PLAIN[check.res] and true or false
+            slot.check = check
+        end
+    end
+    self:BindPreview()
+end
+
+local WHOSE = { player = "Your", target = "Target", focus = "Focus", pet = "Pet", party = "Party member" }
+
+function Custom:BindPreview()
     local alert = self:Alert()
-    self.editor.frame:SetShown(alert ~= nil)
-    self.none:SetShown(alert == nil)
-    if not alert then return end
-    self.nameRow.control:Set(alert.name or self.key)
+    local preview = self.preview
+    if not alert or not preview then return end
+    local alpha = 1
+    if Model.IsResource(alert) then
+        for _, slot in ipairs(self.try) do
+            local check = slot.shown and slot.check
+            if check then
+                local value = slot.plain and slot.value.count or slot.value.pct
+                local kind, points = Model.Points(check)
+                alpha = alpha * Model.Evaluate(kind, points, Model.Fraction(check.res, value))
+                local resLabel = check.res == "combo" and "combo points" or check.res
+                slot.label:SetText("Try " .. WHOSE[alert.unit]:lower() .. " " .. resLabel .. " at")
+            end
+        end
+    end
+    local color = alert.color or {}
+    local r, g, b = color.r or 1, color.g or 0.5, color.b or 0.1
+    local visual = alert.visual or {}
+    preview.badge:SetText(Model.BadgeText(alert, "Velyn"))
+    preview.badge:SetTextColor(r, g, b, 1)
+    preview.badge:SetShown(visual.badge and true or false)
+    preview.badge:SetAlpha(alpha)
+    preview.icon:SetTexture(Model.Icon(alert, self.spec.icon(tonumber(alert.spellid))) or QUESTION)
+    preview.icon:SetShown(visual.icon and true or false)
+    preview.icon:SetAlpha(alpha)
+    local strength = (alert.glowStrength or Model.GLOW_STRENGTH) / 100
+    for index, edge in ipairs(preview.edges) do
+        local side = Model.GLOW_SIDES[index]
+        edge:SetVertexColor(r, g, b, strength * alpha)
+        edge:SetShown(visual.glow and alert[side[1]] ~= false or false)
+    end
+    local status
+    if not (visual.badge or visual.glow or visual.icon) then
+        status = "Nothing to show: turn on a badge, the glow or an icon."
+    elseif not Model.IsResource(alert) then
+        status = "Shows for " .. (alert.duration or Model.DURATION) .. " seconds each time the event happens."
+    elseif alpha >= 0.99 then
+        status = "|cff3ddc97Showing|r at these values."
+    elseif alpha <= 0.01 then
+        status = "Hidden at these values."
+    else
+        status = string.format("|cff3ddc97Fading in|r: %d%% strength at these values.", math.floor(alpha * 100 + 0.5))
+    end
+    preview.status:SetText(status)
+end
+
+function Custom:BindSound(alert)
+    local canSound = Model.CanSound(alert)
+    self.playRow.control:Set(Model.PlaysSound(alert) and canSound)
+    self.soundRow.control:Set(alert.soundfilepath or "")
+    self.chatRow.control:Set(alert.chatAlert and canSound)
+    self.chatTextRow.control:Set(alert.chatalerttext or "")
+    self.playRow:SetActive(canSound)
+    self.chatRow:SetActive(canSound)
+    self.soundRow:SetActive(canSound and Model.PlaysSound(alert))
+    self.chatTextRow:SetActive(canSound and alert.chatAlert and true or false)
+    if canSound then
+        self.playRow:SetHint(Model.IsResource(alert) and "Plays once each time the rule becomes true. Put the file in the CustomSounds folder." or "Put your ogg, mp3 or wav in the CustomSounds folder of the addon.")
+    elseif alert.unit ~= "player" then
+        self.playRow:SetHint("Only your own combo points can play a sound. Other units are hidden from addons.", DANGER)
+    else
+        self.playRow:SetHint("The game hides this value from addons, so it can only show a visual.", DANGER)
+    end
+end
+
+function Custom:BindSpell(alert)
     self.spellRow.control:Set(alert.spellid or "")
     local hint, level = Model.SpellHint(alert)
     self.spellRow:SetHint(hint, level == "bad" and DANGER or nil)
     self.exactRow.control:Set(alert.acceptSpellName and true or false)
     self.nameMatchRow.control:Set(alert.spellname or "")
     self.nameMatchRow:SetActive(alert.acceptSpellName and true or false)
-    self.soundRow.control:Set(alert.soundfilepath or "")
-    local soundActive = Model.SoundActive(alert)
-    self.soundRow:SetActive(soundActive)
-    self.chatRow.control:Set(alert.chatAlert and true or false)
-    self.chatTextRow.control:Set(alert.chatalerttext or "")
-    self.chatTextRow:SetActive(alert.chatAlert and true or false)
     for _, chip in ipairs(self.chips) do
         chip:Set(alert.eventtype and alert.eventtype[chip.key] and true or false, true)
     end
@@ -411,7 +810,42 @@ function Custom:BindEditor()
     self.destType.control:Set(alert.desttypefilter)
     self.destName.control:Set(alert.destcustomname or "")
     self.destName:SetActive(Model.CustomNameActive(alert, "dest"))
+end
+
+function Custom:BindPlacement()
+    local db = self.spec.displayDb() or {}
+    self.moveRow.control:Set(db.locked == false)
+    self.badgeSizeRow.control:Set(db.badgeSize or 20)
+    self.iconSizeRow.control:Set(db.iconSize or 36)
+    self.iconSideRow.control:Set(db.iconSide or "above")
+    self.pulseRow.control:Set(db.pulse ~= false)
+end
+
+function Custom:BindEditor()
+    local alert = self:Alert()
+    self.editor.frame:SetShown(alert ~= nil)
+    self.none:SetShown(alert == nil)
+    if not alert then return end
+    Model.Normalize(alert)
+    self.nameRow.control:Set(alert.name or self.key)
+    self.enabledRow.control:Set(Model.IsEnabled(alert))
+    self.ruleCard.title:SetText(Model.IsResource(alert) and "Resource rule" or "Spell rule")
+    local ctx = self.ctx
+    ctx.formName = alert.form and alert.form > 0 and self.spec.formName(alert.form) or nil
+    ctx.unitName = "Name"
+    self.sentence:SetText(Model.Describe(alert, ctx))
+    self.notes:SetText(table.concat(Model.Explain(alert), "\n"))
+    if Model.IsResource(alert) then
+        self:BindChecks(alert)
+        self:BindWhen(alert)
+    else
+        self:BindSpell(alert)
+    end
+    self:BindShow(alert)
+    self:BindSound(alert)
+    self:BindPlacement()
     SetLabel(self.removeButton, self.armed == "remove" and "Really remove?" or "Remove")
+    self:Layout()
 end
 
 function Custom:BindHeader()
@@ -422,7 +856,7 @@ function Custom:BuildHeader()
     local frame = self.frame
     self.title = Text(frame, 20, COLOR.accent)
     self.title:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -2)
-    self.title:SetText("Advanced")
+    self.title:SetText("Custom alerts")
     self.sub = Text(frame, 11.5, COLOR.muted)
     self.sub:SetPoint("TOPLEFT", self.title, "BOTTOMLEFT", 0, -4)
     self.sub:SetPoint("RIGHT", frame, "RIGHT", -8, 0)
@@ -431,7 +865,9 @@ end
 function Custom:Refresh()
     if not self.spec.db() then return end
     self.armed = nil
-    self.keys = Model.Sorted(self:Custom(), self.keys)
+    local custom = self:Custom()
+    for _, alert in pairs(custom) do Model.Normalize(alert) end
+    self.keys = Model.Sorted(custom, self.keys)
     if not self:Alert() then self.key = self.keys[1] end
     self.top = List.ClampTop(self.top, #self.keys, self.railRows)
     self:BindRail()
@@ -443,7 +879,7 @@ end
 local function BuildPage(spec)
     local frame = CreateFrame("Frame", nil, UIParent)
     frame:Hide()
-    local page = { frame = frame, spec = spec, keys = {}, top = 1 }
+    local page = { frame = frame, spec = spec, keys = {}, top = 1, ctx = {} }
     for name, method in pairs(Custom) do page[name] = method end
     page:BuildHeader()
     local body = CreateFrame("Frame", nil, frame)
@@ -518,12 +954,29 @@ SoundAlerter.CustomPage = { Get = GetPage }
 do
 local SOUND_FOLDER = "Interface\\Addons\\SoundAlerter\\CustomSounds\\"
 
+local function Forms()
+    local options = { { 0, "Any" }, { -1, "No form" } }
+    if not (GetNumShapeshiftForms and GetShapeshiftFormInfo) then return options end
+    local Plain = SA_COMPAT.Plain
+    local count = Plain(GetNumShapeshiftForms()) or 0
+    for index = 1, count do
+        local _, _, _, spellID = GetShapeshiftFormInfo(index)
+        spellID = Plain(spellID)
+        if spellID then
+            local name = SA_COMPAT.GetSpellInfo(spellID)
+            options[#options + 1] = { spellID, name or ("Form " .. index) }
+        end
+    end
+    return options
+end
+
 function SoundAlerter:BuildCustomAlertOptions()
     local spec = self.customSpec
     if not spec then
         local Model = SA_CustomModel
         local L = LibStub("AceLocale-3.0"):GetLocale("SoundAlerter")
         local icons = {}
+        local function display() return SoundAlerter.CustomAlerts end
         spec = {
             db = function() return SoundAlerter.db1 and SoundAlerter.db1.profile end,
             custom = function()
@@ -531,7 +984,7 @@ function SoundAlerter:BuildCustomAlertOptions()
                 profile.custom = profile.custom or {}
                 return profile.custom
             end,
-            newName = function() return L["New Alert"] end,
+            newName = function(kind) return kind == "resource" and "New resource alert" or L["New Alert"] end,
             everything = function() return COMBATLOG_FILTER_EVERYTHING end,
             soundFolder = SOUND_FOLDER,
             lookup = function(id) return (SA_COMPAT.GetSpellInfo(id)) end,
@@ -545,8 +998,30 @@ function SoundAlerter:BuildCustomAlertOptions()
                 end
                 return icon
             end,
+            forms = Forms,
+            formName = function(spellID) return (SA_COMPAT.GetSpellInfo(spellID)) end,
             play = function(path) SoundAlerter:PlayVoice(path) end,
+            flash = function(alert)
+                local module = display()
+                if module and module.Flash then module:Flash(alert, tonumber(alert.spellid)) end
+            end,
             invalidate = function() SoundAlerter:InvalidateTrackedAuraIDs() end,
+            rebuild = function()
+                local module = display()
+                if module and module.Rebuild then module:Rebuild() end
+            end,
+            displayDb = function()
+                local module = display()
+                return module and module.db
+            end,
+            setDisplay = function(path, value)
+                local module = display()
+                if module and module.SetSetting then module:SetSetting(path, value) end
+            end,
+            resetPosition = function()
+                local module = display()
+                if module and module.ResetPosition then module:ResetPosition() end
+            end,
             print = function(text) SoundAlerter:Print(text) end,
             eventTip = function(key) return SoundAlerter.SA_EVENT[key] or key end,
             units = Model.Options(SoundAlerter.SA_UNIT, Model.UNIT_ORDER),
@@ -556,14 +1031,14 @@ function SoundAlerter:BuildCustomAlertOptions()
     end
     return {
         type = 'group',
-        name = "Advanced",
+        name = "Custom alerts",
         icon = "Interface\\Icons\\INV_Misc_Wrench_01",
-        desc = "Advanced customization: create custom alerts, configure event filters, and fine-tune addon behavior for power users.",
+        desc = "Your own alerts: a sound, chat line or visual for any spell event, and a badge, edge glow or icon when health, mana, rage, energy or combo points cross your line.",
         order = 4,
         args = {
             page = {
                 type = 'description',
-                name = "Advanced could not draw its page.",
+                name = "Custom alerts could not draw its page.",
                 dialogControl = "SoundAlerterCustomPage",
                 arg = spec,
                 order = 1,

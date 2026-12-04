@@ -124,7 +124,6 @@ function SoundAlerter:OnOptionsCreate()
 
 	self:AddOption('Spells', self:BuildVoiceAlertOptions())
 	self:AddOption('FindSpell', self:BuildSpellFinderOptions())
-	self:AddOption('custom', self:BuildCustomAlertOptions())
 	SA_OptionsNav.AddModules(SA_Modules.Entries())
 	SA_OptionsNav.Layout(self.options)
 end

@@ -11,6 +11,7 @@ Model.NOTICES = {
     { key = "queue", label = "Queue ready", file = "noticequeue", phrase = "Queue ready", always = true, group = "Queues", when = "A queue pops." },
     { key = "readyCheck", label = "Ready check", file = "noticereadycheck", phrase = "Ready check", always = true, group = "Queues", when = "A ready check starts." },
     { key = "durability", label = "Low durability", file = "noticedurability", phrase = "Low durability", always = false, group = "Warnings", when = "Your most worn item runs low." },
+    { key = "drowning", label = "Drowning", file = "noticedrowning", phrase = "Drowning", always = true, group = "Swimming", when = "Your breath runs low under water. A ring counts down the last seconds until you surface." },
 }
 
 Model.AVOIDS = { DODGE = "Dodge", PARRY = "Parry", MISS = "Miss", BLOCK = "Block", RESIST = "Resist", IMMUNE = "Immune", EVADE = "Evade", REFLECT = "Reflect" }
@@ -150,6 +151,17 @@ end
 local BY_KEY = {}
 for index = 1, #Model.NOTICES do BY_KEY[Model.NOTICES[index].key] = Model.NOTICES[index] end
 
+local names
+
+function Model.Names()
+    if not names then
+        local keys = {}
+        for index = 1, #Model.NOTICES do keys[index] = Model.NOTICES[index].key end
+        names = table.concat(keys, ", ")
+    end
+    return names
+end
+
 function Model.Find(key)
     return BY_KEY[key]
 end
@@ -202,6 +214,22 @@ function Model.NewConfirmations(known, statuses)
     end
     for index = #statuses + 1, #known do known[index] = nil end
     return fresh
+end
+
+function Model.BreathDelay(value, scale, paused, threshold)
+    if type(value) ~= "number" or type(scale) ~= "number" or type(threshold) ~= "number" then return nil end
+    if scale >= 0 or (paused and paused ~= 0) then return nil end
+    local delay = value / (1000 * -scale) - threshold
+    if delay < 0 then return 0 end
+    return delay
+end
+
+function Model.BreathLeft(progress, scale)
+    if type(progress) ~= "number" then return nil end
+    scale = type(scale) == "number" and scale < 0 and scale or -1
+    local left = math.ceil(progress / (1000 * -scale))
+    if left < 0 then return 0 end
+    return left
 end
 
 function Model.FileLines()

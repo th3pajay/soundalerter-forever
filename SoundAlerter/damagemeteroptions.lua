@@ -1,6 +1,6 @@
 local SoundAlerter = SoundAlerter
 
-local Preview = { height = 56 }
+local Preview = { height = 56, tabs = { general = true, look = true } }
 local PREVIEW_PAD = 16
 
 local function Fit(state)
@@ -35,6 +35,30 @@ local function meter()
     return SoundAlerter.DamageMeter
 end
 
+local DEBRIEF_NOTE = "When you leave a dungeon alive after killing at least one boss, a pill under the minimap opens a debrief of the run: clear time against your best, every pull and boss, your party and your own numbers. Dying and releasing does not count as leaving, and coming back within 15 minutes carries on the same run. It needs the Damage Meter switched on. Type /sa debrief to open the latest one, or /sa debrief run or bg."
+
+local SECTIONS = {
+    { "dbTimeline", "Pull timeline", "Every pull as a column, bosses in gold, a red dot for each death.", "Run tab" },
+    { "dbBosses", "Boss splits", "Each boss with its kill time, wipes, deaths and the change against your best kill.", "Run tab" },
+    { "dbHistory", "Against your runs", "Run time, DPS, damage and deaths against your other runs of this dungeon.", "Run tab" },
+    { "dbParty", "Party table", "Everyone ranked by role, with damage, healing, damage taken, kicks, dispels and deaths.", "Party tab" },
+    { "dbAwards", "Awards", "Top damage, most kicks, top healing, most damage taken and most dispels.", "Party tab" },
+    { "dbSpells", "Your top spells", "Your five biggest spells as a ring with their share.", "You tab" },
+    { "dbMobs", "Toughest mobs", "Who you hit hardest and what hit you hardest.", "You tab" },
+    { "dbLoot", "Loot and gold", "Coins, quest rewards and item value, with the best items looted.", "You tab" },
+}
+
+local function debriefRows(rows)
+    local Page = SoundAlerter.Page
+    rows[#rows + 1] = Page.Block("Dungeon debrief", function() return DEBRIEF_NOTE end, false, "Debrief")
+    rows[#rows + 1] = Page.Toggle("debrief", "Dungeon debrief", "Keep a debrief for each dungeon run with a boss kill. Off hides the pill and the debrief window.", false, "Debrief")
+    rows[#rows + 1] = Page.When("debrief", Page.Toggle("debriefPill", "Pill when you leave", "Show the pill under the minimap for two minutes after you leave. Off still lets /sa debrief open it.", false, "Debrief"))
+    for _, section in ipairs(SECTIONS) do
+        rows[#rows + 1] = Page.When("debrief", Page.Toggle(section[1], section[2], section[3], false, section[4]))
+    end
+    return rows
+end
+
 function SoundAlerter:BuildDamageMeterOptions()
     local Page = SoundAlerter.Page
     return Page.Module({
@@ -52,6 +76,11 @@ function SoundAlerter:BuildDamageMeterOptions()
                 settings.combatOnly and "shown in combat" or "always shown, shrinks to DPS when idle")
         end,
         preview = Preview,
+        tabs = {
+            { key = "general", label = "General", groups = { "General" } },
+            { key = "look", label = "Look", groups = { "Look" } },
+            { key = "debrief", label = "Debrief", groups = { "Debrief", "Run tab", "Party tab", "You tab" } },
+        },
         lock = {
             key = "locked",
             hint = "Unlocked: drag the strip. Example numbers show while unlocked. Locked: Shift-drag still moves it, and right-click opens this page.",
@@ -60,12 +89,12 @@ function SoundAlerter:BuildDamageMeterOptions()
                 return active and active.screen
             end,
         },
-        rows = {
+        rows = debriefRows({
             Page.Toggle("combatOnly", "Only in combat", "Show the strip in combat and for 10 seconds after. Off keeps it on screen; when idle it shrinks to your DPS until you hover it.", false, "General"),
             Page.Toggle("showTag", "Show where", "A small tag: World, World PvP or the dungeon's name.", false, "General"),
             Page.Range("scale", "Strip scale", "Size of the strip.", 0.6, 2, 0.05, false, "Look", "x"),
             Page.Range("windowScale", "Window scale", "Size of the window that opens when you click the strip.", 0.6, 1.6, 0.05, false, "Look", "x"),
             Page.Range("refresh", "Refresh", "How often the numbers update in combat. Slower costs less.", 0.25, 2, 0.25, true, "General", " s"),
-        },
+        }),
     })
 end

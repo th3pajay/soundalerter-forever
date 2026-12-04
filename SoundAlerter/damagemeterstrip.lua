@@ -510,6 +510,11 @@ function Controller:OnFold(fold)
     Strip.SetPlain(self.view, dps, fold.fight.damage, fold.fight.healing, ratios, self.counter)
 end
 
+function Controller:OnReset()
+    if self.state == "live" or not self.view then return end
+    self:ShowSession()
+end
+
 function Controller:ShowSession()
     self.state = "session"
     Strip.Settle(self.view, self.counter)

@@ -23,8 +23,6 @@ local function view()
     local settings = active:GetSettings()
     local mode = settings.overviewMode
     data.mode = MODES[mode] and mode or "all"
-    data.bgPill = settings.bgPill ~= false
-    data.bgDebrief = settings.bgDebrief ~= false
     if data.mode == "bg" then
         data.bg = active:GetBG()
         data.bgSnapshot = SA_BGResult.Snapshot(data.bg)
@@ -67,15 +65,6 @@ local function write(key, value)
     end
     if key == "mode" then
         active:SetSetting("overviewMode", MODES[value] and value or "all")
-        return
-    end
-    if key == "bgDebrief" then
-        active:SetSetting("bgDebrief", value and true or false)
-        return
-    end
-    if key == "bgPill" then
-        active:SetSetting("bgPill", value and true or false)
-        if not value then SoundAlerter:HideBGResult() end
         return
     end
     local table_ = key:match("^sort%.(.+)$")
@@ -3615,8 +3604,6 @@ function SoundAlerter:BuildStatisticsOptions()
             overview(Page.Visible(reportOn, Page.Custom(DASH_HEIGHT, buildDashboard, updateDashboard, false, "Overview"))),
             Page.Visible(bgOn, Page.Custom(BG_KPI_HEIGHT, buildBG, updateBG, false, "Battlegrounds")),
             Page.Visible(honorOn, Page.Custom(BG_KPI_HEIGHT, buildHonor, updateHonor, false, "Honor")),
-            Page.Visible(bgOn, Page.Toggle("bgPill", "Result pill after battlegrounds", "A small pill under the minimap button for 2 minutes after each match; click it for your results.", false, "Battlegrounds")),
-            Page.Visible(bgOn, Page.When("bgPill", Page.Toggle("bgDebrief", "Debrief window", "Clicking the pill opens a debrief you can drag: the match against the enemy team, your team's podium, your personal records and your top spells. Off, the pill opens the small result card. /sa debrief opens the last match any time.", false, "Battlegrounds"))),
             overview(showAll("topSpells", "Spells")),
             overview(sorter("topSpells", "Sort by", "Spells")),
             overview(listBlock("topSpells", "Spells")),

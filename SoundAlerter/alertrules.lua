@@ -998,7 +998,7 @@ local function buildSets(self)
     end
     local names
     for _, css in pairs(db.custom or EMPTY) do
-        local events = css.eventtype
+        local events = css.kind ~= "resource" and css.enabled ~= false and css.eventtype
         if events and (events.SPELL_AURA_APPLIED or events.SPELL_AURA_REMOVED) and css.spellid then
             local id = tonumber(css.spellid)
             if id then player[id], ally[id], enemy[id] = true, true, true end
@@ -1047,7 +1047,7 @@ local function customIndex(self)
     if index then return index end
     index = { ids = {}, names = {} }
     for _, css in pairs(self.db.custom or EMPTY) do
-        local events = css.eventtype
+        local events = css.kind ~= "resource" and css.enabled ~= false and css.eventtype
         if events then
             local id = tonumber(css.spellid)
             for event, on in pairs(events) do
@@ -1082,15 +1082,17 @@ local function fire(self, css, event, source, dest, spellID)
     if debug then
         out.Debug("CustomSound", "%s matched on %s (spell %s, source %s -> dest %s)", tostring(css.name), event, tostring(spellID), tostring(source and game.Name(source)), tostring(dest and game.Name(dest)))
     end
-    if not css.chatAlert then
-        out.CustomSound(css.soundfilepath)
-    elseif out.Ready(true, "custom") then
+    local playSound = css.playSound
+    if playSound == nil then playSound = not css.chatAlert end
+    if playSound then out.CustomSound(css.soundfilepath) end
+    if css.chatAlert and out.Ready(true, "custom") then
         local enemy = ""
         if event ~= "SPELL_CAST_START" then
             enemy = (dest and game.Name(dest)) or (source and game.Name(source)) or ""
         end
         say(self, css.chatalerttext, "custom", link(self, spellID), enemy)
     end
+    if out.CustomVisual then out.CustomVisual(css, spellID) end
 end
 
 local function custom(self, event, source, dest, spellID)
@@ -1446,6 +1448,7 @@ do
         lockout = {},
         drinking = {},
         custom = {},
+        resource = { zone = true, quiet = true },
         watch = { zone = true, quiet = true },
         dr = { zone = true, quiet = true },
         proc = { zone = true },

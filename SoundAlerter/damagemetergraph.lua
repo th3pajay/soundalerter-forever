@@ -55,6 +55,7 @@ end
 
 Graph.STEPS = { 1, 2, 2.5, 5, 10 }
 Graph.FLAG_BOSS, Graph.FLAG_DEATH, Graph.FLAG_ROOM = 7, 5, 6
+Graph.PORTRAIT = 10
 
 function Graph.NiceTop(value)
     local parts = Graph.GRID - 1
@@ -164,6 +165,7 @@ function Graph.Build(window, body, width)
     pane.bestMark:Hide()
     pane.lines = { used = 0 }
     pane.flags = { used = 0 }
+    pane.portraits = {}
     pane.tracks, pane.fills = { used = 0, layer = "BORDER" }, { used = 0, layer = "ARTWORK" }
     pane.first = window:Text(pane, 10, window.COLOR.muted, "LEFT")
     pane.first:SetPoint("TOPLEFT", plot, "BOTTOMLEFT", 0, -Graph.AXIS_Y)
@@ -333,6 +335,18 @@ local function Axis(pane, drop)
     pane.first:SetPoint("TOPLEFT", pane.plot, "BOTTOMLEFT", 0, -drop)
     pane.last:ClearAllPoints()
     pane.last:SetPoint("TOPRIGHT", pane.plot, "BOTTOMRIGHT", 0, -drop)
+end
+
+function Graph.Portrait(pane, id)
+    local meter = pane.window and pane.window.meter
+    local texture = id and meter and meter.Portrait and meter:Portrait(id)
+    if not texture then return nil end
+    texture:SetParent(pane.lineLayer)
+    texture:SetDrawLayer("OVERLAY")
+    texture:SetSize(Graph.PORTRAIT, Graph.PORTRAIT)
+    texture:Show()
+    pane.portraits[#pane.portraits + 1] = texture
+    return texture
 end
 
 local function Flag(pane, texture, size, color)
@@ -515,10 +529,16 @@ function Graph.DrawPulls(pane, store, session)
         end
         Strip(pane, pane.tracks, COLOR.strip, pull.x, pull.w)
         Strip(pane, pane.fills, pane.window.COLOR.muted, pull.x, pull.lw)
-        local stack = (pull.boss and Graph.FLAG_BOSS + 3 or 0) + (pull.deaths and Graph.FLAG_DEATH or 0)
+        local portrait = pull.boss and Graph.Portrait(pane, pull.id) or nil
+        local bossSize = portrait and Graph.PORTRAIT or Graph.FLAG_BOSS
+        local stack = (pull.boss and bossSize + 3 or 0) + (pull.deaths and Graph.FLAG_DEATH or 0)
         local mark = math.min(math.min(Graph.PLOT_H, y) + 6, Graph.PLOT_H + Graph.FLAG_ROOM - stack)
         local center = pull.x + pull.w / 2
-        if pull.boss then
+        if portrait then
+            portrait:ClearAllPoints()
+            portrait:SetPoint("CENTER", pane.plot, "BOTTOMLEFT", center, mark)
+            mark = mark + bossSize + 3
+        elseif pull.boss then
             local flag = Flag(pane, Graph.FLAT, Graph.FLAG_BOSS, COLOR.boss)
             flag:SetRotation(math.pi / 4)
             flag:ClearAllPoints()
@@ -535,7 +555,7 @@ function Graph.DrawPulls(pane, store, session)
     pane.count = #pulls
     pane.first:SetText("Pull 1")
     pane.last:SetText("Pull " .. #pulls .. " / " .. Model.Clock(span))
-    pane.note:SetText((run.name or "Dungeon") .. ": " .. Graph.METRIC[metric][1] .. " per pull, stacked by member, one column per pull in order. The strip under each column is its length against the longest pull. Gold marks are bosses, red dots deaths: hover a pull for names and who did what.")
+    pane.note:SetText((run.name or "Dungeon") .. ": " .. Graph.METRIC[metric][1] .. " per pull, stacked by member, one column per pull in order. The strip under each column is its length against the longest pull. Bosses fought this play session show their portrait, others a gold mark; red dots are deaths. Hover a pull for names and who did what.")
     return true
 end
 
@@ -605,6 +625,10 @@ function Graph.Render(pane, session, store)
     pane.bestMark:Hide()
     Release(pane.lines)
     Release(pane.flags)
+    for i = #pane.portraits, 1, -1 do
+        pane.portraits[i]:Hide()
+        pane.portraits[i] = nil
+    end
     Release(pane.tracks)
     Release(pane.fills)
     HideGrid(pane)

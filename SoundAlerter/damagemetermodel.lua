@@ -3,7 +3,7 @@ local Model = {}
 Model.MIN_SECONDS = 5
 Model.IDLE_SECONDS = 1800
 Model.RUN_GRACE = 900
-Model.SESSION_FIGHTS = 200
+Model.SESSION_FIGHTS = 80
 Model.RUNS = 20
 Model.PVP = 20
 Model.WORLD_DAYS = 14
@@ -18,6 +18,8 @@ Model.ICON_CAP = 300
 Model.TARGET_CAP = 30
 Model.MEMBER_CAP = 12
 Model.MEMBER_FIELDS = { "damage", "healing", "taken", "interrupts", "dispels", "deaths" }
+Model.MEMBER_SPELL_FIELDS = { "damage", "healing", "taken" }
+Model.MEMBER_SPELL_CAP = 12
 Model.CHAT_LIMIT = 255
 
 Model.KINDS = { "world", "pvp", "run" }
@@ -218,7 +220,40 @@ local function prune(db, now)
 end
 
 function Model.New()
-    return { last = 0, epoch = 1, current = {}, history = { world = {}, pvp = {}, run = {} }, records = {}, icons = {}, iconCount = 0 }
+    return { last = 0, epoch = 1, current = {}, history = { world = {}, pvp = {}, run = {} }, records = {}, icons = {}, iconCount = 0, bosses = {} }
+end
+
+local FOOTPRINT_DEPTH = 12
+
+local function sizeOf(value, depth)
+    local kind = type(value)
+    if kind == "string" then return #value + 3 end
+    if kind == "number" then return 8 end
+    if kind == "boolean" then return 6 end
+    if kind ~= "table" or depth > FOOTPRINT_DEPTH then return 0 end
+    local total = 4
+    for key, item in pairs(value) do
+        total = total + sizeOf(key, depth + 1) + sizeOf(item, depth + 1) + 4
+    end
+    return total
+end
+
+function Model.Footprint(db)
+    local full, summaries, fights = 0, 0, 0
+    for _, session in pairs(db.current or {}) do
+        full = full + 1
+        fights = fights + #(session.fights or {})
+    end
+    for _, list in pairs(db.history or {}) do
+        for _, item in ipairs(list) do
+            summaries = summaries + 1
+            if item.full then
+                full = full + 1
+                fights = fights + #(item.full.fights or {})
+            end
+        end
+    end
+    return { bytes = sizeOf(db, 0), full = full, summaries = summaries, fights = fights }
 end
 
 function Model.Archive(session)
@@ -237,10 +272,58 @@ function Model.HasContent(session)
     return session.count > 0 or (session.gold ~= nil and session.gold.touched == true)
 end
 
+local function placeKey(session)
+    return session.instance or session.name
+end
+
+function Model.SettleBosses(db, session)
+    local key = placeKey(session)
+    if not key then return end
+    local fights = session.fights
+    local kills
+    for i = 1, #fights do
+        local fight = fights[i]
+        if fight.boss and fight.name then
+            kills = kills or {}
+            kills[fight.name] = fight.seconds
+        end
+    end
+    if not kills then return end
+    if type(db.bosses) ~= "table" then db.bosses = {} end
+    local place = db.bosses[key]
+    if not place then
+        place = {}
+        db.bosses[key] = place
+    end
+    local priors = session.priors
+    if type(priors) ~= "table" then
+        priors = {}
+        session.priors = priors
+    end
+    for name, seconds in pairs(kills) do
+        if priors[name] == nil then priors[name] = place[name] or false end
+        if seconds >= Model.MIN_SECONDS and (not place[name] or seconds < place[name]) then place[name] = seconds end
+    end
+end
+
+function Model.Left(db, place, dead, now)
+    local run = db.current.run
+    if not run then return nil end
+    if place.zone == "instance" then
+        if run.leftAt and placeKey(run) == (place.instance or place.name) then run.leftAt = nil end
+        return nil
+    end
+    if dead or run.leftAt then return nil end
+    run.leftAt = now
+    Model.SettleBosses(db, run)
+    return run
+end
+
 function Model.Close(db, kind, now)
     local session = db.current[kind]
     if not session then return end
     db.current[kind] = nil
+    if kind == "run" then Model.SettleBosses(db, session) end
     if Model.HasContent(session) then
         local list = db.history[kind]
         local item = summary(session)
@@ -390,9 +473,22 @@ function Model.AddMembers(session, fight)
         end
         for _, field in ipairs(Model.MEMBER_FIELDS) do into[field] = into[field] + (m[field] or 0) end
         into.class = m.class or into.class
+        into.role = m.role or into.role
         into.guid = m.guid or into.guid
         if m.me then into.me = true end
         into.lastId = fight.id
+        if m.spells then
+            local spells = type(into.spells) == "table" and into.spells or {}
+            into.spells = spells
+            for _, field in ipairs(Model.MEMBER_SPELL_FIELDS) do
+                local from = m.spells[field]
+                if from and next(from) then
+                    local map = spells[field] or {}
+                    spells[field] = map
+                    Model.AddCapped(map, from, Model.MEMBER_SPELL_CAP)
+                end
+            end
+        end
     end
     local size = 0
     for _ in pairs(members) do size = size + 1 end
@@ -410,6 +506,19 @@ end
 local function byDamage(a, b)
     if a.damage ~= b.damage then return a.damage > b.damage end
     return a.name < b.name
+end
+
+local OWN_SPELLS = { damage = "spells", healing = "healSpells", taken = "takenSpells" }
+
+function Model.MemberBreakdown(member, field, session)
+    if not member then return nil end
+    if member.me and session then
+        local own = session[OWN_SPELLS[field]]
+        if type(own) == "table" and next(own) then return own end
+    end
+    local spells = type(member.spells) == "table" and member.spells[field]
+    if type(spells) == "table" and next(spells) then return spells end
+    return nil
 end
 
 function Model.TopParty(members, limit, out)
@@ -646,7 +755,7 @@ function Model.Pulls(source, out, metric)
         for i, fight in ipairs(source.fights) do
             local e = pullEntry(out, i)
             e.t0, e.s, e.d, e.party, e.boss, e.deaths = fight.at - start - fight.seconds, fight.seconds, fight.damage, fight.party, fight.boss and fight.name or nil, fight.deaths
-            e.name = fight.name
+            e.name, e.id = fight.name, fight.id
             local party = fight.party
             if party and #party > 0 then
                 local sum = 0
@@ -660,7 +769,7 @@ function Model.Pulls(source, out, metric)
         for i, pull in ipairs(source.pulls or {}) do
             local e = pullEntry(out, i)
             e.t0, e.s, e.d, e.party, e.boss, e.deaths = pull.o - pull.s, pull.s, pull.d, nil, pull.b, nil
-            e.name = nil
+            e.name, e.id = nil, nil
             e.v = metric == "damage" and pull.d or 0
         end
     end

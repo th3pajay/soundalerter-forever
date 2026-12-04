@@ -31,6 +31,22 @@ local BUFF_CHIME_GAP = 1
 local BUFF_PARTY = "%s: %d"
 local BUFF_CLOCK = "%s |cffe9e4d6%d:%02d|r"
 local CHIME_FILE = "buffchime.mp3"
+local BREATH_TIMER = "BREATH"
+local BREATH_EVENTS = { "MIRROR_TIMER_START", "MIRROR_TIMER_STOP", "MIRROR_TIMER_PAUSE" }
+local BREATH_BLUE = { 0.44, 0.71, 1 }
+local BREATH_SIZE = 20
+local BREATH_RING = 2.4
+local BREATH_BACK = 0.55
+local BREATH_Y = 330
+local BREATH_SECONDS = 15
+local BREATH_BUMP = 1.25
+local BREATH_BUMP_TIME = 0.2
+local BREATH_FADE = 0.25
+local BREATH_DEMO = 6
+local RING_TEXTURE = "Interface\\AddOns\\SoundAlerter\\Textures\\cp_ring"
+local ICON_SCALE = 0.85
+local ICON_GAP = 4
+local ICON_CROP = 0.08
 local MAIN_HAND = 16
 local PARTY_UNITS = { "party1", "party2", "party3", "party4" }
 local BUFF_EVENTS = {
@@ -186,24 +202,54 @@ function Lanes.Holder(owner, key, name, color, defaultY)
     return holder, anchor
 end
 
-function Lanes.Lane(holder, color)
+function Lanes.Lane(holder, color, withIcon)
     local frame = CreateFrame("Frame", nil, holder)
     local text = frame:CreateFontString(nil, "OVERLAY")
     text:SetPoint("CENTER", frame, "CENTER", 0, 0)
     text:SetTextColor(color[1], color[2], color[3], 1)
     text:SetShadowOffset(1, -1)
     text:SetShadowColor(0, 0, 0, 1)
+    local icon
+    if withIcon then
+        icon = frame:CreateTexture(nil, "OVERLAY")
+        icon:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP)
+        icon:SetPoint("RIGHT", text, "LEFT", -ICON_GAP, 0)
+        icon:Hide()
+    end
     frame:Hide()
-    return { frame = frame, text = text }
+    return { frame = frame, text = text, icon = icon, shift = 0 }
+end
+
+function Lanes.IconSize(size)
+    return math.floor(size * ICON_SCALE + 0.5)
 end
 
 function Lanes.Style(lanes, size)
+    local iconSize = Lanes.IconSize(size)
     for index = 1, #lanes do
         local lane = lanes[index]
         lane.text:SetFont(POP_FONT, size, "OUTLINE")
         lane.frame:SetSize(size * 9, size * 1.4)
+        if lane.icon then
+            lane.icon:SetSize(iconSize, iconSize)
+            lane.iconShift = (iconSize + ICON_GAP) / 2
+        end
     end
     return size * POP_ROW
+end
+
+function Lanes.ShowIcon(lane, texture)
+    local icon = lane.icon
+    if not icon then return end
+    if texture and lane.iconTexture ~= texture then icon:SetTexture(texture) end
+    lane.iconTexture = texture
+    icon:SetShown(texture ~= nil)
+    local shift = texture and lane.iconShift or 0
+    if lane.shift ~= shift then
+        lane.shift = shift
+        lane.text:ClearAllPoints()
+        lane.text:SetPoint("CENTER", lane.frame, "CENTER", shift, 0)
+    end
 end
 
 function Lanes.Place(lanes, holder, step, rows)
@@ -329,7 +375,7 @@ local Buff = {}
 local function NewBuffState()
     return {
         defs = {}, index = {}, have = {}, expires = {}, durations = {}, names = {}, probe = {},
-        kinds = {}, counts = {}, ends = {}, active = {}, rows = {}, seen = {}, spellNames = {},
+        kinds = {}, counts = {}, ends = {}, active = {}, rows = {}, seen = {}, spellNames = {}, spellIcons = {},
         partyMissing = {}, partyDirty = {}, knownDirty = true, pending = false, combat = false,
     }
 end
@@ -449,7 +495,7 @@ function Buff:Build()
     self.holder, self.anchor = Lanes.Holder(self, "buff", "Buff reminders", BUFF_CYAN, BUFF_Y)
     lanes = {}
     for index = 1, Model.BUFF_LANES do
-        local lane = Lanes.Lane(self.holder, BUFF_CYAN)
+        local lane = Lanes.Lane(self.holder, BUFF_CYAN, true)
         buffGroups(lane)
         lanes[index] = lane
     end
@@ -464,6 +510,30 @@ function Buff:Style()
     self.step = Lanes.Style(self.lanes, self.db.buffSize or BUFF_SIZE)
     self.anchor:Place()
     self:Place()
+    local shown = self.state and self.state.shown
+    for index, lane in ipairs(self.lanes) do
+        lane.shift = nil
+        local def = lane.active and shown and shown[index]
+        self:Icon(lane, def or nil)
+    end
+end
+
+function Buff:Texture(def)
+    local state = self.state
+    local texture = state.spellIcons[def.key]
+    if texture == nil then
+        local read = C_Spell and C_Spell.GetSpellTexture
+        local ok, value = false, nil
+        if read then ok, value = pcall(read, def.ids[1]) end
+        texture = ok and Plain(value) or false
+        state.spellIcons[def.key] = texture
+    end
+    return texture or nil
+end
+
+function Buff:Icon(lane, def)
+    local texture = def and self.db.buffIcon == true and self:Texture(def) or nil
+    Lanes.ShowIcon(lane, texture)
 end
 
 function Buff:Place()
@@ -643,6 +713,7 @@ function Buff:Show(defs, now)
             end
             ticking = ticking or kind == "expiring"
             self:Text(lane, defs[index], kind, state.counts[index], state.ends[index], now)
+            self:Icon(lane, defs[index])
         elseif lane.active then
             lane.active, lane.kind = false, nil
             lane.fresh:Stop()
@@ -813,6 +884,229 @@ function Buff:Apply(db)
     self:Request()
 end
 
+local Breath = {}
+
+local function breathTick()
+    Breath:Tick()
+end
+
+local function breathStart()
+    Breath.timer = nil
+    Breath:Tick()
+    if Breath.shown then Breath.ticker = C_Timer.NewTicker(1, breathTick) end
+end
+
+local function breathWarn()
+    Breath.timer = nil
+    Breath:Warn()
+end
+
+local function breathEvent(_, event, name, ...)
+    if Plain(name) ~= BREATH_TIMER then return end
+    if event == "MIRROR_TIMER_START" then
+        local value, _, scale, paused = ...
+        Breath:Start(Plain(value), Plain(scale), Plain(paused))
+    elseif event == "MIRROR_TIMER_STOP" then
+        Breath:Stop()
+    else
+        Breath:Pause(Plain((...)))
+    end
+end
+
+function Breath:Attach(owner)
+    self.addon, self.screen, self.owner = owner.addon, owner.screen, owner
+end
+
+function Breath:Build()
+    local ring = self.ring
+    if ring then return ring end
+    self.holder, self.anchor = Lanes.Holder(self, "breath", "Breath", BREATH_BLUE, BREATH_Y)
+    ring = CreateFrame("Frame", nil, self.holder)
+    ring:SetPoint("CENTER", self.holder, "CENTER", 0, 0)
+    ring:Hide()
+    local back = ring:CreateTexture(nil, "BACKGROUND")
+    back:SetTexture(RING_TEXTURE)
+    back:SetAllPoints(ring)
+    back:SetVertexColor(0, 0, 0, BREATH_BACK)
+    local swipe = CreateFrame("Cooldown", nil, ring, "CooldownFrameTemplate")
+    if swipe.SetSwipeTexture and swipe.SetSwipeColor then
+        swipe:SetAllPoints(ring)
+        swipe:SetSwipeTexture(RING_TEXTURE)
+        swipe:SetDrawSwipe(true)
+        swipe:SetDrawEdge(false)
+        swipe:SetDrawBling(false)
+        swipe:SetHideCountdownNumbers(true)
+        swipe:SetReverse(true)
+        swipe:SetSwipeColor(BREATH_BLUE[1], BREATH_BLUE[2], BREATH_BLUE[3], 1)
+    else
+        swipe:Hide()
+        back:Hide()
+        swipe = nil
+    end
+    local text = ring:CreateFontString(nil, "OVERLAY")
+    text:SetPoint("CENTER", ring, "CENTER", 0, 0)
+    text:SetTextColor(BREATH_BLUE[1], BREATH_BLUE[2], BREATH_BLUE[3], 1)
+    text:SetShadowOffset(1, -1)
+    text:SetShadowColor(0, 0, 0, 1)
+    local bump = ring:CreateAnimationGroup()
+    Lanes.Pop(bump, text, BREATH_BUMP, BREATH_BUMP_TIME, 1)
+    local fade = ring:CreateAnimationGroup()
+    local alpha = fade:CreateAnimation("Alpha")
+    alpha:SetFromAlpha(1)
+    alpha:SetToAlpha(0)
+    alpha:SetDuration(BREATH_FADE)
+    fade:SetScript("OnFinished", function() ring:Hide() end)
+    ring.swipe, ring.text, ring.bump, ring.fade = swipe, text, bump, fade
+    self.ring = ring
+    self:Style()
+    return ring
+end
+
+function Breath:Style()
+    local ring = self.ring
+    if not ring then return end
+    local size = self.db.breathSize or BREATH_SIZE
+    if self.size ~= size then
+        self.size = size
+        local side = math_floor(size * BREATH_RING + 0.5)
+        ring:SetSize(side, side)
+        self.holder:SetSize(side, side)
+        ring.text:SetFont(POP_FONT, size, "OUTLINE")
+    end
+    self.anchor:Place()
+end
+
+function Breath:Cancel()
+    if self.timer then
+        self.timer:Cancel()
+        self.timer = nil
+    end
+    if self.ticker then
+        self.ticker:Cancel()
+        self.ticker = nil
+    end
+end
+
+function Breath:Start(value, scale, paused)
+    self:Cancel()
+    local delay = Model.BreathDelay(value, scale, paused, self.db.drowningSeconds or BREATH_SECONDS)
+    if not delay then
+        self:Stop()
+        return
+    end
+    self.value, self.scale, self.startAt, self.demoEnd = value, scale, GetTime(), nil
+    if delay == 0 then
+        self:Warn()
+        return
+    end
+    if self.shown then self:Stop(true) end
+    self.timer = C_Timer.NewTimer(delay, breathWarn)
+end
+
+function Breath:Pause(paused)
+    if paused and paused ~= 0 then
+        self:Stop(true)
+        return
+    end
+    if not self.scale then return end
+    local ok, progress = pcall(GetMirrorTimerProgress, BREATH_TIMER)
+    self:Start(ok and Plain(progress) or nil, self.scale, 0)
+end
+
+function Breath:Left()
+    if self.demoEnd then return (self.demoEnd - GetTime()) * 1000, -1 end
+    local scale = self.scale or -1
+    local ok, progress = pcall(GetMirrorTimerProgress, BREATH_TIMER)
+    progress = ok and Plain(progress) or nil
+    if type(progress) ~= "number" then
+        progress = (self.value or 0) + (GetTime() - (self.startAt or GetTime())) * 1000 * scale
+    end
+    return progress, scale
+end
+
+function Breath:Warn(test)
+    if not (test or self.warned) then
+        self.warned = true
+        self.owner:Fire("drowning", nil)
+    end
+    local ring = self:Build()
+    local progress, scale = self:Left()
+    local exact = progress / (1000 * -scale)
+    local total = self.db.drowningSeconds or BREATH_SECONDS
+    if exact <= 0 then return end
+    ring.fade:Stop()
+    ring:SetAlpha(1)
+    if ring.swipe then ring.swipe:SetCooldown(GetTime() - (total - math.min(exact, total)), total) end
+    self.shown = Model.BreathLeft(progress, scale)
+    ring.text:SetText(self.shown)
+    ring:Show()
+    ring.bump:Stop()
+    ring.bump:Play()
+    local step = exact - math_floor(exact)
+    self.timer = C_Timer.NewTimer(step > 0 and step or 1, breathStart)
+end
+
+function Breath:Tick()
+    local ring = self.ring
+    if not (ring and self.shown) then return end
+    local left = Model.BreathLeft(self:Left())
+    if not left or left <= 0 then
+        self:Stop()
+        return
+    end
+    if left == self.shown then return end
+    self.shown = left
+    ring.text:SetText(left)
+    ring.bump:Stop()
+    ring.bump:Play()
+end
+
+function Breath:Stop(paused)
+    self:Cancel()
+    self.demoEnd = nil
+    if not paused then self.warned = nil end
+    local ring = self.ring
+    if not (ring and self.shown) then
+        self.shown = nil
+        return
+    end
+    self.shown = nil
+    ring.bump:Stop()
+    if ring.swipe then ring.swipe:Clear() end
+    ring.fade:Play()
+end
+
+function Breath:Try()
+    self:Cancel()
+    self.demoEnd = GetTime() + math.min(BREATH_DEMO, self.db.drowningSeconds or BREATH_SECONDS)
+    self.owner:Preview("drowning")
+    self:Warn(true)
+end
+
+function Breath:Apply(db)
+    self.db = db
+    local wanted = db.enabled and db.drowning
+    local frame = self.frame
+    if wanted and not frame then
+        frame = CreateFrame("Frame")
+        frame:SetScript("OnEvent", breathEvent)
+        self.frame = frame
+    end
+    if wanted and db.locked == false then self:Build() end
+    self:Style()
+    if not frame then return end
+    frame:UnregisterAllEvents()
+    if not wanted then
+        self:Stop()
+        return
+    end
+    for _, event in ipairs(BREATH_EVENTS) do pcall(frame.RegisterEvent, frame, event) end
+end
+
+function Notices:TryBreath()
+    Breath:Try()
+end
+
 function Notices:TryPops()
     Defense:Try()
 end
@@ -827,6 +1121,7 @@ function Notices:Apply()
     self.frame:UnregisterAllEvents()
     Defense:Apply(db)
     Buff:Apply(db)
+    Breath:Apply(db)
     self.screen:SetLocked(db.locked ~= false, db.enabled)
     if not db.enabled then return end
     for _, event in ipairs(EVENTS) do
@@ -860,7 +1155,7 @@ function Notices:HandleCommand(input)
     if command == "test" then
         local which = rest ~= "" and rest or "all"
         if Notices:Test(which) == 0 then
-            self.addon:Print("|cffFF7D0ANotices|r: no notice called '" .. which .. "'. Names: duel, summon, resurrect, invite, queue, readyCheck, durability")
+            self.addon:Print("|cffFF7D0ANotices|r: no notice called '" .. which .. "'. Names: " .. Model.Names())
         end
     elseif command == "files" then
         self.addon:Print("|cffFF7D0ANotices|r: record these into the Voice folder. A notice stays silent until its file exists.")
@@ -880,6 +1175,7 @@ function Notices:Initialize()
     self.screen = self.addon.BarUtils:Anchors()
     Defense:Attach(self)
     Buff:Attach(self)
+    Breath:Attach(self)
     self.initialized = true
 end
 
@@ -900,31 +1196,94 @@ end
 local PREVIEW_CAP = 22
 local PREVIEW_LOOKS = {
     defense = { color = POP_GOLD, size = "defenseSize", fallback = POP_SIZE, lines = { "Dodge |cffe9e4d6x3|r", "Parry" } },
-    buffs = { color = BUFF_CYAN, size = "buffSize", fallback = BUFF_SIZE, lines = { "Fortitude: 2", "Inner Fire |cffe9e4d60:45|r" } },
+    buffs = { color = BUFF_CYAN, size = "buffSize", fallback = BUFF_SIZE, lines = { "Fortitude: 2", "Inner Fire |cffe9e4d60:45|r" },
+        icons = { "Interface\\Icons\\Spell_Holy_WordFortitude", "Interface\\Icons\\Spell_Holy_InnerFire" }, iconKey = "buffIcon" },
 }
-local NoticesPreview = { height = 64, tabs = { defense = true, buffs = true } }
+local NoticesPreview = { height = 64, tabs = { defense = true, buffs = true, swimming = true } }
+local PREVIEW_SECONDS = "12"
+
+local function previewRing(state)
+    local ring = state.ring
+    if ring then return ring end
+    local stage = state.stage
+    local back = stage:CreateTexture(nil, "ARTWORK")
+    back:SetTexture(RING_TEXTURE)
+    back:SetPoint("CENTER", stage, "CENTER", 0, 0)
+    back:SetVertexColor(BREATH_BLUE[1], BREATH_BLUE[2], BREATH_BLUE[3], 1)
+    local number = stage:CreateFontString(nil, "OVERLAY")
+    number:SetPoint("CENTER", stage, "CENTER", 0, 0)
+    number:SetTextColor(BREATH_BLUE[1], BREATH_BLUE[2], BREATH_BLUE[3], 1)
+    number:SetFont(POP_FONT, PREVIEW_CAP, "OUTLINE")
+    number:SetText(PREVIEW_SECONDS)
+    ring = { back = back, number = number }
+    state.ring = ring
+    return ring
+end
+
+local function previewSwim(state, settings)
+    local size = math.min(PREVIEW_CAP, settings.breathSize or BREATH_SIZE)
+    if state.tab == "swimming" and state.size == size then return end
+    local ring = previewRing(state)
+    if state.tab ~= "swimming" then
+        for index = 1, 2 do
+            local line = state.lines[index]
+            line.text:SetText("")
+            line.icon:SetShown(false)
+        end
+        ring.back:SetShown(true)
+        ring.number:SetShown(true)
+    end
+    state.tab, state.size, state.withIcon = "swimming", size, nil
+    local side = math_floor(size * BREATH_RING + 0.5)
+    ring.back:SetSize(side, side)
+    ring.number:SetFont(POP_FONT, size, "OUTLINE")
+end
 
 function NoticesPreview.build(stage)
     local lines = {}
     for index = 1, 2 do
+        local y = index == 1 and 14 or -14
         local line = stage:CreateFontString(nil, "OVERLAY")
-        line:SetPoint("CENTER", stage, "CENTER", 0, index == 1 and 14 or -14)
-        lines[index] = line
+        line:SetFont(POP_FONT, PREVIEW_CAP, "OUTLINE")
+        line:SetPoint("CENTER", stage, "CENTER", 0, y)
+        local icon = stage:CreateTexture(nil, "OVERLAY")
+        icon:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP)
+        icon:SetPoint("RIGHT", line, "LEFT", -ICON_GAP, 0)
+        icon:Hide()
+        lines[index] = { text = line, icon = icon, shift = 0, y = y }
     end
-    return { lines = lines }
+    return { lines = lines, stage = stage }
 end
 
 function NoticesPreview.update(state, settings, tab)
+    if tab == "swimming" then return previewSwim(state, settings) end
     local look = PREVIEW_LOOKS[tab]
     if not look then return end
     local size = math.min(PREVIEW_CAP, settings[look.size] or look.fallback)
-    if state.tab == tab and state.size == size then return end
-    state.tab, state.size = tab, size
+    local withIcon = look.icons ~= nil and settings[look.iconKey] == true
+    if state.tab == tab and state.size == size and state.withIcon == withIcon then return end
+    if state.tab == "swimming" then
+        state.ring.back:SetShown(false)
+        state.ring.number:SetShown(false)
+    end
+    state.tab, state.size, state.withIcon = tab, size, withIcon
+    local iconSize = Lanes.IconSize(size)
     for index = 1, 2 do
         local line = state.lines[index]
-        line:SetFont(POP_FONT, size, "OUTLINE")
-        line:SetTextColor(look.color[1], look.color[2], look.color[3], 1)
-        line:SetText(look.lines[index])
+        local text = line.text
+        text:SetFont(POP_FONT, size, "OUTLINE")
+        text:SetTextColor(look.color[1], look.color[2], look.color[3], 1)
+        text:SetText(look.lines[index])
+        line.icon:SetSize(iconSize, iconSize)
+        local texture = withIcon and look.icons[index] or nil
+        if texture then line.icon:SetTexture(texture) end
+        line.icon:SetShown(texture ~= nil)
+        local shift = texture and (iconSize + ICON_GAP) / 2 or 0
+        if line.shift ~= shift then
+            line.shift = shift
+            text:ClearAllPoints()
+            text:SetPoint("CENTER", state.stage, "CENTER", shift, line.y)
+        end
     end
 end
 
@@ -939,6 +1298,14 @@ function SoundAlerter:BuildNoticesOptions()
         end)
         if notice.key == "durability" then
             rows[#rows + 1] = Page.When("durability", Page.Range("durabilityThreshold", "Warn below", "Warn once when your most worn item drops below this. It warns again after you repair above this plus 5 percent.", 5, 50, 5, false, notice.group, " %"))
+        end
+        if notice.key == "drowning" then
+            rows[#rows + 1] = Page.When("drowning", Page.Range("drowningSeconds", "Warn at", "Warn once per dive when this much breath is left, then count down in a blue ring until you surface. Water Breathing and Aquatic Form have no breath bar, so they never warn.", 5, 30, 1, false, notice.group, " s"))
+            rows[#rows + 1] = Page.When("drowning", Page.Action("Try it", "Hear the voice and see a short countdown.", function()
+                local active = module()
+                if active then active:TryBreath() end
+            end, false, notice.group))
+            rows[#rows + 1] = Page.When("drowning", Page.Range("breathSize", "Text size", "How big the seconds are; the ring grows with them. Unlock the page to drag it where you want.", 14, 34, 1, true, notice.group))
         end
     end
     local group = "How it alerts"
@@ -961,6 +1328,7 @@ function SoundAlerter:BuildNoticesOptions()
     rows[#rows + 1] = Page.When("buffs", Page.Toggle("buffParty", "Party members", "Also count party members missing a buff you can give, like Fortitude: 2. Mana buffs only count mana users.", false, group))
     rows[#rows + 1] = Page.When("buffs", Page.Toggle("buffExpire", "Expiring soon", "Count down the last minute of a long buff, like Inner Fire 0:45.", false, group))
     rows[#rows + 1] = Page.When("buffs", Page.Toggle("buffChime", "Soft chime", "Play a quiet chime when a buff goes missing. It does not repeat after combat.", false, group))
+    rows[#rows + 1] = Page.When("buffs", Page.Toggle("buffIcon", "Spell icon", "Show the buff's icon, small, to the left of its name.", false, group))
     rows[#rows + 1] = Page.When("buffs", Page.Action("Try it", "Show your class reminders for a few seconds.", function()
         local active = module()
         if active then active:TryBuffs() end
@@ -971,8 +1339,8 @@ function SoundAlerter:BuildNoticesOptions()
         key = "Notices",
         title = "Notices",
         icon = "Interface\\Icons\\INV_Misc_Note_01",
-        desc = "Short cues for things that cost you time when you miss them: duel requests, summons, resurrections, group invites, queue pops, ready checks and low durability. Defense pops show a gold word above you when an attack misses you, and buff reminders show a cyan word when a class buff is missing.",
-        blurb = "Short cues for things that cost you time when missed. A notice stays silent until its voice file exists; /sa notices files lists them. Queue pops and ready checks ignore the quiet rules.",
+        desc = "Short cues for things that cost you time when you miss them: duel requests, summons, resurrections, group invites, queue pops, ready checks, low durability and drowning. Defense pops show a gold word above you when an attack misses you, and buff reminders show a cyan word when a class buff is missing.",
+        blurb = "Short cues for things that cost you time when missed. A notice stays silent until its voice file exists; /sa notices files lists them. Queue pops, ready checks and drowning ignore the quiet rules.",
         order = 2.55,
         module = module,
         defaults = function() return dbDefaults.profile.notices end,
@@ -982,10 +1350,11 @@ function SoundAlerter:BuildNoticesOptions()
             { key = "notices", label = "Notices", groups = { "Requests", "Queues", "Warnings", "How it alerts" } },
             { key = "defense", label = "Defense pops", groups = { "Defense pops" } },
             { key = "buffs", label = "Buff reminders", groups = { "Buff reminders" } },
+            { key = "swimming", label = "Swimming", groups = { "Swimming" } },
         },
         lock = {
             key = "locked",
-            hint = "Unlocked: drag the gold defense anchor and the cyan buff anchor. Lock again when you are done.",
+            hint = "Unlocked: drag the gold defense anchor, the cyan buff anchor and the blue breath ring. Lock again when you are done.",
             screen = function()
                 local active = module()
                 return active and active.screen

@@ -3,6 +3,10 @@ local Model = SA_BGResult
 local FX = SA_MenuFX
 local Kit = SoundAlerter.Page.Kit
 local COLOR, Paint, Outline, Text, Tint = Kit.COLOR, Kit.Paint, Kit.Outline, Kit.Text, Kit.Tint
+local Debrief = SoundAlerter.DebriefFrame
+local DK = Debrief.Kit
+local crisp, flat, shade, barShade, grow, sectionLabel, recessed = DK.crisp, DK.flat, DK.shade, DK.barShade, DK.grow, DK.sectionLabel, DK.recessed
+local setClassIcon, spellIcon, ordinal, place, footRule = DK.setClassIcon, DK.spellIcon, DK.ordinal, DK.place, DK.footRule
 
 local UI = {}
 
@@ -14,16 +18,13 @@ local PILL_HEIGHT, PILL_STRIPE, PILL_LINE, PILL_TEXT_X, PILL_CLOSE = 22, 3, 2, 1
 local DRAIN_END = 0.002
 local PILL_OFFSET_Y = -22
 local CARD_FILL = { 0.082, 0.094, 0.118 }
-local CELL_FILL = { 0.106, 0.122, 0.153 }
+local CELL_FILL = Debrief.CELL_FILL
 local BEST_FILL = { 0.137, 0.122, 0.063 }
 local GOLD = { 1, 0.82, 0 }
 local LOSS = { 1, 0.36, 0.36 }
 local PILL_EDGE = { 0.54, 0.39, 0.13 }
-local DEBRIEF_NAME = "SoundAlerterBGDebrief"
-local D_WIDTH, D_PAD, D_HEAD, D_FOOT, D_GAP, D_LABEL = 480, 12, 30, 30, 14, 18
-local D_INNER = D_WIDTH - 2 * D_PAD
-local TEXT_SCALE = 1.18
-local TITLE_FONT = "Fonts\\MORPHEUS.TTF"
+local D_PAD, D_HEAD, D_FOOT, D_GAP, D_LABEL, D_INNER = Debrief.PAD, Debrief.HEAD, Debrief.FOOT, Debrief.GAP, Debrief.LABEL, Debrief.INNER
+local TITLE_FONT = Debrief.TITLE_FONT
 local WASH_HEIGHT, CREST_SIZE = 56, 34
 local TUG_ROW, TUG_VALUE, TUG_BAR = 34, 60, 12
 local TUG_TRACK = D_INNER - 2 * (TUG_VALUE + 8)
@@ -36,24 +37,15 @@ local REC_ROW, REC_GAP, REC_RIGHT, MINI_WIDTH, MINI_HEIGHT = 22, 3, 104, 64, 5
 local SPELL_ROW, SPELL_ICON, SPELL_NAME, SPELL_VALUE, SPELL_BAR = 21, 16, 128, 56, 9
 local SPELL_TRACK = D_INNER - SPELL_NAME - SPELL_VALUE - 8
 local MAX_TUG, MAX_RECORDS, MAX_SPELLS = 3, 5, 5
-local GROW_TIME, GROW_FROM = 0.45, 0.001
-local SHADOWS = { { 3, 0.32 }, { 6, 0.18 }, { 10, 0.09 }, { 15, 0.04 } }
-local SHADOW_DROP = 4
-local BODY_TOP, BODY_BOTTOM = { 0.102, 0.122, 0.157 }, { 0.059, 0.071, 0.094 }
-local HEAD_TOP, HEAD_BOTTOM = { 0.137, 0.165, 0.216 }, { 0.090, 0.110, 0.145 }
-local EDGE_COLOR = { 0.227, 0.267, 0.337 }
-local TRACK_FILL = { 0.075, 0.086, 0.11 }
 local BLOCK_TOP, BLOCK_BOTTOM = { 0.165, 0.192, 0.251 }, { 0.094, 0.114, 0.149 }
 local ME_TOP, ME_BOTTOM = { 0.251, 0.188, 0.110 }, { 0.141, 0.106, 0.067 }
 local NEW_LEFT, NEW_RIGHT = { 0.227, 0.188, 0.063 }, { 0.133, 0.125, 0.059 }
 local MINI_LOW, MINI_HIGH = { 0.54, 0.39, 0.13 }, { 1, 0.82, 0 }
 local SPELL_TOP, SPELL_BOTTOM = { 1, 0.69, 0.4 }, { 0.78, 0.35, 0 }
-local DIM = { 0.42, 0.455, 0.525 }
-local GREY = { 0.6, 0.63, 0.7 }
+local DIM = Debrief.DIM
+local GREY = Debrief.GREY
 local FACTION_COLOR = { [0] = { 0.78, 0.2, 0.23 }, [1] = { 0.23, 0.48, 0.84 } }
 local CREST_ATLAS = { [0] = "questlog-questtypeicon-horde", [1] = "questlog-questtypeicon-alliance" }
-local CLASS_ICONS = "Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES"
-local UNKNOWN_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local NEW_TAG = "|cffffd100NEW|r  "
 
 UI.CARD_WIDTH = CARD_WIDTH
@@ -63,11 +55,7 @@ local function cardHeight(footer)
 end
 UI.CardHeight = cardHeight
 
-local function classColor(class)
-    local colors = RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
-    if colors then return colors.r, colors.g, colors.b end
-    return COLOR.text[1], COLOR.text[2], COLOR.text[3]
-end
+local classColor = DK.classColor
 UI.ClassColor = classColor
 
 local function newCell(card, index, width)
@@ -161,117 +149,7 @@ function UI.FillCard(card, record)
     end
 end
 
-local pill, popup, hideTimer, current, debrief
-
-local function crisp(frame, parent, units, color, justify, font)
-    local label = parent:CreateFontString(nil, "OVERLAY")
-    label.crispUnits, label.crispFont = units * TEXT_SCALE, font
-    SoundAlerter.BarUtils:CrispFont(label, label.crispUnits, frame.ppu, font)
-    label:SetShadowColor(0, 0, 0, 0.95)
-    label:SetTextColor(color[1], color[2], color[3])
-    label:SetJustifyH(justify or "LEFT")
-    if label.SetWordWrap then label:SetWordWrap(false) end
-    frame.texts[#frame.texts + 1] = label
-    return label
-end
-
-local function flat(parent, layer, sublevel)
-    local texture = parent:CreateTexture(nil, layer or "ARTWORK", nil, sublevel)
-    texture:SetTexture(Kit.FLAT)
-    return texture
-end
-
-local canShade = nil
-
-local function shade(texture, orientation, low, high, alpha)
-    if texture.shadeLow == low and texture.shadeHigh == high then return end
-    texture.shadeLow, texture.shadeHigh = low, high
-    if canShade == nil then canShade = texture.SetGradient ~= nil and CreateColor ~= nil end
-    if not canShade then
-        texture:SetVertexColor(high[1], high[2], high[3], alpha or 1)
-        return
-    end
-    texture:SetVertexColor(1, 1, 1, 1)
-    texture:SetGradient(orientation, CreateColor(low[1], low[2], low[3], alpha or 1), CreateColor(high[1], high[2], high[3], alpha or 1))
-end
-
-local function scaled(color, amount)
-    return { color[1] * amount, color[2] * amount, color[3] * amount }
-end
-
-local barShades = {}
-
-local function barShade(color)
-    local entry = barShades[color]
-    if not entry then
-        entry = { scaled(color, 0.62), { math.min(1, color[1] * 1.25), math.min(1, color[2] * 1.25), math.min(1, color[3] * 1.25) } }
-        barShades[color] = entry
-    end
-    return entry[1], entry[2]
-end
-
-local function grow(frame, texture, row, origin)
-    local group = texture:CreateAnimationGroup()
-    local scale = group:CreateAnimation("Scale")
-    scale:SetDuration(GROW_TIME)
-    scale:SetScaleFrom(GROW_FROM, 1)
-    scale:SetScaleTo(1, 1)
-    scale:SetOrigin(origin, 0, 0)
-    if scale.SetSmoothing then scale:SetSmoothing("OUT") end
-    group.row = row
-    frame.grows[#frame.grows + 1] = group
-end
-
-local function sectionLabel(frame, section)
-    section.label = crisp(frame, section, 9.5, DIM)
-    section.label:SetPoint("TOPLEFT", section, "TOPLEFT", 0, 0)
-end
-
-local function recessed(parent, width, height)
-    local track = flat(parent, "ARTWORK")
-    track:SetVertexColor(TRACK_FILL[1], TRACK_FILL[2], TRACK_FILL[3], 1)
-    track:SetSize(width, height)
-    local lip = flat(parent, "ARTWORK", 1)
-    lip:SetVertexColor(0, 0, 0, 0.55)
-    lip:SetHeight(1)
-    lip:SetPoint("TOPLEFT", track, "TOPLEFT", 0, 0)
-    lip:SetPoint("TOPRIGHT", track, "TOPRIGHT", 0, 0)
-    return track
-end
-
-local function ordinal(n)
-    local tens = n % 100
-    if tens >= 11 and tens <= 13 then return n .. "th" end
-    local last = n % 10
-    return n .. (last == 1 and "st" or last == 2 and "nd" or last == 3 and "rd" or "th")
-end
-
-local function charStore()
-    local db = SoundAlerter.db1
-    local char = db and db.char
-    if not char then return nil end
-    char.bgDebrief = char.bgDebrief or {}
-    return char.bgDebrief
-end
-
-local function setClassIcon(texture, class)
-    if texture.class == class then return end
-    texture.class = class
-    local coords = CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[class]
-    if coords then
-        texture:SetTexture(CLASS_ICONS)
-        texture:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
-    else
-        texture:SetTexture(UNKNOWN_ICON)
-        texture:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    end
-end
-
-local function spellIcon(spellID)
-    if type(spellID) ~= "number" or not (C_Spell and C_Spell.GetSpellTexture) then return UNKNOWN_ICON end
-    local ok, icon = pcall(C_Spell.GetSpellTexture, spellID)
-    return ok and icon or UNKNOWN_ICON
-end
+local pill, popup, hideTimer, current
 
 local function buildHeader(frame)
     local wash = flat(frame, "BORDER")
@@ -314,8 +192,8 @@ local function buildTug(frame)
         row.right = flat(row, "OVERLAY")
         row.right:SetHeight(TUG_BAR)
         row.right:SetPoint("BOTTOMRIGHT", track, "BOTTOMRIGHT", 0, 0)
-        grow(frame, row.left, row, "LEFT")
-        grow(frame, row.right, row, "RIGHT")
+        grow(frame, row.left, "LEFT")
+        grow(frame, row.right, "RIGHT")
         tug.rows[index] = row
     end
     return tug
@@ -421,149 +299,10 @@ local function buildSpells(frame)
         shade(row.bar, "VERTICAL", SPELL_BOTTOM, SPELL_TOP)
         row.value = crisp(frame, row, 11, COLOR.muted, "RIGHT")
         row.value:SetPoint("RIGHT", row, "RIGHT", 0, 0)
-        grow(frame, row.bar, row, "LEFT")
+        grow(frame, row.bar, "LEFT")
         spells.rows[index] = row
     end
     return spells
-end
-
-local function startDrag(head)
-    head.owner:StartMoving()
-end
-
-local function stopDrag(head)
-    local frame = head.owner
-    frame:StopMovingOrSizing()
-    local x, y = SoundAlerter.BarUtils:Offset(frame)
-    local store = charStore()
-    if store and x then store.PositionX, store.PositionY = x, y end
-end
-
-local function hideFrame(button)
-    button.owner:Hide()
-end
-
-local function settleDebrief(frame)
-    local grows = frame.grows
-    for index = 1, #grows do grows[index]:Stop() end
-    if FX and FX.StopAppear then FX.StopAppear(frame) end
-end
-
-local function openBG()
-    SoundAlerter:ShowStatisticsBG()
-end
-
-local function buildChrome(frame)
-    for index = 1, #SHADOWS do
-        local spec = SHADOWS[index]
-        local size = spec[1]
-        local layer = flat(frame, "BACKGROUND", -8 + index - 1)
-        layer:SetVertexColor(0, 0, 0, spec[2])
-        layer:SetPoint("TOPLEFT", frame, "TOPLEFT", -size, size - SHADOW_DROP)
-        layer:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", size, -size - SHADOW_DROP)
-    end
-    local body = flat(frame, "BACKGROUND", 0)
-    body:SetAllPoints(frame)
-    shade(body, "VERTICAL", BODY_BOTTOM, BODY_TOP, 0.98)
-    Outline(frame, EDGE_COLOR)
-    local lit = flat(frame, "BORDER", 2)
-    lit:SetVertexColor(1, 1, 1, 0.07)
-    lit:SetHeight(1)
-    lit:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
-    lit:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -1, -1)
-    local footRule = flat(frame, "BORDER", 1)
-    footRule:SetVertexColor(1, 1, 1, 0.06)
-    footRule:SetHeight(1)
-    footRule:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 1, D_FOOT)
-    footRule:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -1, D_FOOT)
-end
-
-local function buildDebrief()
-    local frame = CreateFrame("Frame", DEBRIEF_NAME, UIParent)
-    frame:SetSize(D_WIDTH, 300)
-    frame:SetFrameStrata("HIGH")
-    frame:SetClampedToScreen(true)
-    frame:SetMovable(true)
-    frame:EnableMouse(true)
-    frame.texts, frame.grows, frame.record = {}, {}, false
-    frame.ppu = SoundAlerter.BarUtils:PixelsPerUnit(UIParent)
-    buildChrome(frame)
-
-    local head = CreateFrame("Frame", nil, frame)
-    head.owner = frame
-    head:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
-    head:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -1, -1)
-    head:SetHeight(D_HEAD - 1)
-    head:EnableMouse(true)
-    head:RegisterForDrag("LeftButton")
-    head:SetScript("OnDragStart", startDrag)
-    head:SetScript("OnDragStop", stopDrag)
-    frame.head = head
-    local band = flat(head, "ARTWORK")
-    band:SetAllPoints(head)
-    shade(band, "VERTICAL", HEAD_BOTTOM, HEAD_TOP)
-    local title = crisp(frame, head, 10, COLOR.muted)
-    title:SetPoint("LEFT", head, "LEFT", D_PAD, 0)
-    title:SetText("BATTLEGROUND DEBRIEF")
-    frame.map = crisp(frame, head, 11, DIM, "RIGHT")
-    frame.map:SetPoint("RIGHT", head, "RIGHT", -28, 0)
-    local close = CreateFrame("Button", nil, head)
-    close.owner = frame
-    close:SetSize(20, 20)
-    close:SetPoint("RIGHT", head, "RIGHT", -4, 0)
-    local cross = crisp(frame, close, 13, COLOR.muted, "CENTER")
-    cross:SetAllPoints(close)
-    cross:SetText("x")
-    close:SetScript("OnClick", hideFrame)
-    frame.close = close
-
-    buildHeader(frame)
-    frame.tug = buildTug(frame)
-    frame.podium = buildPodium(frame)
-    frame.records = buildRecords(frame)
-    frame.spells = buildSpells(frame)
-
-    frame.me = crisp(frame, frame, 11.5, COLOR.text)
-    frame.me:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", D_PAD, 9)
-    local link = CreateFrame("Button", nil, frame)
-    link:SetSize(150, 20)
-    link:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -D_PAD, 5)
-    local label = crisp(frame, link, 11.5, COLOR.accent, "RIGHT")
-    label:SetAllPoints(link)
-    label:SetText("All battlegrounds >")
-    link:SetScript("OnClick", openBG)
-    frame.link = link
-
-    local store = charStore()
-    if store and store.PositionX then
-        SoundAlerter.BarUtils:Place(frame, store.PositionX, store.PositionY or 0)
-    else
-        frame:SetPoint("TOPRIGHT", Minimap, "TOPLEFT", -14, 0)
-    end
-    frame:SetScript("OnHide", settleDebrief)
-    frame:Hide()
-    if UISpecialFrames then table.insert(UISpecialFrames, DEBRIEF_NAME) end
-    return frame
-end
-
-local function applyFonts(frame)
-    local BarUtils = SoundAlerter.BarUtils
-    local ppu = BarUtils:PixelsPerUnit(UIParent)
-    if ppu == frame.ppu then return end
-    frame.ppu = ppu
-    local texts = frame.texts
-    for index = 1, #texts do
-        local label = texts[index]
-        BarUtils:CrispFont(label, label.crispUnits, ppu, label.crispFont)
-    end
-end
-
-local function place(frame, section, y, height)
-    section:ClearAllPoints()
-    section:SetPoint("TOPLEFT", frame, "TOPLEFT", D_PAD, -y)
-    section:SetSize(D_INNER, height)
-    section:Show()
-    return y + height + D_GAP
 end
 
 local function fillHeader(frame, record)
@@ -702,29 +441,63 @@ local function bgStore()
     return stats and stats.GetBG and stats:GetBG() or nil
 end
 
-local function fillDebrief(frame, record)
-    if frame.record == record then return end
-    frame.record = record
+local SECTION_KEYS = { tug = "bgdbMatch", podium = "bgdbPodium", records = "bgdbRecords", spells = "bgdbSpells" }
+local settingsGen = 0
+
+local function statsSettings()
+    local stats = SoundAlerter.Statistics
+    return stats and stats.GetSettings and stats:GetSettings() or nil
+end
+
+local function sectionOn(settings, section)
+    return not settings or settings[SECTION_KEYS[section]] ~= false
+end
+
+local function openBG()
+    SoundAlerter:ShowStatisticsBG()
+end
+
+local function buildView(frame)
+    buildHeader(frame)
+    frame.tug = buildTug(frame)
+    frame.podium = buildPodium(frame)
+    frame.records = buildRecords(frame)
+    frame.spells = buildSpells(frame)
+    footRule(frame)
+
+    frame.me = crisp(frame, frame, 11.5, COLOR.text)
+    frame.me:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", D_PAD, 9)
+    local link = CreateFrame("Button", nil, frame)
+    link:SetSize(150, 20)
+    link:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -D_PAD, 5)
+    local label = crisp(frame, link, 11.5, COLOR.accent, "RIGHT")
+    label:SetAllPoints(link)
+    label:SetText("All battlegrounds >")
+    link:SetScript("OnClick", openBG)
+    frame.link = link
+end
+
+local function fillView(frame, record)
     local data = Model.Debrief(record, Model.Snapshot(bgStore()))
-    frame.map:SetText(record.map or "")
+    local settings = statsSettings()
     fillHeader(frame, record)
     local y = D_HEAD + WASH_HEIGHT + D_PAD
-    if #data.tug > 0 then
+    if #data.tug > 0 and sectionOn(settings, "tug") then
         y = place(frame, frame.tug, y, fillTug(frame.tug, record, data.tug))
     else
         frame.tug:Hide()
     end
-    if data.podium then
+    if data.podium and sectionOn(settings, "podium") then
         y = place(frame, frame.podium, y, fillPodium(frame.podium, record, data.podium))
     else
         frame.podium:Hide()
     end
-    if data.records then
+    if data.records and sectionOn(settings, "records") then
         y = place(frame, frame.records, y, fillRecords(frame.records, data.records))
     else
         frame.records:Hide()
     end
-    if data.spells then
+    if data.spells and sectionOn(settings, "spells") then
         y = place(frame, frame.spells, y, fillSpells(frame.spells, data.spells))
     else
         frame.spells:Hide()
@@ -732,47 +505,31 @@ local function fillDebrief(frame, record)
     local me = record.me
     frame.me:SetText(me[Model.NAME] or "")
     frame.me:SetTextColor(classColor(me[Model.CLASS]))
-    frame:SetHeight(y - D_GAP + D_PAD + D_FOOT)
+    return y - D_GAP + D_PAD + D_FOOT, record.map or ""
 end
 
-local function playGrow(frame)
-    local grows = frame.grows
-    for index = 1, #grows do
-        local group = grows[index]
-        if group.row:IsShown() then
-            group:Stop()
-            group:Play()
-        end
-    end
+local function stamp()
+    return settingsGen
 end
+
+Debrief.Register("bg", { title = "BATTLEGROUND DEBRIEF", Build = buildView, Fill = fillView, Stamp = stamp })
 
 function UI.OpenDebrief(record, toggle)
-    if not record then return false end
-    debrief = debrief or buildDebrief()
-    if toggle and debrief:IsShown() and debrief.record == record then
-        debrief:Hide()
-        return false
-    end
-    applyFonts(debrief)
-    fillDebrief(debrief, record)
-    debrief:Show()
-    if FX and FX.Appear and FX.Appear(debrief) then playGrow(debrief) end
-    return true
+    return Debrief.Open("bg", record, toggle)
 end
 
 function UI.Debrief()
-    return debrief
+    return Debrief.Get()
 end
 
 local function debriefOn()
-    local stats = SoundAlerter.Statistics
-    local settings = stats and stats.GetSettings and stats:GetSettings()
+    local settings = statsSettings()
     return not settings or settings.bgDebrief ~= false
 end
 
 local function closePopup()
     if popup then popup:Hide() end
-    if debrief then debrief:Hide() end
+    Debrief.Hide("bg")
 end
 
 local function dismiss()
@@ -877,7 +634,7 @@ function SoundAlerter:ShowBGResult(record)
     current = record
     pill = pill or buildPill()
     if popup and popup:IsShown() then UI.FillCard(popup, record) end
-    if debrief and debrief:IsShown() then fillDebrief(debrief, record) end
+    Debrief.Refill("bg", record)
     if InCombatLockdown() then
         pill:Hide()
         pill:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -899,6 +656,17 @@ end
 function SoundAlerter:HideBGResult()
     dismiss()
     closePopup()
+end
+
+function UI.Settings(changedKey)
+    if changedKey == "bgPill" then
+        local settings = statsSettings()
+        if settings and settings.bgPill == false then SoundAlerter:HideBGResult() end
+    elseif type(changedKey) == "string" and changedKey:find("^bgdb%u") then
+        settingsGen = settingsGen + 1
+        local kind, record = Debrief.Shown()
+        if kind == "bg" then Debrief.Refill("bg", record) end
+    end
 end
 
 SA_BGResultUI = UI
