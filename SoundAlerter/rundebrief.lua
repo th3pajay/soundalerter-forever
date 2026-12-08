@@ -426,8 +426,8 @@ local AWARD_COLORS = {
     taken = { 0.78, 0.61, 0.43 }, dispels = { 0.71, 0.55, 1 },
 }
 local AWARD_UNITS = { interrupts = " kicks", dispels = " dispels", taken = " taken" }
-local DONUT, DONUT_SPAN = 92, 1000000
-local RING_TEXTURE = "Interface\\AddOns\\SoundAlerter\\Textures\\cp_ring"
+local DONUT, RING_SEGMENTS = 92, 120
+local WEDGE = "Interface\\AddOns\\SoundAlerter\\Textures\\debrief_wedge"
 local SLICE_COLORS = { { 1, 0.49, 0.04 }, { 0.31, 0.76, 0.97 }, { 0.24, 0.86, 0.52 }, { 1, 0.82, 0 }, { 0.71, 0.55, 1 } }
 local OTHER_RING = { 0.2, 0.22, 0.27 }
 local LEGEND_ROW, SWATCH = 17, 8
@@ -492,6 +492,13 @@ end
 
 local function fillParty(party, list)
     local shown = math.min(#list, MAX_PARTY)
+    local top = party.top or {}
+    party.top = top
+    for c, col in ipairs(PARTY_COLUMNS) do
+        local best = 0
+        for index = 1, shown do best = math.max(best, list[index][col.field] or 0) end
+        top[c] = best
+    end
     for index = 1, MAX_PARTY do
         local row, member = party.rows[index], list[index]
         if member and index <= shown then
@@ -499,11 +506,15 @@ local function fillParty(party, list)
             row.role:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
             row.name:SetText(member.name)
             row.name:SetTextColor(DK.classColor(member.class))
-            local main = Run.ROLE_FIELD[member.role]
             for c, col in ipairs(PARTY_COLUMNS) do
-                local cell, value = row.cells[c], member[col.field]
+                local cell, value = row.cells[c], member[col.field] or 0
                 cell:SetText(col.count and count(value) or Short(value))
-                local color = col.field == main and GOLD or (col.field == "deaths" and value > 0) and LOSS or COLOR.text
+                local color
+                if col.field == "deaths" then
+                    color = value > 0 and LOSS or COLOR.text
+                else
+                    color = (value > 0 and value == top[c]) and GOLD or COLOR.text
+                end
                 cell:SetTextColor(color[1], color[2], color[3])
             end
             row.wash:SetShown(member.me == true)
@@ -566,20 +577,21 @@ local function fillAwards(awards, list)
     return LABEL + AWARD_H
 end
 
-local function newSlice(donut, index)
-    local slice = CreateFrame("Cooldown", nil, donut, "CooldownFrameTemplate")
-    if not (slice.SetSwipeTexture and slice.SetSwipeColor) then return nil end
-    slice:SetAllPoints(donut)
-    slice:SetFrameLevel(donut:GetFrameLevel() + 1 + #SLICE_COLORS - index)
-    slice:SetSwipeTexture(RING_TEXTURE)
-    slice:SetDrawSwipe(true)
-    slice:SetDrawEdge(false)
-    slice:SetDrawBling(false)
-    slice:SetHideCountdownNumbers(true)
-    slice:SetReverse(true)
-    local color = SLICE_COLORS[index]
-    slice:SetSwipeColor(color[1], color[2], color[3], 1)
-    return slice
+local function newSegments(donut)
+    local probe = donut:CreateTexture(nil, "ARTWORK")
+    if not probe.SetRotation then
+        probe:Hide()
+        return nil
+    end
+    local segments = { probe }
+    for index = 2, RING_SEGMENTS do segments[index] = donut:CreateTexture(nil, "ARTWORK") end
+    for index, segment in ipairs(segments) do
+        segment:SetTexture(WEDGE)
+        segment:SetAllPoints(donut)
+        segment:SetRotation(-(index - 0.5) / RING_SEGMENTS * 2 * math.pi)
+        segment:SetVertexColor(OTHER_RING[1], OTHER_RING[2], OTHER_RING[3], 1)
+    end
+    return segments
 end
 
 local function buildSpells(owner, pane)
@@ -589,24 +601,12 @@ local function buildSpells(owner, pane)
     local donut = CreateFrame("Frame", nil, spells)
     donut:SetSize(DONUT, DONUT)
     donut:SetPoint("TOPLEFT", spells, "TOPLEFT", 0, -LABEL)
-    local base = donut:CreateTexture(nil, "BACKGROUND")
-    base:SetTexture(RING_TEXTURE)
-    base:SetAllPoints(donut)
-    base:SetVertexColor(OTHER_RING[1], OTHER_RING[2], OTHER_RING[3], 1)
-    donut.slices = {}
-    for index = 1, #SLICE_COLORS do
-        local slice = newSlice(donut, index)
-        if not slice then
-            donut.slices = nil
-            break
-        end
-        donut.slices[index] = slice
-    end
+    donut.segments = newSegments(donut)
     donut.total = crisp(owner, donut, 11, COLOR.text, "CENTER")
     donut.total:SetPoint("CENTER", donut, "CENTER", 0, 0)
     spells.donut = donut
-    donut:SetShown(donut.slices ~= nil)
-    local left = donut.slices and DONUT + 16 or 0
+    donut:SetShown(donut.segments ~= nil)
+    local left = donut.segments and DONUT + 16 or 0
     spells.rows = {}
     for index = 1, Run.SPELLS do
         local row = CreateFrame("Frame", nil, spells)
@@ -631,27 +631,32 @@ local function buildSpells(owner, pane)
 end
 
 local function fillSpells(spells, list, total)
-    local now = GetTime and GetTime() or 0
-    local running = 0
+    local ends = spells.ends or {}
+    spells.ends = ends
+    local running, shown = 0, 0
     for index, row in ipairs(spells.rows) do
         local spell = list[index]
-        local slice = spells.donut.slices and spells.donut.slices[index]
         if spell and total > 0 then
             local share = spell[2] / total
             running = running + share
+            shown = index
+            ends[index] = math.min(1, running)
             row.name:SetText(spell[1])
             row.share:SetText(math.floor(share * 100 + 0.5) .. "%")
             row.value:SetText(Short(spell[2]))
             row:Show()
-            if slice then
-                local left = math.min(1, running)
-                slice:SetCooldown(now - (1 - left) * DONUT_SPAN, DONUT_SPAN)
-                if slice.Pause then slice:Pause() end
-                slice:Show()
-            end
         else
             row:Hide()
-            if slice then slice:Hide() end
+        end
+    end
+    local segments = spells.donut.segments
+    if segments then
+        local slice = 1
+        for index, segment in ipairs(segments) do
+            local middle = (index - 0.5) / #segments
+            while slice <= shown and middle > ends[slice] do slice = slice + 1 end
+            local color = slice <= shown and SLICE_COLORS[slice] or OTHER_RING
+            segment:SetVertexColor(color[1], color[2], color[3], 1)
         end
     end
     spells.donut.total:SetText(Short(total))

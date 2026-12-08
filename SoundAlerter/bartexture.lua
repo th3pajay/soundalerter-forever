@@ -40,6 +40,7 @@ local Tide = SA_Tide
 
 local math_ceil, math_floor, math_max, math_min = math.ceil, math.floor, math.max, math.min
 local math_sin, math_cos = math.sin, math.cos
+local TWO_PI = 2 * math.pi
 local CLOCK_WRAP = 6000
 local FLICKER_MAX = 0.35
 
@@ -222,6 +223,31 @@ local ANIMATED = {
 		},
 		high = {
 			{ file = "bar_leaves_4", rate = 0.42, alpha = 1, blend = "BLEND" },
+		},
+	},
+	blood = {
+		label = "Blood",
+		horizontal = true,
+		layers = {
+			{ file = "bar_blood_1", rate = 0.05, alpha = 1, blend = "BLEND", keep = true, pulse = { hz = 1.15, beat = true } },
+			{ file = "bar_blood_2", rate = 0.04, rise = 0.8, alpha = 0.85, blend = "BLEND" },
+			{ file = "bar_blood_3", rate = 0.03, rise = 1.25, alpha = 1, blend = "BLEND" },
+		},
+		high = {
+			{ file = "bar_blood_4", rate = 0.06, alpha = 0.85, blend = "BLEND", pulse = { hz = 3.4 } },
+		},
+	},
+	snow = {
+		label = "Snow",
+		horizontal = true,
+		gust = true,
+		layers = {
+			{ file = "bar_snow_1", rate = 0.02, rise = -0.18, alpha = 1, blend = "BLEND" },
+			{ file = "bar_snow_2", rate = 0.04, rise = -0.32, alpha = 1, blend = "BLEND" },
+			{ file = "bar_snow_3", rate = 0.07, rise = -0.5, alpha = 1, blend = "BLEND" },
+		},
+		high = {
+			{ file = "bar_snow_4", rate = 0.03, rise = -0.2, alpha = 0.8, blend = "BLEND", pulse = { hz = 2.6 } },
 		},
 	},
 	grass = {
@@ -457,9 +483,14 @@ local function effectiveLayers(style, quality)
 		return layers
 	end
 
-	local reduced = {}
-	for index = 2, #layers do
-		reduced[#reduced + 1] = layers[index]
+	local reduced, dropped = {}, false
+	for index = 1, #layers do
+		local layer = layers[index]
+		if dropped or layer.keep then
+			reduced[#reduced + 1] = layer
+		else
+			dropped = true
+		end
 	end
 	return reduced
 end
@@ -531,8 +562,27 @@ local function flickerTop(flicker, clock, index)
 	return top
 end
 
-local function updateLayers(bar, state, dt, width, height, vertical)
-	local reverse = bar:GetReverseFill() and true or false
+local function pulseLayer(texture, layer, clock)
+	local pulse = layer.pulse
+	if pulse == true then
+		texture:SetVertexColor(1, 1, 1, layer.alpha + 0.15 * math_sin(5 * clock))
+		return
+	end
+	local phase = clock * pulse.hz * TWO_PI
+	local wave = math_sin(phase)
+	if pulse.beat then
+		local echo = math_sin(phase - 0.9)
+		if echo > wave then wave = echo end
+		local shade = 0.89 + 0.11 * wave
+		texture:SetVertexColor(shade, shade, shade, layer.alpha)
+		return
+	end
+	local alpha = layer.alpha + 0.3 * wave
+	if alpha < 0 then alpha = 0 elseif alpha > 1 then alpha = 1 end
+	texture:SetVertexColor(1, 1, 1, alpha)
+end
+
+local function updateLayers(bar, state, dt, width, height, vertical, reverse)
 	if state.width ~= width or state.height ~= height or state.reverse ~= reverse or state.vertical ~= vertical then
 		anchorLayers(state, bar, width, height, reverse, vertical)
 	end
@@ -550,9 +600,11 @@ local function updateLayers(bar, state, dt, width, height, vertical)
 		wind = 1 + 0.5 * math_cos(0.4 * clock) + 0.35 * math_cos(1.1 * clock)
 	end
 
-	for index, layer in ipairs(state.layers) do
-		local offset = (state.offsets[index] + layer.rate * wind * dt) % 1
-		state.offsets[index] = offset
+	local layers, offsets = state.layers, state.offsets
+	for index = 1, #layers do
+		local layer = layers[index]
+		local offset = (offsets[index] + layer.rate * wind * dt) % 1
+		offsets[index] = offset
 		local left = reverse and offset or 1 - offset
 
 		local top = 0
@@ -568,7 +620,7 @@ local function updateLayers(bar, state, dt, width, height, vertical)
 			bottom = 1
 		end
 		if layer.pulse then
-			texture:SetVertexColor(1, 1, 1, layer.alpha + 0.15 * math_sin(5 * clock))
+			pulseLayer(texture, layer, clock)
 		end
 		if vertical then
 			if reverse then
@@ -1103,18 +1155,27 @@ function BarTexture:Update(bar, dt)
 		state.accumulated = 0
 	end
 
-	local width, height = bar:GetSize()
-	local fill = bar:GetStatusBarTexture()
-
-	local orientation = bar:GetOrientation()
+	local geometry = state.geometry
+	if not geometry.fresh then
+		geometry.width, geometry.height = bar:GetSize()
+		geometry.fill = bar:GetStatusBarTexture()
+		geometry.orientation = bar:GetOrientation()
+		geometry.reverse = bar:GetReverseFill() and true or false
+		geometry.fresh = state.geometryHooked
+	end
+	local width, height, fill, orientation = geometry.width, geometry.height, geometry.fill, geometry.orientation
 	local vertical = orientation == "VERTICAL"
 	if (orientation ~= "HORIZONTAL" and not vertical) or width <= 0 or height <= 0 or (vertical and (state.style.wave or state.style.horizontal)) then
 		state.clip:Hide()
+		state.clipShown = nil
 		hideColumns(state, fill)
 		return
 	end
 
-	state.clip:Show()
+	if not state.clipShown then
+		state.clip:Show()
+		state.clipShown = true
+	end
 
 	if state.style.tide then
 		anchorClip(state, bar)
@@ -1127,7 +1188,7 @@ function BarTexture:Update(bar, dt)
 	if state.style.wave then
 		updateWaves(bar, state, dt, width, height, fill)
 	else
-		updateLayers(bar, state, dt, width, height, vertical)
+		updateLayers(bar, state, dt, width, height, vertical, geometry.reverse)
 	end
 end
 
@@ -1189,14 +1250,32 @@ function BarTexture:TideBody(bar)
 	return state.tide
 end
 
+local GEOMETRY_SETTERS = { "SetOrientation", "SetReverseFill", "SetStatusBarTexture" }
+
+local function staleGeometry(bar)
+	local state = bar.textureState
+	if state then state.geometry.fresh = nil end
+end
+
+local function watchGeometry(bar, state)
+	if not (bar.HookScript and hooksecurefunc) then return end
+	bar:HookScript("OnSizeChanged", staleGeometry)
+	for index = 1, #GEOMETRY_SETTERS do
+		local method = GEOMETRY_SETTERS[index]
+		if bar[method] then hooksecurefunc(bar, method, staleGeometry) end
+	end
+	state.geometryHooked = true
+end
+
 function BarTexture:SetAnimation(bar, style, quality)
 	if style then
 		quality = self:NormalizeQuality(quality)
 		local state = bar.textureState
 		if not state then
-			state = { textures = {}, offsets = {}, rises = {}, columns = { {}, {}, {} }, tideColumns = {}, clock = 0 }
+			state = { textures = {}, offsets = {}, rises = {}, columns = { {}, {}, {} }, tideColumns = {}, clock = 0, geometry = {} }
 			bar.textureState = state
 			createFrames(bar, state)
+			watchGeometry(bar, state)
 		end
 		liftText(bar, state)
 		if state.style ~= style or state.quality ~= quality then
@@ -1224,6 +1303,7 @@ function BarTexture:SetAnimation(bar, style, quality)
 		local state = bar.textureState
 		animatedBars[bar] = nil
 		state.clip:Hide()
+		state.clipShown = nil
 		state.style, state.quality = nil, nil
 		hideColumns(state, bar:GetStatusBarTexture())
 		setBevel(bar, state, false)

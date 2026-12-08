@@ -70,8 +70,6 @@ end
 function SoundAlerter:ChangeProfile()
 	sadb = self.db1.profile
 	SA_ChatAreas.Migrate(sadb)
-	self:InvalidateTrackedAuraIDs()
-	self:OnConfigTableChange(nil, "SoundAlerter")
 	self:OnOptionsProfileChanged()
 
 	SA_Modules.ApplyProfile(self.db1.profile)
@@ -92,7 +90,7 @@ end
 local CORE_SETTINGS = {
 	"hiddenSpells", "scoreboardClassFallback", "showTotemPlates", "overrideNameplateRange", "nameplateRange",
 	"shareAlertsSend", "shareAlertsReceive", "globalSightings", "globalQuality", "globalLifetime", "globalPanelZone",
-	"globalPanelWorld", "globalMinimap", "globalMapMarkers", "updateNotice", "chatalerts", "all",
+	"globalPanelWorld", "globalMinimap", "globalMapMarkers", "updateNotice", "chatalerts",
 	"welcomeLine", "flatWindow", "menuAnimations", "spelldebug",
 	"stealthAnyEnemy", "stealthOnSight", "stealthKeepWatch", "stealthWatchBand", "stealthWatchGap",
 	"enemyTargetsYou", "enemyTargetsYouCooldown", "enemyCastingAtYou",
@@ -145,6 +143,90 @@ function Core:Apply(changedKey)
 end
 
 SA_Modules.Register({ key = "Core", module = Core, flat = CORE_SETTINGS, title = "Core" })
+
+local Alerts = {}
+SoundAlerter.Alerts = Alerts
+
+local ALERT_SETTINGS = {
+	"all", "arena", "battleground", "field", "myself", "enemyinrange",
+	"aruaApplied", "auraRemoved", "castStart", "castSuccess", "dSelfDebuff", "dArenaPartner", "dEnemyDebuff", "dEnemyDebuffDown",
+	"battleVoices", "engineAuraSounds", "procVoices", "class", "drinking", "trinketalert", "trinketalerttext",
+	"interrupt", "interruptFocusVoice", "interruptMinCast", "interruptPets", "interruptReadyVoice", "interruptemote",
+	"interruptenemy", "interruptself", "InterruptEnemyText", "InterruptSelfText",
+	"lossOfControlVoice", "lossOfControlDedupe", "lossOfControlDisarm", "lossOfControlFear", "lossOfControlIncapacitate",
+	"lossOfControlInterrupt", "lossOfControlRoot", "lossOfControlSilence", "lossOfControlStun",
+	"chatAreaChannels", "chatauraApplied", "chatauraRemoved", "chatcastStart", "chatdownfriend",
+	"auraRemovedChat", "castStartChat", "ccDownChat", "enemybuffchat", "enemychat", "friendchat", "selfchat",
+	"blindenemy", "blindselffriend", "bubbleenemy", "bubbleenemytext", "fearenemy", "fearselffriend",
+	"hexenemy", "hexselffriend", "polyenemy", "polyselffriend", "sapenemy", "sapfriendtext", "sapselffriend", "sapselftext",
+	"prowlTF", "prowlenemy", "stealthTF", "vanishTF", "vanishenemy",
+}
+
+local ALERT_ROUTE = { "Alerts", "FlagAlerts", "Proximity", "Core" }
+local alertKeySeen, alertTextKeys
+
+local function AddAlertSpellKey(key)
+	if not alertKeySeen then
+		alertKeySeen = {}
+		for i = 1, #ALERT_SETTINGS do alertKeySeen[ALERT_SETTINGS[i]] = true end
+	end
+	if alertKeySeen[key] then return end
+	alertKeySeen[key] = true
+	ALERT_SETTINGS[#ALERT_SETTINGS + 1] = key
+end
+
+local function IsAlertText(path)
+	if not alertTextKeys then
+		alertTextKeys = {}
+		local keys = SA_VoiceModel and SA_VoiceModel.CHAT_TEXT_KEYS or {}
+		for i = 1, #keys do alertTextKeys[keys[i]] = true end
+	end
+	return alertTextKeys[path] == true
+end
+
+local alertOwnerOf = {}
+
+local function AlertOwner(path)
+	local owner = alertOwnerOf[path]
+	if owner then return owner end
+	for i = 1, #ALERT_ROUTE do
+		local entry = SA_Modules.Entry(ALERT_ROUTE[i])
+		if entry and SA_Modules.Owns(entry.module, path) then
+			alertOwnerOf[path] = entry.module
+			return entry.module
+		end
+	end
+	error("SoundAlerter.Alerts:Write - no owner for setting '" .. tostring(path) .. "'", 3)
+end
+
+function Alerts:Initialize()
+end
+
+function Alerts:Apply(path)
+	if path ~= nil and IsAlertText(path) then return end
+	SoundAlerter:OnConfigTableChange(nil, "SoundAlerter")
+end
+
+function Alerts:Write(changes)
+	local counts, shared = {}, false
+	for path in pairs(changes) do
+		local owner = AlertOwner(path)
+		counts[owner] = (counts[owner] or 0) + 1
+	end
+	for path, value in pairs(changes) do
+		local owner = alertOwnerOf[path]
+		if counts[owner] == 1 then owner:SetSetting(path, value) else shared = true end
+	end
+	if not shared then return end
+	SA_Modules.Batch(function()
+		for path, value in pairs(changes) do
+			local owner = alertOwnerOf[path]
+			if counts[owner] > 1 then owner:SetSetting(path, value) end
+		end
+	end)
+end
+
+SA_Modules.Register({ key = "Alerts", module = Alerts, flat = ALERT_SETTINGS, title = "Alerts", start = function() end })
 
 function SoundAlerter:OnProfileCopied(event, db, sourceProfileKey)
 
@@ -223,6 +305,7 @@ function SoundAlerter:OnInitialize()
     for _, v in pairs(self.spellList) do
         for _, spell in pairs(v) do
             if dbDefaults.profile[spell] == nil then dbDefaults.profile[spell] = true end
+            AddAlertSpellKey(spell)
         end
     end
 
@@ -277,6 +360,9 @@ function SoundAlerter:OnInitialize()
 	self:CreateMinimapButton()
 end
 
+local CACHE_SWEEP_EVERY = 30
+local ENEMY_ON_YOU_KEEP = 60
+
 function SoundAlerter:OnEnable()
     self:RegisterEvent("PLAYER_ENTERING_WORLD")
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA")
@@ -313,6 +399,14 @@ function SoundAlerter:OnEnable()
     self:CheckQuickStartSetup()
 
     self:StartAuraSounds()
+    if not self.sweepTimer then self.sweepTimer = self:ScheduleRepeatingTimer("SweepCaches", CACHE_SWEEP_EVERY) end
+end
+
+function SoundAlerter:SweepCaches()
+    local now = GetTime()
+    self:PruneWatchlist(now)
+    self:SweepPartyShare(now)
+    SA_Spacing.Sweep(self.enemyOnYouAt, now, ENEMY_ON_YOU_KEEP)
 end
 
 function SoundAlerter:PlayTrinket(sourceGUID, sourceName)

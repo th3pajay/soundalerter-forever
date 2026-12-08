@@ -30,7 +30,7 @@ function SA_GlobalSight.Lifetime(minutes)
 end
 SA_GlobalSight.BAND_CODE = { Close = "C", Nearby = "N", Medium = "M", Detected = "D", Spotted = "D" }
 
-local string_find, string_sub, string_byte, string_format = string.find, string.sub, string.byte, string.format
+local string_find, string_sub, string_byte, string_char, string_format = string.find, string.sub, string.byte, string.char, string.format
 local math_floor, math_abs, tonumber, type = math.floor, math.abs, tonumber, type
 
 local parts = {}
@@ -85,7 +85,28 @@ function SA_GlobalSight.Cell(value)
     return cell
 end
 
-function SA_GlobalSight.EncodeSight(tag, guid, name, class, level, race, mapID, cx, cy, band, source, t)
+function SA_GlobalSight.Sub(value, cell)
+    if type(value) ~= "number" or value ~= value or type(cell) ~= "number" then return nil end
+    local sub = math_floor(value * 1000) - cell * 10
+    if sub < 0 then return 0 end
+    if sub > 9 then return 9 end
+    return sub
+end
+
+local SUB_A = string_byte("a")
+
+local function SubLetter(sub)
+    if not IsInt(sub, 0, 9) then return nil end
+    return string_char(SUB_A + sub)
+end
+
+local function SubValue(text, index)
+    local byte = string_byte(text, index)
+    if not byte or byte < SUB_A or byte > SUB_A + 9 then return nil end
+    return byte - SUB_A
+end
+
+function SA_GlobalSight.EncodeSight(tag, guid, name, class, level, race, mapID, cx, cy, band, source, t, sx, sy)
     if not IsTag(tag) or not SA_PartyShare.IsGUID(guid) then return nil end
     name = SA_PartyShare.CleanName(name)
     if not name or not CLASSES[class] then return nil end
@@ -96,7 +117,8 @@ function SA_GlobalSight.EncodeSight(tag, guid, name, class, level, race, mapID, 
     if not BANDS[band] or not SOURCES[source] or not IsInt(t, 1, 9999999999) then return nil end
     buffer[1], buffer[2], buffer[3], buffer[4], buffer[5] = VERSION, "G", tag, guid, name
     buffer[6], buffer[7], buffer[8], buffer[9], buffer[10] = class, level, race or "", mapID, cx
-    buffer[11], buffer[12], buffer[13], buffer[14], buffer[15] = cy, band, source, t, ""
+    local fx, fy = SubLetter(sx), SubLetter(sy)
+    buffer[11], buffer[12], buffer[13], buffer[14], buffer[15] = cy, band, source, t, (fx and fy) and (fx .. fy) or ""
     local text = table.concat(buffer, "|", 1, SIGHT_FIELDS)
     if #text > MAX_LENGTH then return nil end
     return text
@@ -132,11 +154,18 @@ function SA_GlobalSight.Decode(text, now, out)
     if not BANDS[band] or not SOURCES[source] then return nil end
     local t = Int(parts[14], 1, 9999999999)
     if not t or not TimeOk(t, now) then return nil end
-    if #parts[15] > 8 or string_find(parts[15], "[^%a]") then return nil end
+    local extra = parts[15]
+    if #extra > 8 or string_find(extra, "[^%a]") then return nil end
     local name = SA_PartyShare.CleanName(parts[5])
     if not name then return nil end
+    local sx, sy
+    if extra ~= "" then
+        sx, sy = SubValue(extra, 1), SubValue(extra, 2)
+        if not sx or not sy then sx, sy = nil, nil end
+    end
     out.kind, out.tag, out.guid, out.name, out.class = "G", parts[3], parts[4], name, class
     out.level, out.race, out.mapID, out.cx, out.cy = level >= 0 and level or nil, race, mapID, cx, cy
+    out.sx, out.sy = sx, sy
     out.band, out.source, out.t = band, source, t
     return out
 end
@@ -170,6 +199,7 @@ function SA_GlobalSight.Merge(store, sight, reporter, now, isSelf)
     local guid = sight.guid
     local record = store.records[guid]
     local moved = true
+    local sx, sy = sight.sx, sight.sy
     if record then
         local mismatch = record.class ~= sight.class or record.name ~= sight.name
         if mismatch and not isSelf then return nil, false end
@@ -178,7 +208,9 @@ function SA_GlobalSight.Merge(store, sight, reporter, now, isSelf)
             record.anchorMapID, record.anchorCx, record.anchorCy = sight.mapID, sight.cx, sight.cy
         end
         local changed = record.mapID ~= sight.mapID or record.cx ~= sight.cx or record.cy ~= sight.cy
-        moved = changed or now - record.lastSeen > store.freshAge
+        if not changed and sx == nil then sx, sy = record.sx, record.sy end
+        local fine = record.sx ~= sx or record.sy ~= sy
+        moved = changed or (fine and not isSelf) or now - record.lastSeen > store.freshAge
         if changed then
             record.prevMapID, record.prevCx, record.prevCy = record.mapID, record.cx, record.cy
         end
@@ -200,6 +232,9 @@ function SA_GlobalSight.Merge(store, sight, reporter, now, isSelf)
     end
     record.name, record.class, record.level, record.race = sight.name, sight.class, sight.level, sight.race
     record.mapID, record.cx, record.cy, record.band, record.source = sight.mapID, sight.cx, sight.cy, sight.band, sight.source
+    record.sx, record.sy = sx, sy
+    record.fx = (sight.cx + (sx and (sx + 0.5) / 10 or 0.5)) / 100
+    record.fy = (sight.cy + (sy and (sy + 0.5) / 10 or 0.5)) / 100
     record.lastSeen, record.reportedAt = now, sight.t
     local reporters, known = record.reporters, false
     for i = 1, record.reporterCount do
@@ -323,6 +358,7 @@ local tag = G.NewTag()
 local store, sentState, bucket
 local active = false
 local held = false
+local precise = false
 local ticker
 local nextSweep, nextPresence = 0, 0
 local decoded, own, best = {}, {}, {}
@@ -347,17 +383,18 @@ local function PlayerCell()
     local ok, position = pcall(C_Map.GetPlayerMapPosition, mapID, "player")
     if not ok or not position then return nil end
     local x, y = position:GetXY()
-    local cx, cy = G.Cell(Plain(x)), G.Cell(Plain(y))
+    x, y = Plain(x), Plain(y)
+    local cx, cy = G.Cell(x), G.Cell(y)
     if not cx or not cy then return nil end
-    return mapID, cx, cy
+    return mapID, cx, cy, G.Sub(x, cx), G.Sub(y, cy)
 end
 
-local tickResolved, tickMap, tickCx, tickCy = false, nil, nil, nil
+local tickResolved, tickMap, tickCx, tickCy, tickSx, tickSy = false, nil, nil, nil, nil, nil
 
 local function TickCell()
     if not tickResolved then
         tickResolved = true
-        tickMap, tickCx, tickCy = PlayerCell()
+        tickMap, tickCx, tickCy, tickSx, tickSy = PlayerCell()
     end
     return tickMap, tickCx, tickCy
 end
@@ -379,6 +416,7 @@ local function Observe(unit, source, now)
     race = Plain(race)
     own.guid, own.name, own.class, own.level, own.race = guid, name, class, level, race
     own.mapID, own.cx, own.cy, own.source, own.t = mapID, cx, cy, source, GetServerTime()
+    own.sx, own.sy = tickSx, tickSy
     local record = store.records[guid]
     own.band = record and record.band or "D"
     G.Merge(store, own, G.SELF, now, true)
@@ -397,7 +435,9 @@ local function SendBest(now, mapID, cx, cy)
     if record then record.band = band end
     local level = best.level
     if type(level) ~= "number" or level < 0 then level = -1 end
-    local text = G.EncodeSight(tag, best.guid, best.name, best.class, level, best.race, mapID, cx, cy, band, best.source, GetServerTime())
+    local sx, sy
+    if precise then sx, sy = tickSx, tickSy end
+    local text = G.EncodeSight(tag, best.guid, best.name, best.class, level, best.race, mapID, cx, cy, band, best.source, GetServerTime(), sx, sy)
     if not text or not Messaging.SendRealm(PREFIX, text, true) then return end
     counters.sent = counters.sent + 1
     local state = sentState[best.guid]
@@ -485,7 +525,11 @@ local function OnMessage(text, sender, _, now)
     counters.merged = counters.merged + 1
     if SoundAlerter:WatchState().active and SoundAlerter:StampWatched(record) then
         counters.watched = counters.watched + 1
-        if record.mapID == TickCell() then SoundAlerter:AlertGlobalWatch(record, sender) end
+        if record.mapID == TickCell() then
+            SoundAlerter:AlertGlobalWatch(record, sender)
+        else
+            SoundAlerter:NoticeGlobalWatch(record, sender)
+        end
     end
     return true
 end
@@ -530,6 +574,7 @@ function SoundAlerter:UpdateGlobalSight()
     recordAge = lifetime
     local wasHeld = held
     held = SA_QuickStart.SightingsHeld(self.db1 and self.db1.global)
+    precise = SA_QuickStart.PreciseSpot(self.db1 and self.db1.global)
     if wasHeld and not held then nextPresence = GetTime() + math.random(5, 15) end
     if profile and profile.globalSightings and Messaging.Supported() then Start() else Stop() end
     if self.UpdateGlobalMap then self:UpdateGlobalMap() end

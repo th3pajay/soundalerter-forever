@@ -151,6 +151,16 @@ local LIST = {
     { id = "profile", group = "Layout and profiles", name = "Switch to the next profile", run = nextProfile, outOfCombat = true },
 }
 
+local consumeAt = #LIST + 1
+for index, action in ipairs(LIST) do
+    if action.id == "prevset" then consumeAt = index + 1 end
+end
+for _, category in ipairs(SA_ConsumableData.CATEGORIES) do
+    local key = category.key
+    table.insert(LIST, consumeAt, { id = "consume" .. key, group = "Trinket Menu", name = "Use " .. category.name:lower(), click = "SA_TrinketConsumable" .. key:sub(1, 1):upper() .. key:sub(2) .. ":LeftButton" })
+    consumeAt = consumeAt + 1
+end
+
 local BY_ID = {}
 
 function Actions.Header(group)

@@ -68,6 +68,15 @@ local function weaponText(settings)
     return pairText(1, settings.weapons[1]) .. "\n" .. pairText(2, settings.weapons[2])
 end
 
+local CONSUMABLE_EDGE = { 0.86, 0.69, 0.38 }
+local PREVIEW_ROW_SIZE = 16
+
+local function consumablesText()
+    return "Click uses the item shown. Right-click switches to the next one you carry, also in combat.\n"
+        .. "Hover a button for its list: what you carry first, with counts, then the rest of that kind greyed. Pick one to show it on the bar; a pick in combat waits until combat ends.\n"
+        .. "Weapon oils, stones and poisons go on your main hand. A kind you carry none of shows a grey 0."
+end
+
 local TrinketPreview = { height = 96 }
 
 function TrinketPreview.build(stage)
@@ -83,6 +92,17 @@ function TrinketPreview.build(stage)
         edge:SetColorTexture(color[1], color[2], color[3], 1)
         state.icons[index] = { edge = edge, icon = icon }
     end
+    state.consumables = {}
+    for index, category in ipairs(SA_ConsumableData.CATEGORIES) do
+        local edge = stage:CreateTexture(nil, "BORDER")
+        local icon = stage:CreateTexture(nil, "ARTWORK")
+        icon:SetTexture(category.icon)
+        icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+        icon:SetPoint("TOPLEFT", edge, "TOPLEFT", 2, -2)
+        icon:SetPoint("BOTTOMRIGHT", edge, "BOTTOMRIGHT", -2, 2)
+        edge:SetColorTexture(CONSUMABLE_EDGE[1], CONSUMABLE_EDGE[2], CONSUMABLE_EDGE[3], 1)
+        state.consumables[index] = { key = category.key, edge = edge, icon = icon }
+    end
     state.caption = stage:CreateFontString(nil, "OVERLAY")
     state.caption:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "")
     state.caption:SetPoint("BOTTOM", stage, "BOTTOM", 0, 0)
@@ -90,15 +110,27 @@ function TrinketPreview.build(stage)
     return state
 end
 
+local BAR_LABELS = { gear = "Gear", consumables = "Consumables", kit = "PvP Kit" }
+
+local function ownBars(settings)
+    local names = {}
+    for _, name in ipairs(SA_TrinketModel.GROUPS) do
+        if SA_TrinketModel.Own(settings.groups, name) then names[#names + 1] = BAR_LABELS[name] end
+    end
+    return names
+end
+
 function TrinketPreview.update(state, settings)
     if not state then return end
-    local size = math.max(14, math.min(26, settings.iconSize * 0.6))
+    local main = SA_TrinketModel.Segments(settings, settings.showGear, settings.showWeapon)
+    local rowShown = settings.consumables and not SA_TrinketModel.Own(settings.groups, "consumables")
+    local size = math.max(14, math.min(rowShown and PREVIEW_ROW_SIZE or 26, settings.iconSize * 0.6))
     local spacing = math.max(2, settings.spacing * 0.6)
-    local offsets, width, height = SA_TrinketModel.Layout(settings.orientation, settings.swapOrder, settings.showSet, settings.showGear, size, spacing, settings.showWeapon)
+    local offsets, width, height = SA_TrinketModel.Layout(settings.orientation, size, spacing, main)
     local keys = { 13, 14, "set", "gear", "weapon" }
-    for index, key in ipairs(keys) do
-        local parts = state.icons[index]
-        local offset = offsets[key]
+    for index = 1, #keys + #state.consumables do
+        local parts = state.icons[index] or state.consumables[index - #keys]
+        local offset = offsets[keys[index] or parts.key]
         parts.edge:ClearAllPoints()
         if offset then
             parts.edge:SetSize(size, size)
@@ -110,7 +142,63 @@ function TrinketPreview.update(state, settings)
             parts.icon:Hide()
         end
     end
-    state.caption:SetText((settings.orientation == "horizontal" and "Horizontal" or "Vertical") .. (settings.showSet and ", set button" or "") .. (settings.showGear and ", gear button" or "") .. (settings.showWeapon and ", weapon button" or ""))
+    local own = ownBars(settings)
+    state.caption:SetText((settings.orientation == "horizontal" and "Horizontal" or "Vertical") .. (settings.showSet and ", set button" or "") .. (settings.showGear and ", gear button" or "") .. (settings.showWeapon and ", weapon button" or "") .. (settings.consumables and ", consumables row" or "") .. (#own > 0 and ("; own bar: " .. table.concat(own, ", ")) or ""))
+end
+
+local KINDS_STEP = 28
+
+local function buildKinds(frame, page)
+    local state = { frame = frame, chips = {}, height = 0 }
+    local Kit = SoundAlerter.Page.Kit
+    for index, category in ipairs(SA_ConsumableData.CATEGORIES) do
+        local key = category.key
+        state.chips[index] = Kit.MakeChip(frame, category.name, function()
+            local kinds = state.settings and state.settings.consumableKinds
+            page:Change("consumableKinds." .. key, not (kinds and kinds[key]))
+        end)
+        state.chips[index].key = key
+    end
+    return state
+end
+
+local function updateKinds(state, settings, width)
+    state.settings = settings
+    local kinds = settings.consumableKinds or {}
+    local bits = 0
+    for index, chip in ipairs(state.chips) do
+        local on = kinds[chip.key] and true or false
+        chip:Set(on)
+        if on then bits = bits + 2 ^ (index - 1) end
+    end
+    local key = width .. "|" .. bits
+    if key == state.key then return state.height end
+    state.key = key
+    state.height = SoundAlerter.Page.Kit.Flow(state.frame, state.chips, width, 6, 0, 0, KINDS_STEP)
+    return state.height
+end
+
+local function ownBar(name)
+    return function(settings) return SA_TrinketModel.Own(settings.groups, name) end
+end
+
+local function barRows(rows, name, group, alwaysSized, requires)
+    local Page = SoundAlerter.Page
+    local prefix = "groups." .. name .. "."
+    local own = ownBar(name)
+    local first = #rows + 1
+    local function sized(row)
+        if alwaysSized then return row end
+        return Page.Visible(own, row)
+    end
+    rows[#rows + 1] = Page.Select(prefix .. "where", "Where", "On the main bar after a divider, or on a bar of its own that you can drag anywhere.", SA_TrinketModel.WHERE, false, group)
+    rows[#rows + 1] = Page.Visible(own, Page.Select(prefix .. "ooc", "Out of combat", "Shown all the time, opened and closed with the main bar (and its diamond), or hidden.", SA_TrinketModel.RULES, false, group))
+    rows[#rows + 1] = Page.Visible(own, Page.Select(prefix .. "ic", "In combat", "The same choice while you are in combat.", SA_TrinketModel.RULES, false, group))
+    rows[#rows + 1] = sized(Page.Select(prefix .. "orientation", "Direction", "Lay this bar's buttons left to right or top to bottom.", SA_TrinketModel.ORIENTATIONS, false, group))
+    rows[#rows + 1] = sized(Page.Range(prefix .. "size", "Icon size", "Size of this bar's buttons.", 20, 64, 1, false, group, " px"))
+    if requires then
+        for index = first, #rows do Page.When(requires, rows[index]) end
+    end
 end
 
 local function gearSummary(settings)
@@ -127,7 +215,8 @@ local function summary(settings)
         settings.locked and "locked" or "unlocked, drag to move",
         "set " .. settings.activeSet,
         gearSummary(settings),
-        settings.showWeapon and "weapon button" or nil)
+        settings.showWeapon and "weapon button" or nil,
+        settings.consumables and "consumables row" or nil)
 end
 
 local function saveAction(index)
@@ -163,13 +252,18 @@ function SoundAlerter:BuildTrinketMenuOptions()
         Page.Toggle("swapOrder", "Bottom trinket first", "Put the bottom trinket slot first on the bar.", false, "Look"),
         Page.Toggle("showSet", "Set button", "A third button in its own colour that equips one of your three saved sets.", false, "Look"),
         Page.Toggle("readyGlow", "Ready glow", "A soft spark runs twice round a trinket when a cooldown longer than 30 seconds ends. Stays off while the bar is faded or collapsed.", false, "Look"),
-        Page.Toggle("cooldownNumbers", "Cooldown numbers", "Seconds left in the corner of each trinket.", false, "Look"),
+        Page.When("showWeapon", Page.Toggle("weaponHue", "Weapon colour", "Tints the weapon swap button red while your DPS weapons are on and green while your Healing weapons are on. Only the weapon button, never the trinkets.", false, "Look")),
+        Page.Toggle("cooldownNumbers", "Cooldown numbers", "Seconds left, large and red in the middle of each trinket.", false, "Look"),
         Page.Range("iconSize", "Icon size", "Size of each button.", 20, 64, 1, false, "Look", " px"),
         Page.Range("spacing", "Spacing", "Gap between the buttons.", 0, 16, 1, true, "Look", " px"),
         Page.Toggle("fade", "Fade when idle", "Fade the bar after a while without the mouse over it.", false, "Look"),
         Page.When("fade", Page.Range("fadeAlpha", "Faded opacity", "How visible the bar stays once faded.", 0, 0.9, 0.05, true, "Look")),
         Page.When("fade", Page.Range("fadeDelay", "Fade after", "Seconds without the mouse before the bar fades.", 1, 15, 0.5, true, "Look", " s")),
         Page.Toggle("collapse", "Collapse to a diamond", "Show a small diamond instead of the bar. Hover the diamond to open the bar, also in combat.", false, "Look"),
+        Page.When("collapse", Page.Toggle("combatOpen", "Open the bar in combat", "The bar unfolds when combat starts and folds back to the diamond after it, once the mouse is off it.", false, "Look")),
+        Page.Toggle("consumables", "Consumables row", "One button per kind of consumable after the bar: healing and mana potions, other potions, elixirs, flasks, food and drink, bandages, weapon oils, stones and poisons, healthstones and mana gems.", false, "Consumables"),
+        Page.When("consumables", Page.Block("How it works", consumablesText, false, "Consumables")),
+        Page.When("consumables", Page.Custom(KINDS_STEP * 3, buildKinds, updateKinds, false, "Kinds")),
         Page.Block("Saved sets", setsText, false, "Sets"),
         saveAction(1),
         saveAction(2),
@@ -183,12 +277,19 @@ function SoundAlerter:BuildTrinketMenuOptions()
         saveWeaponAction(2),
         Page.When("showWeapon", Page.Block("Weapon pairs", weaponText, false, "Weapons")),
     }
+    barRows(rows, "gear", "Gear bar")
+    barRows(rows, "consumables", "Consumables bar")
+    rows[#rows + 1] = Page.Toggle("kitStrip", "Show kit strip", "Each crowd-control item you carry from the PvP Kit catalog, with its count and cooldown, and one lockout for all shared throwables. On the main bar it hangs under it; on a bar of its own you can drag it anywhere.", false, "PvP Kit")
+    barRows(rows, "kit", "PvP Kit", true, "kitStrip")
+    rows[#rows + 1] = Page.Block("Separate bars", function()
+        return "Unlock to drag each bar. Bars snap to each other's edges. A bar on its own needs the diamond, so it stays on the main bar on clients without it."
+    end, true, "Separate bars")
 
     return Page.Module({
         key = "TrinketMenu",
         title = "Trinket Menu",
         icon = ICON,
-        desc = "Your two trinkets with cooldowns, a bag flyout for swapping, three saved sets, a gear set switch and a weapon switch.",
+        desc = "Your two trinkets with cooldowns, a bag flyout for swapping, three saved sets, a gear set switch, a weapon switch and an optional consumables row.",
         blurb = "Experimental. Your trinkets on a small bar: use them, swap them from your bags, switch between three saved sets and between two equipment sets. These swaps wait until combat ends. The optional weapon button swaps at once, also in combat.",
         order = 2.92,
         module = menu,
@@ -198,11 +299,14 @@ function SoundAlerter:BuildTrinketMenuOptions()
         tabs = {
             { key = "menu", label = "Menu", groups = { "General", "Sets" } },
             { key = "gear", label = "Gear & weapons", groups = { "Gear", "Weapons" } },
+            { key = "kit", label = "PvP Kit", groups = { "PvP Kit" } },
+            { key = "consumables", label = "Consumables", groups = { "Consumables", "Kinds" } },
+            { key = "layout", label = "Layout", groups = { "Gear bar", "Consumables bar", "Separate bars" } },
             { key = "look", label = "Look", groups = { "Look" } },
         },
         lock = {
             key = "locked",
-            hint = "Unlocked: drag the bar. Moving waits until combat ends.",
+            hint = "Unlocked: drag the bar and any separate bars; they snap to each other's edges. Moving waits until combat ends.",
             screen = function()
                 local active = menu()
                 return active and active.screen

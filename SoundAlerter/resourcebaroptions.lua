@@ -81,7 +81,7 @@ function ResourcePreview.build(stage)
     local energy, mana = state.energy.track, state.mana.track
     state.rune = stage:CreateTexture(nil, "OVERLAY")
     state.rune:SetTexture(RUNE_P)
-    state.rune:SetVertexColor(PREVIEW_GOLD[1], PREVIEW_GOLD[2], PREVIEW_GOLD[3], 1)
+    state.rune:SetVertexColor(1, 1, 1, 1)
     state.rune:SetSize(14, 14)
     state.rune:SetPoint("LEFT", energy, "RIGHT", 4, 0)
     state.spark = stage:CreateTexture(nil, "OVERLAY")
@@ -195,7 +195,7 @@ function SoundAlerter:BuildResourceBarOptions()
         },
         rows = {
             Page.Select("barTexture", "Bar texture", "One texture for every resource bar: health, mana, energy and rage.", textureOptions(), false, "Look"),
-            Page.Select("barTextureQuality", "Texture quality", "Low animates 15 times a second and drops the farthest layer. Normal is the full animation. High adds a fourth layer to Fire and Leaves. Only animated textures are affected.", TEXTURE_QUALITIES, false, "Look"),
+            Page.Select("barTextureQuality", "Texture quality", "Low animates 15 times a second and drops the farthest layer. Normal is the full animation. High adds a fourth layer to Fire, Leaves, Blood and Snow. Only animated textures are affected.", TEXTURE_QUALITIES, false, "Look"),
             Page.Toggle("energyEnabled", "Show energy bar", "For rogues and druids in Cat Form.", false, "Energy"),
             Page.Toggle("rageEnabled", "Show rage bar", "Display rage bar (for Warriors, Druids in Bear Form). Out of Bear Form the bar reads empty, and rage starts fresh when you shift back.", false, "Rage"),
             Page.When("rageEnabled", Page.Toggle("rageFade", "Fade rage bar when empty", "Fade the rage bar out of view while you have no rage, and while a druid is out of Bear Form. Works while the bars are locked; unlock to see and move it.", false, "Rage")),
@@ -216,7 +216,7 @@ function SoundAlerter:BuildResourceBarOptions()
             Page.When("comboEnabled", Page.Action("Preview loss", "Run 0 to 5 combo points on the live bar, then lose them as if the target died.", function() if bars() then bars():PreviewCelebration("lost") end end, false, "Combo animation")),
             Page.When("energyEnabled", Page.Color("energyColor", "Colour", "Colour of the energy bar.", false, "Energy")),
             Page.When("energyEnabled", Page.Range("energyScale", "Scale", "How big the energy bar is.", 0.5, 2, 0.05, false, "Energy", "x")),
-            Page.Visible(function() return poisedClass() end, Page.When("energyEnabled", Page.Toggle("poisedGlow", "Poised marker", "A gold rune P lights beside the energy bar when you are out of combat, in Cat Form or on a rogue, and your energy is full, so you know your Poised opener is ready. It pulls away the moment combat starts, you leave Cat Form or you spend energy. Its animation follows the combo point animation quality. Rogues from level 18, druids from level 32.", false, "Poised rune"))),
+            Page.Visible(function() return poisedClass() end, Page.When("energyEnabled", Page.Toggle("poisedGlow", "Poised marker", "A gold seal with a P fills up beside the energy bar the moment your energy is full while you are out of combat, in Cat Form or on a rogue, so you know your Poised opener is ready. It empties the moment you spend energy and fades out when combat starts or you leave Cat Form. Its animation follows the combo point animation quality. Rogues from level 18, druids from level 32.", false, "Poised rune"))),
             Page.When("rageEnabled", Page.Color("rageColor", "Colour", "Colour of the rage bar.", false, "Rage")),
             Page.When("rageEnabled", Page.Range("rageScale", "Scale", "How big the rage bar is.", 0.5, 2, 0.05, false, "Rage", "x")),
             Page.When("healthEnabled", Page.Color("healthColor", "Colour", "Colour of the health bar.", false, "Health")),

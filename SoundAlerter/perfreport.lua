@@ -86,6 +86,13 @@ function Report.MeterLine(meter, store)
     return "Damage Meter: " .. table.concat(parts, "; ")
 end
 
+function Report.KitLine(kit)
+    local stats = kit and kit.stats
+    if not stats or (stats.bagReads == 0 and stats.cooldownEvents == 0 and stats.tooltips == 0) then return nil end
+    return string.format("PvP Kit: %d bag reads, %.2f ms each, slowest %.2f ms; %d cooldown refreshes, %d reads, %d redrawn; %d item tooltips checked, %d lines added",
+        stats.bagReads, stats.bagReads > 0 and stats.bagMs / stats.bagReads or 0, stats.bagMax, stats.cooldownEvents, stats.cooldownReads, stats.cooldownSets, stats.tooltips, stats.tooltipLines)
+end
+
 function SoundAlerter:PerfReport()
     local kb = memory()
     local lines = {}
@@ -105,6 +112,8 @@ function SoundAlerter:PerfReport()
     local char = not InCombatLockdown() and self.db1 and self.db1.char
     local meter = Report.MeterLine(self.DamageMeter, char and char.damageMeter)
     if meter then lines[#lines + 1] = meter end
+    local kit = Report.KitLine(self.PvPKit)
+    if kit then lines[#lines + 1] = kit end
     self:Print("|cffFFD700=== SoundAlerter performance ===|r")
     for _, text in ipairs(lines) do self:Print("  " .. text) end
     local global = self.db1 and self.db1.global

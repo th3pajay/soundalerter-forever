@@ -215,10 +215,9 @@ function Wizard:Toggle(row, value)
     local current = profile()
     if not current then return end
     if row.source == "zone" then
-        current[row.key] = value
+        SoundAlerter.Alerts:Write({ [row.key] = value })
     elseif row.source == "heard" then
-        QuickStart.SetHeard(current, row.key, value)
-        SoundAlerter:InvalidateTrackedAuraIDs()
+        SoundAlerter.Alerts:Write(QuickStart.SetHeard(row.key, value))
     else
         writeItem(row.item, current, value)
     end
@@ -226,16 +225,16 @@ function Wizard:Toggle(row, value)
 end
 
 function Wizard:Preset(key)
-    local current = profile()
-    if current and QuickStart.ApplyPreset(current, key) then self:Render() end
+    local changes = profile() and QuickStart.ApplyPreset(key)
+    if not changes then return end
+    SoundAlerter.Alerts:Write(changes)
+    self:Render()
 end
 
 function Wizard:Scope(value)
-    local current = profile()
-    if current then
-        QuickStart.SetScope(current, value)
-        self:Render()
-    end
+    if not profile() then return end
+    SoundAlerter.Alerts:Write(QuickStart.SetScope(value))
+    self:Render()
 end
 
 function Wizard:Move(delta)
@@ -520,6 +519,16 @@ local function DropPill(kind)
     end
 end
 
+function SoundAlerter:AnswerSpotConsent(keep)
+    local global, current = self.db1 and self.db1.global, profile()
+    if not global or not current or not QuickStart.AnswerSpot(global) then return false end
+    if not keep then self.Core:SetSetting("globalSightings", false) end
+    DropPill("spot")
+    self:UpdateGlobalSight()
+    if not keep then self:Print(QuickStart.CONSENT_OFF) end
+    return true
+end
+
 function SoundAlerter:AnswerSightingsConsent(keep)
     local global, current = self.db1 and self.db1.global, profile()
     if not global or not current or not QuickStart.AnswerSightings(global) then return false end
@@ -623,6 +632,11 @@ local SIGHTINGS_PILL = {
     answer = function(keep) SoundAlerter:AnswerSightingsConsent(keep) end,
 }
 
+local SPOT_PILL = {
+    kind = "spot", title = QuickStart.SPOT_TITLE, text = QuickStart.SPOT_TEXT, keep = "Keep", off = "Turn off", closeKeeps = true,
+    answer = function(keep) SoundAlerter:AnswerSpotConsent(keep) end,
+}
+
 local VIEW_PILL = {
     kind = "view", title = QuickStart.VIEW_TITLE, text = QuickStart.VIEW_TEXT, keep = "Use it", off = "Not now", closeKeeps = false,
     answer = function(use) SoundAlerter:SetCooldownViewUse(use) end,
@@ -646,6 +660,12 @@ function SoundAlerter:ShowSightingsConsent()
     local global = self.db1 and self.db1.global
     if pill or not QuickStart.SightingsHeld(global) then return end
     OpenPill(SIGHTINGS_PILL)
+end
+
+function SoundAlerter:ShowSpotConsent()
+    local global = self.db1 and self.db1.global
+    if pill or not global or global.sightingsSpot ~= "pending" then return end
+    OpenPill(SPOT_PILL)
 end
 
 function SoundAlerter:SetCooldownViewUse(use)
@@ -685,7 +705,13 @@ function SoundAlerter:CheckQuickStartSetup()
     elseif consent == "keep" then
         self:UpdateGlobalSight()
     end
-    if consent ~= "ask" and WantsCooldownView(self) then
+    local spot = consent == nil and QuickStart.SightingsSpotDue(global, current, supported) or nil
+    if spot == "ask" then
+        self:ScheduleTimer("ShowSpotConsent", FIRST_RUN_DELAY)
+    elseif spot == "keep" then
+        self:UpdateGlobalSight()
+    end
+    if consent ~= "ask" and spot ~= "ask" and WantsCooldownView(self) then
         self:ScheduleTimer("ShowCooldownViewConsent", FIRST_RUN_DELAY)
     end
     local notice = QuickStart.SightingsNoticeDue(global, current, supported)

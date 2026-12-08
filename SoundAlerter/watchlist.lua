@@ -143,9 +143,11 @@ local Normalize, Match = SA_Watchlist.Normalize, SA_Watchlist.Match
 local type, next, wipe = type, next, wipe or function(t) for k in pairs(t) do t[k] = nil end return t end
 
 local WATCH_SPACING = 60
+local NOTICE_SPACING = 300
 local MATCH_LIMIT = 400
 local KEY_LIMIT = 512
 local watchAlertAt = {}
+local noticeAt, noticeZone = {}, {}
 local hush, HushActive = SA_Hush.shared, SA_Hush.Active
 local cache = { namesText = nil, guildsText = nil, names = {}, guilds = {} }
 local state = { version = 0, active = false }
@@ -335,6 +337,22 @@ function SoundAlerter:AlertGlobalWatch(record, sender)
     return true
 end
 
+function SoundAlerter:NoticeGlobalWatch(record, sender)
+    local guid = record.guid
+    if not guid then return false end
+    local now = GetTime()
+    if hush.count > 0 and HushActive(hush, guid, now) then return false end
+    local last = noticeAt[guid]
+    if last and noticeZone[guid] == record.mapID and now - last < NOTICE_SPACING then return false end
+    noticeAt[guid], noticeZone[guid] = now, record.mapID
+    local info = record.mapID and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(record.mapID)
+    local zone = info and info.name ~= "" and info.name or "another zone"
+    local spotter = type(sender) == "string" and sender:match("^[^-]*") or nil
+    if spotter == "" then spotter = nil end
+    self:Print(string.format("|cffFF7D0AWatchlist:|r %s reported in %s%s", tostring(record.name or "A watched player"), zone, spotter and (" (spotted by " .. spotter .. ")") or ""))
+    return true
+end
+
 function SoundAlerter:CheckWatchlist(unit)
     local profile = self.db1.profile
     local names, guilds = Sets(profile)
@@ -364,6 +382,11 @@ function SoundAlerter:PruneWatchlist(now)
     for guid, timestamp in pairs(watchAlertAt) do
         if now - timestamp > WATCH_SPACING * 2 then
             watchAlertAt[guid] = nil
+        end
+    end
+    for guid, timestamp in pairs(noticeAt) do
+        if now - timestamp > NOTICE_SPACING then
+            noticeAt[guid], noticeZone[guid] = nil, nil
         end
     end
     if matchCount > MATCH_LIMIT then

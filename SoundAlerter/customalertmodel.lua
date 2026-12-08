@@ -303,12 +303,6 @@ function Model.Points(check, comboMax)
     return "Linear", points
 end
 
-function Model.Signature(kind, points)
-    local parts = { kind }
-    for index, point in ipairs(points) do parts[index + 1] = string.format("%.6f:%.4f", point[1], point[2]) end
-    return table.concat(parts, "|")
-end
-
 function Model.Evaluate(kind, points, x)
     local count = #points
     if count == 0 then return 0 end

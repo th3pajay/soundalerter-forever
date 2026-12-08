@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.4.05
+
+## PvP in sight
+
+### New
+
+PvP Kit
+- New PvP Kit page in Tools: every Forever item that stuns, roots, sleeps, fears, silences or charms another player, read from the game's own data, with its duration, radius, cooldown, the Engineering rank you need to use it and its diminishing returns. Click a column header to sort by it: once ascending, again descending, a third time back to the default order. Filters keep one effect, items anyone can use, items that work on players, items with a known source, items with a farm map or items in your bags.
+- Pick an item for its card: what it does, its cooldown, whether you can use it and how to get it, with how sure that source is. 31 throwables share one 60 second cooldown, so glue and then a grenade never works, and nets and glue have no diminishing returns, so they chain freely. The Rules tab lists both.
+- Items that drop from mobs, or whose schematic does, get a farm map: the zone with numbered rings where the mobs roughly are, each mob's level and drop chance, and a Set waypoint button that places the game's own waypoint there. Nothing touches your map until you click it. The spots are rough estimates, and dungeon drops mark the entrance.
+- These items' game tooltips get the shared cooldown, the diminishing returns and the source, wherever you see them. Switch the lines on with Tooltip lines on the Catalog tab; they are off by default.
+- My kit lists what you carry. The PvP Kit page has no on/off switch: the catalog, cards, rules and maps are always there, and each live part has its own switch, all off by default. Remind me to restock names any throwable at or under your number in chat when you queue for a battleground. The kit strip belongs to the Trinket Menu: Show kit strip on its PvP Kit tab shows each carried item with its count and cooldown, with one lockout for all shared throwables, under the bar or on a bar of its own.
+
+![PvP Kit: the catalog sorted by duration with nets and glue marked as having no diminishing returns, beside the Large Rope Net card with its two drop sources, a Westfall farm map with numbered rings and the Set waypoint button](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/pvp-kit.png)
+
+Watchlist
+- When Global sightings reports a player on your watchlist in another zone, chat now says who, which zone and who spotted them. There is still no voice or toast for those. It says it again when they change zone, and at most every 5 minutes while they stay put. Reports in your own zone still give the voice and the WATCHED toast.
+
+Global sightings
+- Sightings now carry the spot ten times finer: a tenth of a map square instead of a whole one, a few yards instead of about 40 in a typical zone. World map and minimap markers, waypoints, tooltips and the report and copy lines use the finer spot and show coordinates with one decimal, like 42.4, 67.7. The spot is still where the person who saw the enemy stood, so a far-away sighting is only as close as its distance band. Older versions still read the new sightings, at the whole square as before, and sightings from them show at the middle of the square, unless a newer version already placed that enemy more finely in the same square, so the marker does not jump back and forth.
+- This shares your own spot to within a few yards instead of a rough map square, so you are asked again: a note under the minimap offers Keep or Turn off. Until you answer, only the whole square is sent. Closing the note counts as Keep, as before. New installs see the new wording in their first question and are not asked twice. The Global sightings description in the options says the same.
+
+![Global sightings: a marker at the middle of a whole map square before, a marker inside its tenth of the square now with coordinates to one decimal, and the Keep or Turn off note](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/sightings-tenths.png)
+
+Trinket Menu
+- Trinkets with charges show how many are left on a small tab in the corner of their icon, in the bar and in the flyout: Minor and Major Recombobulator, Goblin Mortar, EZ-Thro Bronze Mortar, Emergency Field Cloak and the field transporters. The tab turns gold at 2 left and red on the last one, with a ! when the trinket disappears after it. A trinket that stays with none left shows a grey 0 and a dimmed icon.
+- Cooldown numbers on the Trinket Menu are now large and red in the middle of each icon, half the icon's size, on a small dark plate, so they read at a glance. They no longer turn gold and red as they count down, and the corner is left to the charge tab.
+- Open the bar in combat: a new choice under Collapse to a diamond. The bar unfolds when combat starts and folds back to the diamond after it, once the mouse is off it. Off by default.
+- Consumables row: a new Consumables tab adds one button per kind of consumable after the bar, off by default: healing potions, mana potions, other potions, elixirs, flasks, food and drink, bandages, weapon oils, stones and poisons, and healthstones and mana gems. Click uses the item shown, with its count and cooldown. Right-click switches to the next one of that kind you carry, also in combat. Hover a button for its list: what you carry first, then the rest of that kind greyed; pick one to show it on the bar, and a pick made in combat waits until combat ends. Weapon oils, stones and poisons go on your main hand. Each button has its own key binding.
+- Separate bars: the gear buttons, the consumables row and the PvP Kit strip can each stay on the main bar or move to a bar of their own, set on a new Layout tab and, for the kit, a new PvP Kit tab after Gear & weapons. Each bar of its own has its own direction and icon size, and two lists, out of combat and in combat: shown, with the main bar, or hidden. With the main bar means it opens and closes with the bar, also from the diamond, and hovering it keeps the bar open. Unlock to drag them; bars snap to each other's edges. Everything stays on one bar by default, and the PvP Kit strip still hangs under it.
+- A thin divider now sits between every group on the bar: trinkets, the set and gear buttons, and the consumables.
+- Pick which kinds of consumables get a button on the Consumables tab.
+- New Weapon colour option on the Look tab: the weapon swap button gets a red tint while your DPS weapons are on and a green tint while your Healing weapons are on. Only the weapon button is tinted, never the trinkets. Off by default.
+
+![Trinket Menu: one bar with dividers between trinkets, gear and consumables, charge tabs in white, gold, red and grey, big red cooldowns, the consumables flyout, and gear and consumables moved to bars of their own](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/trinket-menu.png)
+
+Bar textures
+- New Blood texture for resource bars and casting bars: a dark blood wash with two layers of bubbles rising through it at different speeds, and a slow double heartbeat that darkens and brightens the blood. On High, bubbles also pop at the top edge. On Low the blood stays and only the smaller bubbles go.
+- New Snow texture for resource bars and casting bars: soft snow falling at three depths, the near flakes bigger and faster, drifting sideways with the same gusts as Leaves. On High a few glints twinkle in the snow. Like Fire and Leaves, both show on horizontal bars only, and they keep moving at the same pace at any frame rate and through lag.
+
+### Fixed
+
+Memory
+- Long play sessions no longer slowly build up memory. Since 0.3.24 three small lists were never cleared: the watchlist's record of enemies already checked, the party sharing record of what was sent and received, and the record of enemies that targeted you. Each kept an entry for every enemy you met until you logged out. They are cleaned every 30 seconds again.
+
+Buff reminders
+- A reminder line now only fades in and fades out, and otherwise stays still. The pop when it appeared and the nudge every 10 seconds are gone. The name and its spell icon also no longer shift each second while the last minute counts down.
+- After a fight, a reminder no longer flashes on for a buff you still have, like Thorns. Right after combat the game can still hide which spell an aura is, and that was read as the buff missing; now the check waits and tries again 2 seconds later. Lines that were showing before the fight also wait for the fresh check instead of flashing back first.
+
+Dungeon debrief
+- The top spells ring on the You tab is now coloured, one colour per spell matching the legend. Before, it stayed grey on Forever.
+- On the Party tab, gold now marks the top value in each column. Before, each player's role column was gold, so every damage dealer's damage looked like a best.
+
+Quick Start
+- Choices in the Quick Start window now take effect at once. The zone switches, the target and focus or all enemies choice, the style cards and the alert types you hear used to wait for your next zone change or reload before the game-played voices and the procs voice followed them.
+
+Resource bars
+- The Poised rune now appears the moment your energy is full, instead of up to 3 seconds later. It is redrawn as a bold gold seal, a dark disc in a gold ring with an outlined P, sharp at its small size, and it fills up from the bottom in gold as the bar tops off. On Low it appears at once without the fill. It fades out when combat starts, and empties again the moment you spend energy.
+- The health, mana, energy and rage bars now glide to each new value instead of jumping. Energy updates about ten times a second, so its fill used to step along in small jerks. Each update now only moves the fill and no longer resets the bar's scale and colour, so updates cost less.
+
 ## 0.4.04
 
 ## Cross the line

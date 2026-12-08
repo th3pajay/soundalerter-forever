@@ -21,11 +21,9 @@ local TICK_FILE = "defensetick.mp3"
 local BUFF_CYAN = { 0.37, 0.85, 0.91 }
 local BUFF_SIZE = 20
 local BUFF_Y = 60
-local BUFF_NUDGE = 1.15
-local BUFF_NUDGE_EVERY = 10
-local BUFF_NUDGE_TIME = 0.2
-local BUFF_GONE = 0.25
+local BUFF_FADE = 0.25
 local BUFF_SETTLE = 0.25
+local BUFF_RETRY = 2
 local BUFF_DEMO = 4
 local BUFF_CHIME_GAP = 1
 local BUFF_PARTY = "%s: %d"
@@ -217,7 +215,7 @@ function Lanes.Lane(holder, color, withIcon)
         icon:Hide()
     end
     frame:Hide()
-    return { frame = frame, text = text, icon = icon, shift = 0 }
+    return { frame = frame, text = text, icon = icon }
 end
 
 function Lanes.IconSize(size)
@@ -232,7 +230,7 @@ function Lanes.Style(lanes, size)
         lane.frame:SetSize(size * 9, size * 1.4)
         if lane.icon then
             lane.icon:SetSize(iconSize, iconSize)
-            lane.iconShift = (iconSize + ICON_GAP) / 2
+            lane.iconSpan = iconSize + ICON_GAP
         end
     end
     return size * POP_ROW
@@ -240,16 +238,21 @@ end
 
 function Lanes.ShowIcon(lane, texture)
     local icon = lane.icon
-    if not icon then return end
+    if not icon then return false end
     if texture and lane.iconTexture ~= texture then icon:SetTexture(texture) end
+    local changed = (lane.iconTexture ~= nil) ~= (texture ~= nil)
     lane.iconTexture = texture
     icon:SetShown(texture ~= nil)
-    local shift = texture and lane.iconShift or 0
-    if lane.shift ~= shift then
-        lane.shift = shift
-        lane.text:ClearAllPoints()
-        lane.text:SetPoint("CENTER", lane.frame, "CENTER", shift, 0)
-    end
+    return changed
+end
+
+function Lanes.Pin(lane)
+    local span = lane.iconTexture and lane.iconSpan or 0
+    local x = math_floor((span - lane.text:GetUnboundedStringWidth()) / 2 + 0.5)
+    if lane.pin == x then return end
+    lane.pin = x
+    lane.text:ClearAllPoints()
+    lane.text:SetPoint("LEFT", lane.frame, "CENTER", x, 0)
 end
 
 function Lanes.Place(lanes, holder, step, rows)
@@ -405,7 +408,9 @@ local function ScanLoop(read, unit, index, have, expires, durations, names)
         local data = read(unit, slot, "HELPFUL")
         if data == nil then return true end
         if issecretvalue(data) then return false end
-        local position = index[Plain(data.spellId) or 0]
+        local spellId = data.spellId
+        if issecretvalue(spellId) then return false end
+        local position = index[spellId or 0]
         if position then
             have[position] = true
             if expires then
@@ -464,24 +469,21 @@ local function onBuffEvent(_, event)
 end
 
 local function buffGroups(lane)
-    local frame, text = lane.frame, lane.text
+    local frame = lane.frame
     local fresh = frame:CreateAnimationGroup()
-    Lanes.Pop(fresh, text, POP_FRESH, POP_IN, 1)
-    local nudge = frame:CreateAnimationGroup()
-    local wait = nudge:CreateAnimation("Animation")
-    wait:SetOrder(1)
-    wait:SetDuration(BUFF_NUDGE_EVERY)
-    Lanes.Pop(nudge, text, BUFF_NUDGE, BUFF_NUDGE_TIME, 2)
-    nudge:SetLooping("REPEAT")
+    local rise = fresh:CreateAnimation("Alpha")
+    rise:SetFromAlpha(0)
+    rise:SetToAlpha(1)
+    rise:SetDuration(BUFF_FADE)
+    rise:SetOrder(1)
     local gone = frame:CreateAnimationGroup()
     local fade = gone:CreateAnimation("Alpha")
     fade:SetFromAlpha(1)
     fade:SetToAlpha(0)
-    fade:SetDuration(BUFF_GONE)
+    fade:SetDuration(BUFF_FADE)
     fade:SetOrder(1)
-    fresh:SetScript("OnFinished", function() nudge:Play() end)
     gone:SetScript("OnFinished", function() frame:Hide() end)
-    lane.fresh, lane.nudge, lane.gone = fresh, nudge, gone
+    lane.fresh, lane.gone = fresh, gone
 end
 
 function Buff:Attach(owner)
@@ -512,9 +514,9 @@ function Buff:Style()
     self:Place()
     local shown = self.state and self.state.shown
     for index, lane in ipairs(self.lanes) do
-        lane.shift = nil
+        lane.pin = nil
         local def = lane.active and shown and shown[index]
-        self:Icon(lane, def or nil)
+        self:Icon(lane, def or nil, true)
     end
 end
 
@@ -531,9 +533,9 @@ function Buff:Texture(def)
     return texture or nil
 end
 
-function Buff:Icon(lane, def)
+function Buff:Icon(lane, def, force)
     local texture = def and self.db.buffIcon == true and self:Texture(def) or nil
-    Lanes.ShowIcon(lane, texture)
+    if Lanes.ShowIcon(lane, texture) or force then Lanes.Pin(lane) end
 end
 
 function Buff:Place()
@@ -657,6 +659,7 @@ function Buff:Read(defs, now)
         state.kinds[index], state.counts[index], state.ends[index] = kind, count, expiration
         wake = Model.NextWake(now, expiration, long and warn, Model.BUFF_WARN, wake)
     end
+    if not readable and not (wake and wake <= now + BUFF_RETRY) then wake = now + BUFF_RETRY end
     return wake
 end
 
@@ -677,9 +680,10 @@ end
 
 function Buff:Text(lane, def, kind, count, ends, now)
     local left = kind == "expiring" and ends and math_floor(ends - now + 0.5) or nil
-    if lane.kind == kind and lane.count == count and lane.left == left then return end
-    lane.kind, lane.count, lane.left = kind, count, left
     local name = self:Name(def)
+    if lane.kind == kind and lane.count == count and lane.left == left and lane.name == name then return end
+    local repin = lane.kind ~= kind or lane.name ~= name
+    lane.kind, lane.count, lane.left, lane.name = kind, count, left, name
     if left then
         lane.text:SetFormattedText(BUFF_CLOCK, name, math_floor(left / 60), left % 60)
     elseif kind == "party" or count > 1 then
@@ -687,6 +691,7 @@ function Buff:Text(lane, def, kind, count, ends, now)
     else
         lane.text:SetText(name)
     end
+    if repin then Lanes.Pin(lane) end
 end
 
 function Buff:Show(defs, now)
@@ -703,9 +708,8 @@ function Buff:Show(defs, now)
         local lane, kind = lanes[index], kinds[index]
         if kind then
             if not lane.active then
-                lane.active, lane.kind, lane.count, lane.left = true, nil, nil, nil
+                lane.active, lane.kind, lane.count, lane.left, lane.name = true, nil, nil, nil, nil
                 lane.gone:Stop()
-                lane.nudge:Stop()
                 lane.fresh:Stop()
                 lane.frame:Show()
                 lane.fresh:Play()
@@ -717,7 +721,6 @@ function Buff:Show(defs, now)
         elseif lane.active then
             lane.active, lane.kind = false, nil
             lane.fresh:Stop()
-            lane.nudge:Stop()
             lane.gone:Play()
             moved = true
         end
@@ -804,6 +807,7 @@ function Buff:Check()
     end
     for index = #defs + 1, Model.BUFF_LANES do state.kinds[index] = nil end
     self:Show(defs, now)
+    if state.reshow and self.lanes then self:Reshow() end
     self:Schedule(wake, now)
 end
 
@@ -811,25 +815,30 @@ function Buff:Combat(on)
     local state = self.state
     state.combat = on
     local holder = self.holder
+    state.reshow = not on and holder ~= nil
     if on then
         self:StopTimers()
         if holder then holder:Hide() end
         return
     end
-    if holder then
-        holder:Show()
-        local lanes = self.lanes
-        for index = 1, #lanes do
-            local lane = lanes[index]
-            if lane.active then
-                lane.nudge:Stop()
-                lane.fresh:Stop()
-                lane.fresh:Play()
-            end
-        end
-    end
     self:MarkParty()
     self:Request()
+end
+
+function Buff:Reshow()
+    self.state.reshow = false
+    local lanes = self.lanes
+    for index = 1, #lanes do
+        local lane = lanes[index]
+        if lane.active then
+            lane.fresh:Stop()
+            lane.fresh:Play()
+        else
+            lane.gone:Stop()
+            lane.frame:Hide()
+        end
+    end
+    self.holder:Show()
 end
 
 function Buff:Clear()
@@ -838,7 +847,6 @@ function Buff:Clear()
     for index = 1, #lanes do
         local lane = lanes[index]
         lane.fresh:Stop()
-        lane.nudge:Stop()
         lane.gone:Stop()
         lane.frame:Hide()
         lane.active, lane.kind = false, nil

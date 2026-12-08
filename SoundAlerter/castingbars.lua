@@ -1,5 +1,6 @@
 
 local CastingBars = {}
+local Lifecycle = SA_CastLifecycle
 local UnitCastingInfo, UnitChannelInfo = SA_COMPAT.UnitCastingInfo, SA_COMPAT.UnitChannelInfo
 local GetTime = GetTime
 local ipairs = ipairs
@@ -20,11 +21,6 @@ local TOTAL_FORMATS = { milliseconds = "/ %06.3f", centiseconds = "/ %05.2f" }
 local FRAME_PAD_X = 20
 local FRAME_PAD_Y = 30
 
-local FINISH_NEAR_END = 0.2
-local SECRET_CHECK = 0.2
-local WARN_TIME = 0.7
-local WARN_MIN_DURATION = 1
-local CHANNEL_PULSES = 3
 local REST_BORDER = { 0.5, 0.5, 0.5 }
 local LOCK_ICON = "Interface\\LFGFrame\\UI-LFG-ICON-LOCK"
 local LOCK_MAX = 16
@@ -50,8 +46,8 @@ local function HideTip(frame)
 end
 
 local FINISH_STYLES = {
-	success = { duration = 0.52, hold = 0.58, r = 0.2, g = 0.9, b = 0.2 },
-	interrupt = { duration = 0.74, hold = 0.7, r = 1, g = 0.2, b = 0.2 },
+	success = { r = 0.2, g = 0.9, b = 0.2 },
+	interrupt = { r = 1, g = 0.2, b = 0.2 },
 }
 
 local UNIT_ORDER = { "player", "target", "focus" }
@@ -171,18 +167,12 @@ function CastingBars:CreateCastBar(unit, config)
 		lock = lock,
 		textRegions = { bar = bar, spell = spellText, time = timeText, total = totalText, lock = lock },
 		textSpec = {},
-		casting = false,
-		channeling = false,
-		startTime = 0,
-		endTime = 0,
-		duration = 1,
 		spellName = "",
 		extent = BAR_WIDTH,
 		lastFill = nil,
 		lastTick = nil,
-		bounceActive = false,
-		bounceStart = 0,
 	}
+	Lifecycle.Reset(b)
 
 	self.bars[unit] = b
 	self.barList[#self.barList + 1] = b
@@ -508,21 +498,6 @@ function CastingBars:OnEvent(event, unit)
 	C_Timer.After(0, run)
 end
 
-function CastingBars:SetTimes(b, startTime, endTime)
-	local startSec = (startTime or 0) / 1000
-	local endSec = (endTime or 0) / 1000
-
-	local now = GetTime()
-	if startSec <= 0 then startSec = now end
-	if endSec <= startSec then endSec = now + 1 end
-
-	b.startTime = startSec
-	b.endTime = endSec
-	b.duration = endSec - startSec
-
-	return now
-end
-
 function CastingBars:UpdateLatency(b)
 	local latency = b.latency
 
@@ -695,9 +670,42 @@ function CastingBars:ShowLock(b, notInterruptible)
 	end
 end
 
+function CastingBars:ResetDraw(b)
+	b.lastTick = nil
+	b.lastDraw = nil
+	b.borderLit = nil
+end
+
+function CastingBars:PaintFill(b, fill)
+	b.lastFill = fill
+	b.bar:SetValue(fill)
+end
+
+function CastingBars:PaintStart(b, channeling, spellName, texture)
+	b.spellName = spellName
+	b.frame:SetAlpha(1)
+	if channeling then
+		b.bar:SetStatusBarColor(0.7, 0.3, 1.0, 1)
+	else
+		b.bar:SetStatusBarColor(0.2, 0.5, 1.0, 1)
+	end
+	b.spellText:SetText(spellName)
+	if self.db.showSpellIcon and texture then
+		pcall(b.icon.SetTexture, b.icon, texture)
+		b.icon:Show()
+	else
+		b.icon:Hide()
+	end
+end
+
+function CastingBars:Reveal(b, spellID, fresh, notInterruptible)
+	b.frame:Show()
+	self:SetTip(b, spellID)
+	self:StartFx(b, fresh, notInterruptible)
+	self:Attach()
+end
+
 function CastingBars:StartFx(b, fresh, notInterruptible)
-	b.warned = false
-	b.pulses = 0
 	self:ShowLock(b, notInterruptible)
 	if plainFlag(notInterruptible) == true then
 		self:Fx("Lock", b)
@@ -708,43 +716,17 @@ function CastingBars:StartFx(b, fresh, notInterruptible)
 	self:Fx("Begin", b)
 end
 
-function CastingBars:BeginSecretCast(b, unit, channeling, spellName, texture, notInterruptible, fresh, spellID)
+function CastingBars:BeginSecretCast(b, unit, channeling, spellName, texture, notInterruptible, spellID)
 	local duration = self:ApplySecretTimer(b, unit, channeling)
 	if not duration then return end
 
 	self:Fx("Rest", b)
-	b.casting = not channeling
-	b.channeling = channeling
-	b.secretTimer = true
-	b.lastCheck = GetTime()
-	b.missed = nil
-	b.spellName = spellName
-	b.finishing = nil
-	b.bounceActive = false
-	b.lastTick = nil
-	b.frame:SetAlpha(1)
-
-	if channeling then
-		b.bar:SetStatusBarColor(0.7, 0.3, 1.0, 1)
-	else
-		b.bar:SetStatusBarColor(0.2, 0.5, 1.0, 1)
-	end
-
-	b.spellText:SetText(spellName)
+	local fresh = Lifecycle.Start(b, channeling, GetTime())
+	self:ResetDraw(b)
+	self:PaintStart(b, channeling, spellName, texture)
 	self:StartTimeBinding(b, duration)
 	self:ShowTotal(b, self:SecretTotal(duration))
-
-	if self.db.showSpellIcon and texture then
-		pcall(b.icon.SetTexture, b.icon, texture)
-		b.icon:Show()
-	else
-		b.icon:Hide()
-	end
-
-	b.frame:Show()
-	self:SetTip(b, spellID)
-	self:StartFx(b, fresh, notInterruptible)
-	self:Attach()
+	self:Reveal(b, spellID, fresh, notInterruptible)
 end
 
 function CastingBars:BeginCast(unit, channeling)
@@ -759,95 +741,53 @@ function CastingBars:BeginCast(unit, channeling)
 	end
 
 	if not spellName then return end
-	local fresh = not (b.casting or b.channeling)
 	if issecretvalue(startTime) or issecretvalue(endTime) then
-		self:BeginSecretCast(b, unit, channeling, spellName, texture, notInterruptible, fresh, spellID)
+		self:BeginSecretCast(b, unit, channeling, spellName, texture, notInterruptible, spellID)
 		return
 	end
-	b.secretTimer = nil
 	self:StopTimeBinding(b)
 	self:Fx("Rest", b)
 
-	local now = self:SetTimes(b, startTime, endTime)
-
-	b.casting = not channeling
-	b.channeling = channeling
-	b.spellName = spellName
-	b.finishing = nil
-	b.frame:SetAlpha(1)
-
-	local bar = b.bar
-	local initial = channeling and 1 or 0
-	b.lastFill = initial
-	b.lastTick = nil
-	bar:SetValue(initial)
-	if channeling then
-		bar:SetStatusBarColor(0.7, 0.3, 1.0, 1)
-	else
-		bar:SetStatusBarColor(0.2, 0.5, 1.0, 1)
-	end
-
-	b.spellText:SetText(spellName)
+	local now = GetTime()
+	local fresh = Lifecycle.Start(b, channeling, now, startTime or 0, endTime or 0)
+	self:ResetDraw(b)
+	self:PaintFill(b, channeling and 1 or 0)
+	self:PaintStart(b, channeling, spellName, texture)
 	b.timeText:SetText(self:FormatTime(b.endTime - now))
 	self:ShowTotal(b, b.duration)
-
-	self:StartBounce(b)
-
-	if self.db.showSpellIcon and texture then
-		b.icon:SetTexture(texture)
-		b.icon:Show()
-	else
-		b.icon:Hide()
-	end
 
 	if unit == "player" then
 		self:UpdateLatency(b)
 	end
 
-	b.frame:Show()
-	self:SetTip(b, spellID)
-	self:StartFx(b, fresh, notInterruptible)
-	self:Attach()
+	self:Reveal(b, spellID, fresh, notInterruptible)
 end
 
 function CastingBars:ResetState(b)
 	self:StopTimeBinding(b)
 	self:SetTip(b, nil)
-	b.secretTimer = nil
-	b.casting = false
-	b.channeling = false
-	b.startTime = 0
-	b.endTime = 0
-	b.duration = 1
+	Lifecycle.Reset(b)
 	b.spellName = ""
-	b.lastFill = 0
-	b.lastTick = nil
-	b.bounceActive = false
-	b.finishing = nil
-	b.warned = false
-	b.pulses = 0
+	self:ResetDraw(b)
 	self:Fx("Rest", b)
 	if b.lock then b.lock:SetAlpha(0) end
 	b.frame:SetAlpha(1)
-	b.bar:SetValue(0)
+	self:PaintFill(b, 0)
 	b.bar:SetBackdropBorderColor(REST_BORDER[1], REST_BORDER[2], REST_BORDER[3], 1)
 end
 
 function CastingBars:Finish(b, kind)
+	self:PaintFinish(b, kind, Lifecycle.Finish(b, kind, GetTime()))
+end
+
+function CastingBars:PaintFinish(b, kind, wasHidden)
 	local style = FINISH_STYLES[kind]
 
-	if b.secretTimer then
-		b.bar:SetValue(1)
-		b.lastFill = 1
+	if wasHidden then
+		self:PaintFill(b, 1)
 	end
 	self:StopTimeBinding(b)
 	self:SetTip(b, nil)
-	b.secretTimer = nil
-	b.casting = false
-	b.channeling = false
-	b.bounceActive = false
-	b.finishing = style
-	b.finishStart = GetTime()
 	if b.lock then b.lock:SetAlpha(0) end
 
 	b.bar:SetStatusBarColor(style.r, style.g, style.b, 1)
@@ -855,8 +795,7 @@ function CastingBars:Finish(b, kind)
 	self:ClearTime(b)
 
 	if kind == "success" then
-		b.bar:SetValue(1)
-		b.lastFill = 1
+		self:PaintFill(b, 1)
 		self:Fx("Success", b)
 	else
 		b.spellText:SetText(self:Fx("Interrupt", b) and "" or "Interrupted")
@@ -865,47 +804,22 @@ function CastingBars:Finish(b, kind)
 	self:Attach()
 end
 
-function CastingBars:UpdateFinish(b, now)
-	local style = b.finishing
-	local t = (now - b.finishStart) / style.duration
-
-	if t >= 1 then
-		self:OnCastStop(b.unit)
-		return
-	end
-
-	if t <= style.hold then
-		b.frame:SetAlpha(1)
-	else
-		b.frame:SetAlpha(1 - (t - style.hold) / (1 - style.hold))
-	end
-end
-
 function CastingBars:CheckSecretCast(b)
 	local name = (b.channeling and UnitChannelInfo or UnitCastingInfo)(b.unit)
-	if issecretvalue(name) or name ~= nil then
-		b.missed = nil
-		return
+	if Lifecycle.Seen(b, issecretvalue(name) or name ~= nil) == "stop" then
+		self:OnCastStop(b.unit, true)
 	end
-	if not b.missed then
-		b.missed = true
-		return
-	end
-	self:OnCastStop(b.unit, true)
 end
 
 function CastingBars:OnStopEvent(unit, interrupted)
 	local b = self.bars[unit]
-	if not b or not (b.casting or b.channeling) then return end
+	if not b then return end
 
-	if interrupted then
-		self:Finish(b, "interrupt")
-	elseif b.secretTimer then
-		self:OnCastStop(unit)
-	elseif GetTime() >= b.endTime - FINISH_NEAR_END then
-		self:Finish(b, "success")
-	else
-		self:OnCastStop(unit, true)
+	local outcome, wasHidden = Lifecycle.Stop(b, GetTime(), interrupted)
+	if outcome == "interrupt" or outcome == "success" then
+		self:PaintFinish(b, outcome, wasHidden)
+	elseif outcome then
+		self:EndBar(b, outcome == "cancel", true)
 	end
 end
 
@@ -946,8 +860,10 @@ end
 function CastingBars:OnCastStop(unit, animate)
 	local b = self.bars[unit]
 	if not b then return end
+	self:EndBar(b, animate, b.casting or b.channeling)
+end
 
-	local wasActive = b.casting or b.channeling
+function CastingBars:EndBar(b, animate, wasActive)
 	self:ResetState(b)
 
 	if self.db.locked then
@@ -973,17 +889,18 @@ function CastingBars:Retime(unit, channeling)
 	end
 
 	if not spellName then return end
+	local result
 	if issecretvalue(startTime) or issecretvalue(endTime) then
-		if b.secretTimer and ((channeling and b.channeling) or (not channeling and b.casting)) then
-			local duration = self:ApplySecretTimer(b, unit, channeling)
-			if duration and b.bindingOn then self:StartTimeBinding(b, duration) end
-			if duration then self:ShowTotal(b, self:SecretTotal(duration)) end
-		end
-		return
+		result = Lifecycle.Retime(b, channeling, GetTime())
+	else
+		result = Lifecycle.Retime(b, channeling, GetTime(), startTime or 0, endTime or 0)
 	end
 
-	if (channeling and b.channeling) or (not channeling and b.casting) then
-		self:SetTimes(b, startTime, endTime)
+	if result == "hidden" then
+		local duration = self:ApplySecretTimer(b, unit, channeling)
+		if duration and b.bindingOn then self:StartTimeBinding(b, duration) end
+		if duration then self:ShowTotal(b, self:SecretTotal(duration)) end
+	elseif result == "readable" then
 		self:ShowTotal(b, b.duration)
 	end
 end
@@ -1019,12 +936,16 @@ function CastingBars:OnUpdate()
 	for i = 1, #list do
 		local b = list[i]
 		if b.finishing then
-			self:UpdateFinish(b, now)
-			busy = busy or b.finishing ~= nil
+			local report = Lifecycle.Tick(b, now)
+			if report.phase == "ended" then
+				self:OnCastStop(b.unit)
+			else
+				b.frame:SetAlpha(report.fade)
+				busy = true
+			end
 		elseif b.secretTimer then
 			busy = true
-			if now - (b.lastCheck or 0) >= SECRET_CHECK then
-				b.lastCheck = now
+			if Lifecycle.Tick(b, now).check then
 				self:CheckSecretCast(b)
 			end
 		elseif b.casting or b.channeling then
@@ -1034,11 +955,11 @@ function CastingBars:OnUpdate()
 			else
 				stats.throttled = stats.throttled + 1
 			end
-			if b.casting or b.channeling or b.finishing then
+			if b.casting or b.channeling then
 				busy = true
-				if b.bounceActive then
-					self:UpdateBounce(b, now)
-				end
+				self:UpdateBounce(b, now)
+			elseif b.finishing then
+				busy = true
 			end
 		end
 	end
@@ -1052,50 +973,33 @@ function CastingBars:UpdateBar(b, now, tier)
 	tier = tier or self:FxTier()
 	stats.updates = stats.updates + 1
 
-	local remaining = b.endTime - now
-	if remaining <= 0 then
-		self:Finish(b, "success")
+	local report = Lifecycle.Tick(b, now, self.db.channelPulse)
+	if report.phase == "finished" then
+		self:PaintFinish(b, "success", false)
 		return
 	end
-
-	local progress
-	if b.channeling then
-		progress = remaining / b.duration
-	else
-		progress = (now - b.startTime) / b.duration
-	end
-	progress = math_max(0, math_min(1, progress))
+	if report.phase ~= "running" then return end
 
 	local extent = b.extent
 	if tier.subpixel then extent = extent * 4 end
-	local fill = math_floor(progress * extent + 0.5) / extent
+	local fill = math_floor(report.progress * extent + 0.5) / extent
 	if fill ~= b.lastFill then
-		b.lastFill = fill
 		stats.writes = stats.writes + 1
-		b.bar:SetValue(fill)
+		self:PaintFill(b, fill)
 	end
 
-	if b.duration >= WARN_MIN_DURATION then
-		if remaining <= WARN_TIME then
-			if not b.warned then
-				b.warned = true
-				self:Fx("Warn", b)
-			end
-		elseif b.warned then
-			b.warned = false
-			self:Fx("ClearWarn", b)
-		end
+	local warn = report.warn
+	if warn == "warn" then
+		self:Fx("Warn", b)
+	elseif warn == "clear" then
+		self:Fx("ClearWarn", b)
 	end
 
-	if b.channeling and self.db.channelPulse then
-		local pulses = b.pulses or 0
-		while pulses < CHANNEL_PULSES and 1 - progress >= (pulses + 1) / (CHANNEL_PULSES + 1) do
-			pulses = pulses + 1
-			self:Fx("Pulse", b)
-		end
-		b.pulses = pulses
+	for _ = 1, report.pulses do
+		self:Fx("Pulse", b)
 	end
 
+	local remaining = report.remaining
 	local rate = self.db.timeFormat == "centiseconds" and 100 or 1000
 	local tick = math_floor(remaining * rate)
 	if tick ~= b.lastTick then
@@ -1104,21 +1008,19 @@ function CastingBars:UpdateBar(b, now, tier)
 	end
 end
 
-function CastingBars:StartBounce(b)
-	b.bounceActive = true
-	b.bounceStart = GetTime()
-end
-
 function CastingBars:UpdateBounce(b, now)
-	local elapsed = now - b.bounceStart
+	local elapsed = now - (b.startedAt or now)
 
 	if elapsed >= BOUNCE_DURATION then
-		b.bounceActive = false
-		local rest = b.restBorder or REST_BORDER
-		b.bar:SetBackdropBorderColor(rest[1], rest[2], rest[3], 1)
+		if b.borderLit then
+			b.borderLit = false
+			local rest = b.restBorder or REST_BORDER
+			b.bar:SetBackdropBorderColor(rest[1], rest[2], rest[3], 1)
+		end
 		return
 	end
 
+	b.borderLit = true
 	local intensity = math_sin(elapsed / BOUNCE_DURATION * math_pi)
 
 	b.bar:SetBackdropBorderColor(
@@ -1216,8 +1118,7 @@ function CastingBars:Apply(changedKey)
 				b.frame:Show()
 				b.spellText:SetText("Ready")
 				self:ClearTime(b)
-				b.bar:SetValue(0)
-				b.lastFill = 0
+				self:PaintFill(b, 0)
 			elseif b.casting or b.channeling then
 				b.frame:Show()
 			else

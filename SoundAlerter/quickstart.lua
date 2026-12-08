@@ -26,7 +26,7 @@ QuickStart.CATEGORIES = {
     { key = "chatalerts", label = "Chat messages", hint = "Alerts also appear in chat" },
 }
 
-QuickStart.SIGHTINGS_NOTICE = "Global sightings is now on. It shares the enemies you see and your rough map square with other SoundAlerter users of your faction on your realm, and shows a summary of theirs in the world map panels. It also shares which alert spells you saw, without names or counts, for the Global tab under Statistics. To opt out: /sa, Proximity Alerts, Global sightings."
+QuickStart.SIGHTINGS_NOTICE = "Global sightings is now on. It shares the enemies you see and your spot, to within a few yards, with other SoundAlerter users of your faction on your realm, and shows a summary of theirs in the world map panels. It also shares which alert spells you saw, without names or counts, for the Global tab under Statistics. To opt out: /sa, Proximity Alerts, Global sightings."
 QuickStart.STATS_NOTICE = "Global sightings now also shares which alert spells you saw, without names or counts, so the new Global tab under Statistics can show what your realm and faction face. To opt out: /sa, Proximity Alerts, Global sightings."
 
 QuickStart.STEPS = {
@@ -160,7 +160,9 @@ function QuickStart.SightingsNoticeDue(global, profile, isSupported)
 end
 
 QuickStart.CONSENT_TITLE = "Global sightings on"
-QuickStart.CONSENT_TEXT = "Shares the enemies you see and your rough map square with SoundAlerter users of your faction on this realm. Nothing is sent until you choose."
+QuickStart.CONSENT_TEXT = "Shares the enemies you see and your spot, to within a few yards, with SoundAlerter users of your faction on this realm. Nothing is sent until you choose."
+QuickStart.SPOT_TITLE = "Sightings: finer spot"
+QuickStart.SPOT_TEXT = "Sightings now share your spot to within a few yards, not a rough map square, with your faction's SoundAlerter users here. Until you choose, only the square is sent."
 QuickStart.CONSENT_OFF = "Global sightings off. Turn it back on: /sa, Proximity Alerts, Global sightings."
 QuickStart.VIEW_TITLE = "See debuffs land in combat"
 QuickStart.VIEW_TEXT = "Spell Tracker and Say my procs can use the game's Cooldown Manager to see, in combat, your debuffs land on the target and your procs such as Clearcasting. It is switched on at your next reload and its icons are hidden."
@@ -168,7 +170,35 @@ QuickStart.VIEW_ON = "Spell Tracker will use the Cooldown Manager after your nex
 QuickStart.VIEW_OFF = "Cooldown Manager left as it is. Turn it on later: /sa, Spell Tracker, Combat data."
 
 function QuickStart.SeedSightingsConsent(global, existing)
-    if global.sightingsConsent == nil then global.sightingsConsent = existing and "done" or "new" end
+    if global.sightingsConsent == nil then
+        global.sightingsConsent = existing and "done" or "new"
+        if not existing then global.sightingsSpot = "done" end
+    end
+end
+
+function QuickStart.SightingsSpotDue(global, profile, isSupported)
+    if global.sightingsSpot == "done" or QuickStart.SightingsHeld(global) then return nil end
+    if global.sightingsSpot == "pending" then
+        global.sightingsSpot = "done"
+        return "keep"
+    end
+    if global.sightingsConsent ~= "done" or not isSupported then return nil end
+    if profile.globalSightings then
+        global.sightingsSpot = "pending"
+        return "ask"
+    end
+    global.sightingsSpot = "done"
+    return nil
+end
+
+function QuickStart.AnswerSpot(global)
+    if global.sightingsSpot ~= "pending" then return false end
+    global.sightingsSpot = "done"
+    return true
+end
+
+function QuickStart.PreciseSpot(global)
+    return global ~= nil and global.sightingsSpot == "done" and not QuickStart.SightingsHeld(global)
 end
 
 function QuickStart.SightingsHeld(global)
@@ -208,17 +238,21 @@ function QuickStart.Scope(profile)
     return profile.enemyinrange and "enemyinrange" or "myself"
 end
 
-function QuickStart.SetScope(profile, value)
-    profile.myself = value == "myself"
-    profile.enemyinrange = value == "enemyinrange"
+function QuickStart.SetScope(value, changes)
+    changes = changes or {}
+    changes.myself = value == "myself"
+    changes.enemyinrange = value == "enemyinrange"
+    return changes
 end
 
 function QuickStart.Heard(profile, key)
     return not profile[key]
 end
 
-function QuickStart.SetHeard(profile, key, heard)
-    profile[key] = not heard
+function QuickStart.SetHeard(key, heard, changes)
+    changes = changes or {}
+    changes[key] = not heard
+    return changes
 end
 
 function QuickStart.ActivePreset(profile)
@@ -236,17 +270,17 @@ function QuickStart.ActivePreset(profile)
     return nil
 end
 
-function QuickStart.ApplyPreset(profile, key)
+function QuickStart.ApplyPreset(key, changes)
     for _, preset in ipairs(QuickStart.PRESETS) do
         if preset.key == key then
+            changes = changes or {}
             for _, zone in ipairs(QuickStart.ZONES) do
-                profile[zone.key] = preset.zones[zone.key] == true
+                changes[zone.key] = preset.zones[zone.key] == true
             end
-            QuickStart.SetScope(profile, preset.scope)
-            return true
+            return QuickStart.SetScope(preset.scope, changes)
         end
     end
-    return false
+    return nil
 end
 
 local function enabledLabels(profile, stepKey, env)
@@ -286,30 +320,35 @@ local VERSION_COLOR = "|cffffd100"
 local DIM = "|cffa0a0a0"
 
 QuickStart.WHATS_NEW = {
-    version = "0.4.04",
-    headline = "Cross the line",
+    version = "0.4.05",
+    headline = "PvP in sight",
     items = {
-        "Resource alerts for health, mana, energy",
-        "Below, Above, Between with fade in",
-        "Only when: combat, zone, form, buff",
-        "Badges, edge glows and icons per alert",
-        "Combo point alerts can play sounds",
-        "Spell alerts can show badges and glows",
-        "Dungeon debrief when you leave a run",
-        "Run tab: pulls, bosses, your best",
-        "Party table, awards, spells, mobs, loot",
-        "Debrief tab switches each section",
-        "Drowning warning with a breath ring",
-        "Rules read as a live sentence",
-        "Sound and chat are separate switches",
-        "Drag, size and pulse the alert stack",
-        "Export strings carry the new alerts",
-        "Buff reminders can show the spell icon",
-        "Party breakdowns are kept per session",
-        "/sa perf shows meter cost and size",
-        "Boss pulls show the boss portrait",
-        "BG debrief tab on Battleground Alerts",
-        "New session reset works every time",
+        "PvP Kit: a sortable CC item catalog",
+        "Item cards with source and confidence",
+        "Farm maps with click-to-set waypoints",
+        "Shared cooldown and DR in tooltips",
+        "Kit strip and restock reminder",
+        "Chat names watched players in other zones",
+        "Sightings pinpoint spots ten times finer",
+        "Asked again before sharing your finer spot",
+        "Trinket charges shown on their icons",
+        "Big red cooldowns in the icon middle",
+        "Diamond can open the bar in combat",
+        "Consumables row with per-kind flyouts",
+        "Trinket groups can get their own bars",
+        "Dividers between every Trinket Menu group",
+        "Pick which consumable kinds get buttons",
+        "Weapon button tinted red or green",
+        "Blood bar texture with a heartbeat",
+        "Snow bar texture drifting in gusts",
+        "Long sessions no longer build up memory",
+        "Buff reminders hold still, only fade",
+        "No false buff reminder after combat",
+        "Debrief spell ring shows its colours",
+        "Debrief gold marks each column's best",
+        "Quick Start choices now apply instantly",
+        "Poised rune shows the instant energy fills",
+        "Resource bars glide instead of jumping",
     },
 }
 

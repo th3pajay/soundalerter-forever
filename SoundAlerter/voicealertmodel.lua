@@ -90,9 +90,10 @@ function Model.Who(db)
     return db.enemyinrange and "enemyinrange" or "myself"
 end
 
-function Model.SetWho(db, key)
-    db.myself = key == "myself"
-    db.enemyinrange = key == "enemyinrange"
+function Model.SetWho(key, changes)
+    changes.myself = key == "myself"
+    changes.enemyinrange = key == "enemyinrange"
+    return changes
 end
 
 function Model.WhoHint(db)
@@ -252,10 +253,12 @@ function Model.ChipOn(db, spell, event)
     return true
 end
 
-function Model.SetChip(db, spell, event, value)
+function Model.SetChip(spell, event, value, changes)
     local keys = spell.eventKeys[event]
-    if not keys then return end
-    for _, key in ipairs(keys) do db[key] = value and true or false end
+    if keys then
+        for _, key in ipairs(keys) do changes[key] = value and true or false end
+    end
+    return changes
 end
 
 Model.ALL = "All"
@@ -304,14 +307,14 @@ function Model.TileState(db, spell, filter, silenced)
     return "some"
 end
 
-function Model.ToggleTile(db, spell, filter, silenced)
+function Model.ToggleTile(db, spell, filter, silenced, changes)
     local state = Model.TileState(db, spell, filter, silenced)
     if state == "muted" then return nil end
     local value = state ~= "on"
     local first
     for _, event in ipairs(Model.Shown(spell, filter)) do
         if not (silenced and silenced[event]) then
-            Model.SetChip(db, spell, event, value)
+            Model.SetChip(spell, event, value, changes)
             first = first or event
         end
     end
@@ -329,10 +332,11 @@ function Model.Count(db, spells, filter)
     return on, total
 end
 
-function Model.SetAll(db, spells, value, filter)
+function Model.SetAll(spells, value, filter, changes)
     for _, spell in ipairs(spells) do
-        for _, event in ipairs(Model.Shown(spell, filter)) do Model.SetChip(db, spell, event, value) end
+        for _, event in ipairs(Model.Shown(spell, filter)) do Model.SetChip(spell, event, value, changes) end
     end
+    return changes
 end
 
 function Model.Matches(spell, query)
@@ -350,8 +354,9 @@ function Model.Snapshot(db, model)
     return snapshot
 end
 
-function Model.Restore(db, snapshot)
-    for key, value in pairs(snapshot) do db[key] = value end
+function Model.Restore(snapshot, changes)
+    for key, value in pairs(snapshot) do changes[key] = value end
+    return changes
 end
 
 local DEFENSIVE_KEYS = {
@@ -473,13 +478,13 @@ function Model.PresetDiff(db, model, set, out)
     return out
 end
 
-function Model.ApplySet(db, model, set, before)
+function Model.ApplySet(db, model, set, before, changes)
     local changed = 0
     for key in pairs(model.allKeys) do
         local want = set.has[key] == true
         if (db[key] and true or false) ~= want then
             if before then before[key] = db[key] and true or false end
-            db[key] = want
+            changes[key] = want
             changed = changed + 1
         end
     end
@@ -493,10 +498,10 @@ function Model.FindPreset(presetID)
     return nil
 end
 
-function Model.ApplyPreset(db, model, presetID, before)
+function Model.ApplyPreset(db, model, presetID, before, changes)
     local preset = Model.FindPreset(presetID)
     if not preset then return false end
-    Model.ApplySet(db, model, Model.PresetSet(model, preset), before)
+    Model.ApplySet(db, model, Model.PresetSet(model, preset), before, changes)
     return true
 end
 
@@ -578,17 +583,20 @@ function Model.PushHistory(history, name, before)
     return true
 end
 
-function Model.PopHistory(db, history)
+function Model.ChannelPath(area, channel)
+    return "chatAreaChannels." .. area .. "." .. channel
+end
+
+function Model.PopHistory(history, changes)
     local step = table.remove(history)
     if not step then return nil end
     for key, value in pairs(step.before) do
         if key == "chatAreaChannels" then
             for area, cells in pairs(value) do
-                local own = Model.Channels(db, area)
-                for channel, old in pairs(cells) do own[channel] = old end
+                for channel, old in pairs(cells) do changes[Model.ChannelPath(area, channel)] = old end
             end
         else
-            db[key] = value
+            changes[key] = value
         end
     end
     return step
@@ -863,7 +871,7 @@ do
         return compare(db, set, true) == 0
     end
 
-    function Model.ApplyChat(db, set, before)
+    function Model.ApplyChat(db, set, before, changes)
         if not set then return 0 end
         local changed = 0
         local switch = set.switch
@@ -872,7 +880,7 @@ do
             local now = db[key] and true or false
             if now ~= switch[key] then
                 if before then before[key] = now end
-                db[key] = switch[key]
+                changes[key] = switch[key]
                 changed = changed + 1
             end
         end
@@ -893,7 +901,7 @@ do
                         old[area] = old[area] or {}
                         old[area][key] = now
                     end
-                    own[key] = want[key]
+                    changes[Model.ChannelPath(area, key)] = want[key]
                     changed = changed + 1
                 end
             end
@@ -904,7 +912,7 @@ do
             local want = texts[key]
             if want ~= nil and db[key] ~= want then
                 if before then before[key] = db[key] end
-                db[key] = want
+                changes[key] = want
                 changed = changed + 1
             end
         end
@@ -936,31 +944,26 @@ end
 
 function Model.Channels(db, area)
     local all = db.chatAreaChannels
-    if type(all) ~= "table" then
-        all = {}
-        db.chatAreaChannels = all
-    end
-    local own = all[area]
-    if type(own) ~= "table" then
-        own = {}
-        all[area] = own
-    end
+    local own = type(all) == "table" and all[area] or nil
+    if type(own) ~= "table" then return {} end
     return own
 end
 
-function Model.ToggleChannel(db, area, channel)
-    local own = Model.Channels(db, area)
-    own[channel] = not own[channel]
+function Model.ToggleChannel(db, area, channel, changes)
+    changes[Model.ChannelPath(area, channel)] = not Model.Channels(db, area)[channel]
+    return changes
 end
 
-function Model.CopyChannels(db, from)
+function Model.CopyChannels(db, from, changes)
     local source = Model.Channels(db, from)
     for _, area in ipairs(Model.CHAT_AREAS) do
         if area.key ~= from then
-            local target = Model.Channels(db, area.key)
-            for _, channel in ipairs(Model.CHANNELS) do target[channel.key] = source[channel.key] and true or false end
+            for _, channel in ipairs(Model.CHANNELS) do
+                changes[Model.ChannelPath(area.key, channel.key)] = source[channel.key] and true or false
+            end
         end
     end
+    return changes
 end
 
 function Model.ChannelNames(db, area)
@@ -986,12 +989,14 @@ function Model.GroupCount(db, group)
     return on, #group.events
 end
 
-function Model.SetGroup(db, group, value)
-    for _, key in ipairs(group.events) do db[key] = value and true or false end
+function Model.SetGroup(group, value, changes)
+    for _, key in ipairs(group.events) do changes[key] = value and true or false end
+    return changes
 end
 
-function Model.SetAllChat(db, value)
-    for _, row in ipairs(Model.CHAT_EVENTS) do db[row.key] = value and true or false end
+function Model.SetAllChat(value, changes)
+    for _, row in ipairs(Model.CHAT_EVENTS) do changes[row.key] = value and true or false end
+    return changes
 end
 
 function Model.AreaOn(db, area)
@@ -1217,8 +1222,19 @@ function Model.ResetKeys(model)
     return keys
 end
 
-function Model.Reset(db, defaults, model)
-    for _, key in ipairs(Model.ResetKeys(model)) do
-        db[key] = copyValue(defaults[key])
+local function resetInto(path, current, default, changes)
+    if type(default) ~= "table" then
+        if current ~= default then changes[path] = default end
+        return
     end
+    if type(current) ~= "table" then
+        changes[path] = copyValue(default)
+        return
+    end
+    for key, value in pairs(default) do resetInto(path .. "." .. key, current[key], value, changes) end
+end
+
+function Model.Reset(db, defaults, model, changes)
+    for _, key in ipairs(Model.ResetKeys(model)) do resetInto(key, db[key], defaults[key], changes) end
+    return changes
 end

@@ -1062,6 +1062,7 @@ function Methods:Layout(settings)
                 entry.frame:ClearAllPoints()
                 entry.frame:SetPoint("TOPLEFT", self.child, "TOPLEFT", 0, -y)
                 entry.frame:SetPoint("TOPRIGHT", self.child, "TOPRIGHT", 0, -y)
+                entry.top = y
                 y = y + entry.height
             end
         end
@@ -1364,6 +1365,19 @@ function Methods:UpdateScroll()
     self.bar:Update(range > 0 and offset / range or 0, range > 0 and self.scroll:GetHeight() / self.contentHeight or 1)
 end
 
+function Methods:Reveal(custom, above)
+    for index = 1, #self.active do
+        local entry = self.active[index]
+        if entry.custom == custom and entry.visible and entry.top then
+            local range = math.max(0, self.contentHeight - self.scroll:GetHeight())
+            self.scroll:SetVerticalScroll(math.max(0, math.min(range, entry.top - (above or 0))))
+            self:UpdateScroll()
+            return true
+        end
+    end
+    return false
+end
+
 local function BuildPage(spec)
     local frame = CreateFrame("Frame", nil, UIParent)
     frame:Hide()
@@ -1460,7 +1474,12 @@ local function BuildPage(spec)
     end, 12)
     page.thumb = page.bar.strip
     scroll:SetScript("OnSizeChanged", function(_, width)
-        child:SetWidth(math.max(1, width))
+        local usable = math.max(1, math.floor(width + 0.5))
+        child:SetWidth(usable)
+        if page.settings and usable ~= page.laidWidth then
+            page.laidWidth = usable
+            page:Refresh()
+        end
         page:UpdateScroll()
     end)
     scroll:SetScript("OnMouseWheel", function(_, delta)

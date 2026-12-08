@@ -72,6 +72,11 @@ function SA_GlobalMap.CellKey(mapID, cx, cy)
     return mapID * 10000 + cx * 100 + cy
 end
 
+function SA_GlobalMap.SpotText(cell, sub)
+    if type(sub) == "number" then return cell .. "." .. sub end
+    return tostring(cell)
+end
+
 function SA_GlobalMap.Mode(previous, stitched, zoom, mapType)
     if stitched and type(zoom) == "number" then
         if previous == "dots" then return zoom >= LEAVE_ZOOM and "dots" or "rings" end
@@ -234,14 +239,14 @@ end
 function SA_GlobalMap.ReportLine(record, zoneName, className, age)
     local level = type(record.level) == "number" and record.level >= 0 and tostring(record.level) or "??"
     local where = zoneName ~= "" and zoneName or "unknown zone"
-    return string.format("Enemy %s (%s %s) at %s %d, %d, %s", record.name or "?", level, className or "?", where, record.cx, record.cy, SA_GlobalMap.Ago(age))
+    return string.format("Enemy %s (%s %s) at %s %s, %s, %s", record.name or "?", level, className or "?", where, SA_GlobalMap.SpotText(record.cx, record.sx), SA_GlobalMap.SpotText(record.cy, record.sy), SA_GlobalMap.Ago(age))
 end
 
 function SA_GlobalMap.CopyLine(record, zoneName, raceName, className)
     local level = type(record.level) == "number" and record.level >= 0 and tostring(record.level) or "??"
     local where = zoneName ~= "" and zoneName or "unknown zone"
     local race = raceName and raceName ~= "" and (raceName .. " ") or ""
-    return string.format("%s %s %s%s - %s (%d, %d)", record.name or "?", level, race, className or "?", where, record.cx, record.cy)
+    return string.format("%s %s %s%s - %s (%s, %s)", record.name or "?", level, race, className or "?", where, SA_GlobalMap.SpotText(record.cx, record.sx), SA_GlobalMap.SpotText(record.cy, record.sy))
 end
 
 local function ByLastSeen(a, b) return a.lastSeen > b.lastSeen end
@@ -845,7 +850,7 @@ local function PlayerSpot(zone, current)
 end
 
 local function Offset(record, px, py, width, height)
-    return ((record.cx + 0.5) / 100 - px) * width, ((record.cy + 0.5) / 100 - py) * height
+    return (record.fx - px) * width, (record.fy - py) * height
 end
 
 local function Heading(record, width, height)
@@ -1012,11 +1017,11 @@ local function DrawDots(store, host, canvas, now, tier, stitched)
         local cell = cellKeys[i]
         local x, y
         if cellLead[cell] == record then
-            if record.projHost == key and record.projMap == record.mapID and record.projCx == record.cx and record.projCy == record.cy then
+            if record.projHost == key and record.projMap == record.mapID and record.projFx == record.fx and record.projFy == record.fy then
                 x, y = record.projX, record.projY
             else
-                x, y = Project(record.mapID, (record.cx + 0.5) / 100, (record.cy + 0.5) / 100, host, stitched)
-                record.projHost, record.projMap, record.projCx, record.projCy = key, record.mapID, record.cx, record.cy
+                x, y = Project(record.mapID, record.fx, record.fy, host, stitched)
+                record.projHost, record.projMap, record.projFx, record.projFy = key, record.mapID, record.fx, record.fy
                 record.projX, record.projY = x or false, y or false
             end
         end
@@ -1727,10 +1732,10 @@ function Enemy.LevelText(record)
     return "??"
 end
 
-function Enemy.Where(mapID, cx, cy)
+function Enemy.Where(mapID, cx, cy, sx, sy)
     local name = ZoneName(mapID)
     if name == "" then name = "Unknown zone" end
-    if type(cx) == "number" and type(cy) == "number" then return name .. "  " .. cx .. ", " .. cy end
+    if type(cx) == "number" and type(cy) == "number" then return name .. "  " .. M.SpotText(cx, sx) .. ", " .. M.SpotText(cy, sy) end
     return name
 end
 
@@ -1763,7 +1768,7 @@ function Enemy.RowTip(record)
     GameTooltip:AddLine(record.name or "?", color.r, color.g, color.b)
     local race = Enemy.RaceName(record.race)
     GameTooltip:AddLine(Enemy.LevelText(record) .. " " .. (race and (race .. " ") or "") .. Enemy.ClassName(record.class), 1, 1, 1)
-    GameTooltip:AddLine(Enemy.Where(record.mapID, record.cx, record.cy), 0.8, 0.8, 0.8)
+    GameTooltip:AddLine(Enemy.Where(record.mapID, record.cx, record.cy, record.sx, record.sy), 0.8, 0.8, 0.8)
     GameTooltip:AddLine("Last seen " .. M.Ago(GetTime() - record.lastSeen), 0.6, 0.65, 0.7)
     if record.watched then GameTooltip:AddLine("On your watchlist", WATCH_COLOR.r, WATCH_COLOR.g, WATCH_COLOR.b) end
     GameTooltip:AddLine("Ctrl-click to " .. (record.watched and "unwatch" or "watch"), 0.55, 0.58, 0.64)
@@ -1789,7 +1794,7 @@ function Enemy.FillDetail(window, fields, record)
     fields.title:SetTextColor(color.r, color.g, color.b)
     local race = Enemy.RaceName(record.race)
     fields.subtitle:SetText("Level " .. Enemy.LevelText(record) .. " " .. (race and (race .. " ") or "") .. Enemy.ClassName(record.class))
-    local facts = "Where: " .. Enemy.Where(record.mapID, record.cx, record.cy)
+    local facts = "Where: " .. Enemy.Where(record.mapID, record.cx, record.cy, record.sx, record.sy)
     if record.prevMapID and (record.prevMapID ~= record.mapID or record.prevCx ~= record.cx or record.prevCy ~= record.cy) then
         facts = facts .. "\nCame from: " .. Enemy.Where(record.prevMapID, record.prevCx, record.prevCy)
     end
@@ -1980,7 +1985,7 @@ function MarkMenu.waypoint(guid)
             return
         end
     end
-    local made, point = pcall(create, mapID, (record.cx + 0.5) / 100, (record.cy + 0.5) / 100)
+    local made, point = pcall(create, mapID, record.fx, record.fy)
     local ok, set = false, false
     if made and point then ok, set = pcall(map.SetUserWaypoint, point) end
     if not ok or set == false then
@@ -1988,7 +1993,7 @@ function MarkMenu.waypoint(guid)
         return
     end
     if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true) end
-    Say("Waypoint set on " .. (record.name or "the enemy") .. "'s last spot: " .. Enemy.Where(mapID, record.cx, record.cy) .. ".")
+    Say("Waypoint set on " .. (record.name or "the enemy") .. "'s last spot: " .. Enemy.Where(mapID, record.cx, record.cy, record.sx, record.sy) .. ".")
 end
 
 function MarkMenu.map(guid)

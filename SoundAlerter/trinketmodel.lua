@@ -16,25 +16,75 @@ function Model.Other(slot)
     return slot == 13 and 14 or 13
 end
 
-function Model.Order(swapOrder, showSet, showGear, showWeapon)
-    local order = swapOrder and { 14, 13 } or { 13, 14 }
-    if showWeapon then order[#order + 1] = "weapon" end
-    if showSet then order[#order + 1] = "set" end
-    if showGear then order[#order + 1] = "gear" end
-    return order
+Model.DIVIDER_GAP = 5
+
+Model.GROUPS = { "gear", "consumables", "kit" }
+Model.WHERE = { { "main", "Main bar" }, { "own", "Own bar" } }
+Model.RULES = { { "shown", "Shown" }, { "main", "With the main bar" }, { "hidden", "Hidden" } }
+
+local function Listed(list, value)
+    for _, option in ipairs(list) do
+        if option[1] == value then return true end
+    end
+    return false
 end
 
-function Model.Layout(orientation, swapOrder, showSet, showGear, size, spacing, showWeapon)
-    local order = Model.Order(swapOrder, showSet, showGear, showWeapon)
-    local offsets, step = {}, size + spacing
-    local horizontal = orientation == "horizontal"
-    for index, key in ipairs(order) do
-        local along = (index - 1) * step
-        offsets[key] = horizontal and { along, 0 } or { 0, -along }
+local GROUP_FIELDS = { where = Model.WHERE, ooc = Model.RULES, ic = Model.RULES, orientation = Model.ORIENTATIONS }
+
+function Model.ValidSetting(path, value)
+    local field = path:match("^groups%.%a+%.(%a+)$")
+    local list = field and GROUP_FIELDS[field]
+    if list then return Listed(list, value) end
+    if path == "orientation" then return Listed(Model.ORIENTATIONS, value) end
+    return true
+end
+
+function Model.Own(groups, name)
+    local group = groups and groups[name]
+    return group ~= nil and group.where == "own"
+end
+
+local function Place(main, own, groups, name, keys)
+    if #keys == 0 then return end
+    if Model.Own(groups, name) then own[name] = keys else main[#main + 1] = keys end
+end
+
+function Model.Segments(settings, gearShown, weaponShown)
+    local trinkets = settings.swapOrder and { 14, 13 } or { 13, 14 }
+    if weaponShown then trinkets[#trinkets + 1] = "weapon" end
+    local gear = {}
+    if settings.showSet then gear[#gear + 1] = "set" end
+    if gearShown then gear[#gear + 1] = "gear" end
+    local kinds = {}
+    if settings.consumables then
+        local switches = settings.consumableKinds
+        for _, key in ipairs(Model.Consumables().keys) do
+            if not switches or switches[key] ~= false then kinds[#kinds + 1] = key end
+        end
     end
-    local length = #order * size + (#order - 1) * spacing
-    if horizontal then return offsets, length, size end
-    return offsets, size, length
+    local main, own = { trinkets }, {}
+    Place(main, own, settings.groups, "gear", gear)
+    Place(main, own, settings.groups, "consumables", kinds)
+    return main, own
+end
+
+function Model.Layout(orientation, size, spacing, segments)
+    local offsets, dividers = {}, {}
+    local step, gap, cursor = size + spacing, Model.DIVIDER_GAP, 0
+    local horizontal = orientation == "horizontal"
+    for index, keys in ipairs(segments) do
+        if index > 1 then
+            dividers[#dividers + 1] = cursor - spacing / 2 + gap / 2
+            cursor = cursor + gap
+        end
+        for _, key in ipairs(keys) do
+            offsets[key] = horizontal and { cursor, 0 } or { 0, -cursor }
+            cursor = cursor + step
+        end
+    end
+    local length = math.max(size, cursor - spacing)
+    if horizontal then return offsets, length, size, dividers end
+    return offsets, size, length, dividers
 end
 
 function Model.Flyout(bagItems)
@@ -89,23 +139,38 @@ function Model.Prune(pending, equipped, owned)
     return kept and pending or nil
 end
 
-function Model.Plan(pending, equipped)
-    local steps = {}
-    if not pending then return steps end
-    local top, bottom = pending[13], pending[14]
-    if top and bottom and top ~= bottom and top == equipped[14] and bottom == equipped[13] then
-        steps[1] = { slot = 13, id = top }
-        return steps
+local function PutStep(steps, count, slot, id)
+    local step = steps[count]
+    if step then
+        step.slot, step.id = slot, id
+    else
+        steps[count] = { slot = slot, id = id }
     end
-    for _, slot in ipairs(Model.SLOTS) do
-        local id = pending[slot]
-        if id and id ~= equipped[slot] then steps[#steps + 1] = { slot = slot, id = id } end
+    return count
+end
+
+function Model.Plan(pending, equipped, steps)
+    steps = steps or {}
+    local count = 0
+    if pending then
+        local top, bottom = pending[13], pending[14]
+        if top and bottom and top ~= bottom and top == equipped[14] and bottom == equipped[13] then
+            count = PutStep(steps, 1, 13, top)
+        else
+            for _, slot in ipairs(Model.SLOTS) do
+                local id = pending[slot]
+                if id and id ~= equipped[slot] then count = PutStep(steps, count + 1, slot, id) end
+            end
+        end
     end
+    for index = #steps, count + 1, -1 do steps[index] = nil end
     return steps
 end
 
 function Model.Waiting(pending, equipped)
-    return #Model.Plan(pending, equipped) > 0
+    if not pending then return false end
+    local top, bottom = pending[13], pending[14]
+    return (top ~= nil and top ~= equipped[13]) or (bottom ~= nil and bottom ~= equipped[14])
 end
 
 function Model.SetFilled(set)
@@ -250,6 +315,100 @@ function Model.ReadyTarget(enabled, duration, faded, shown, collapsed, waiting)
     if enabled ~= true or waiting or type(duration) ~= "number" or duration <= Model.READY_MIN then return nil end
     if shown then return not faded and "bar" or nil end
     return collapsed and "diamond" or nil
+end
+
+Model.CHARGED = {
+    [4381] = "vanish", [18637] = "vanish", [260802] = "vanish",
+    [10577] = "stay", [260806] = "stay", [260819] = "stay", [260820] = "stay", [260821] = "stay",
+}
+
+function Model.ChargeLook(id, charges)
+    local kind = Model.CHARGED[id]
+    if not kind or type(charges) ~= "number" then return nil end
+    if charges <= 0 then return "0", "spent" end
+    if charges == 1 then return kind == "vanish" and "1!" or "1", "last" end
+    if charges == 2 then return "2", "low" end
+    return tostring(charges), "plenty"
+end
+
+function Model.ChargeLine(text, format, none)
+    if type(text) ~= "string" then return nil end
+    if text == none then return 0 end
+    local count = tonumber(text:match("^(%d+)"))
+    if count and type(format) == "string" and text == format:format(count) then return count end
+    return nil
+end
+
+local consumables
+
+local function splitIDs(text, out)
+    for id in text:gmatch("%d+") do out[#out + 1] = tonumber(id) end
+    return out
+end
+
+function Model.Consumables()
+    if consumables then return consumables end
+    local data = SA_ConsumableData
+    local list, byKey, categoryOf, keys = {}, {}, {}, {}
+    for index, spec in ipairs(data.CATEGORIES) do
+        local category = { key = spec.key, name = spec.name, icon = spec.icon, ids = splitIDs(data.ITEMS[spec.key], {}) }
+        for _, id in ipairs(category.ids) do categoryOf[id] = spec.key end
+        list[index], byKey[spec.key], keys[index] = category, category, spec.key
+    end
+    consumables = { list = list, byKey = byKey, categoryOf = categoryOf, keys = keys }
+    return consumables
+end
+
+function Model.ResolveActive(saved, ids, counts)
+    if saved ~= 0 and (counts[saved] or 0) > 0 then return saved end
+    for _, id in ipairs(ids) do
+        if (counts[id] or 0) > 0 then return id end
+    end
+    if saved ~= 0 then return saved end
+    return ids[1]
+end
+
+function Model.CycleList(ids, counts, active, out)
+    local count, start = 0, 1
+    for _, id in ipairs(ids) do
+        if (counts[id] or 0) > 0 then
+            count = count + 1
+            out[count] = id
+            if id == active then start = count end
+        end
+    end
+    for index = #out, count + 1, -1 do out[index] = nil end
+    return out, count, start
+end
+
+function Model.ConsumableFlyout(ids, counts, out)
+    local count = 0
+    for pass = 1, 2 do
+        for _, id in ipairs(ids) do
+            if count >= Model.FLYOUT_MAX then break end
+            local carried = (counts[id] or 0) > 0
+            if carried == (pass == 1) then
+                count = count + 1
+                local entry = out[count] or {}
+                entry.id, entry.count, entry.missing = id, counts[id] or 0, not carried
+                out[count] = entry
+            end
+        end
+    end
+    for index = #out, count + 1, -1 do out[index] = nil end
+    return out
+end
+
+local macros = {}
+
+function Model.ConsumableMacro(id, key)
+    local macro = macros[id]
+    if not macro then
+        macro = "/use item:" .. id
+        if key == "weapon" then macro = macro .. "\n/use 16" end
+        macros[id] = macro
+    end
+    return macro
 end
 
 function Model.Cooldown(start, duration, enable)

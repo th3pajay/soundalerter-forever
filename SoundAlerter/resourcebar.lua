@@ -49,21 +49,21 @@ local POISED = {
 local RUNE_SCALE = 1.2
 local RUNE_GAP = 4
 local RUNE_COLOR = { 1, 0.83, 0.42 }
-local RUNE_DISC_ALPHA = 0.22
 local RUNE_TEXTURES = {
+	glow = CP_TEXTURE_DIR .. "poised_glow",
 	disc = CP_TEXTURE_DIR .. "poised_disc",
 	ring = CP_TEXTURE_DIR .. "poised_ring",
 	glyph = CP_TEXTURE_DIR .. "poised_p",
-	glow = CP_TEXTURE_DIR .. "poised_p_glow",
 	flash = CP_TEXTURE_DIR .. "cp_glow",
 	sheen = CP_TEXTURE_DIR .. "cb_spark",
 }
-local RUNE_FADE_IN, RUNE_FADE_OUT = 0.26, 0.2
-local RUNE_LEAVE, RUNE_LEAVE_QUICK = 0.48, 0.32
-local RUNE_RING_TURN = 24
-local RUNE_BREATH_LOW, RUNE_BREATH_TIME = 0.74, 1.5
+local RUNE_LAYERS = { "glow", "disc", "ring", "glyph" }
+local RUNE_LEAVE = 0.32
+local RUNE_BREATH_LOW, RUNE_BREATH_TIME = 0.82, 1.5
 local RUNE_MOTES = 3
 local FLAT_TEXTURE = "Interface\\Buttons\\WHITE8X8"
+local EMPTY_POINTS = { { 0, 0 }, { 0.000001, 1 } }
+local FULL_POINTS = { { 0, 0 }, { 1, 1 } }
 
 local VALUE_UPDATE_THROTTLE = 0.016
 local ENERGY_UPDATE_THROTTLE = 0.01
@@ -146,6 +146,7 @@ function ResourceBar:Initialize()
 	self.initialized = false
 
 	self.cachedColors = {}
+	self.scaled = {}
 
 	self.lastValues = {
 		energy = -1,
@@ -205,6 +206,7 @@ function ResourceBar:CacheColors()
 	self.cachedColors.comboActive = self.db.comboActiveColor
 	self.cachedColors.comboMax = self.db.comboMaxColor
 	self.cachedColors.comboInactive = self.db.comboInactiveColor
+	if self.scaled then self.scaled = {} end
 end
 
 function ResourceBar:RefreshComboColors()
@@ -316,16 +318,7 @@ end
 
 function ResourceBar:EmptyCurve()
 	if self.emptyCurve == nil then
-		self.emptyCurve = false
-		if C_CurveUtil and C_CurveUtil.CreateCurve and UnitPowerPercent and Enum and Enum.LuaCurveType then
-			local ok, curve = pcall(C_CurveUtil.CreateCurve)
-			if ok and curve then
-				curve:SetType(Enum.LuaCurveType.Step)
-				curve:AddPoint(0, 0)
-				curve:AddPoint(0.000001, 1)
-				self.emptyCurve = curve
-			end
-		end
+		self.emptyCurve = UnitPowerPercent ~= nil and SoundAlerter.BarUtils:Curve("Step", EMPTY_POINTS) or false
 	end
 	return self.emptyCurve
 end
@@ -341,27 +334,37 @@ function ResourceBar:ApplyFadeSecret(barKey, config)
 		self:SetFaded(barKey, false)
 		return
 	end
-	local group = self.fadeGroups[barKey]
-	if group then group:Stop() end
+	if self.faded[barKey] ~= "curve" then
+		local group = self.fadeGroups[barKey]
+		if group then group:Stop() end
+		self.faded[barKey] = "curve"
+	end
 	self[barKey .. "Frame"]:SetAlpha(alpha)
-	self.faded[barKey] = "curve"
+end
+
+function ResourceBar:ForgetDraw(barKey, text)
+	self.lastText[barKey] = text
+	self.lastValues[barKey] = nil
+	self.scaled[barKey] = nil
+end
+
+function ResourceBar:GoIdle(barKey, text)
+	self.idle[barKey] = true
+	local bar = self[barKey .. "Bar"]
+	self:SetAnimating(barKey, false)
+	bar:SetValue(0)
+	bar:SetBackdropBorderColor(0.5, 0.5, 0.5, 1)
+	if bar.glow then bar.glow:SetAlpha(0) end
+	self[barKey .. "Text"]:SetText(text)
+	self:ForgetDraw(barKey, text)
+	return bar
 end
 
 function ResourceBar:ShowInactive(barKey, config)
 	if not self.idle[barKey] then
-		self.idle[barKey] = true
-		local bar = self[barKey .. "Bar"]
+		local bar = self:GoIdle(barKey, "0")
 		local color = self.cachedColors[barKey]
-		self:SetAnimating(barKey, false)
-		bar:SetValue(0)
-		if color then
-			bar:SetStatusBarColor(color.r, color.g, color.b)
-		end
-		bar:SetBackdropBorderColor(0.5, 0.5, 0.5, 1)
-		if bar.glow then bar.glow:SetAlpha(0) end
-		self[barKey .. "Text"]:SetText("0")
-		self.lastValues[barKey] = nil
-		self.lastText[barKey] = "0"
+		if color then bar:SetStatusBarColor(color.r, color.g, color.b) end
 	end
 	self:ApplyFade(barKey, config, true)
 end
@@ -411,15 +414,7 @@ function ResourceBar:ShowEstimate(barKey)
 	local bar = self[barKey .. "Bar"]
 	if not self.estimating then
 		self.estimating = true
-		self.idle[barKey] = true
-		self:SetAnimating(barKey, false)
-		bar:SetValue(0)
-		bar:SetBackdropBorderColor(0.5, 0.5, 0.5, 1)
-		if bar.glow then bar.glow:SetAlpha(0) end
-		local text = rank > 0 and ESTIMATE_TEXT or "0"
-		self[barKey .. "Text"]:SetText(text)
-		self.lastText[barKey] = text
-		self.lastValues[barKey] = nil
+		self:GoIdle(barKey, rank > 0 and ESTIMATE_TEXT or "0")
 		local estimate = self.estimate or self:BuildEstimate(barKey)
 		if rank > 0 then
 			local color = self.cachedColors[barKey]
@@ -474,15 +469,18 @@ function ResourceBar:DrawEstimate(now)
 	end
 end
 
-function ResourceBar:EndEstimate(barKey)
+function ResourceBar:EndEstimate()
 	self.estimating = nil
 	if self.estimate then self.estimate.clip:Hide() end
 	if self.estimateTicker then
 		self.estimateTicker:Cancel()
 		self.estimateTicker = nil
 	end
-	self.lastText[barKey] = nil
-	self.lastValues[barKey] = nil
+end
+
+local function FillEase()
+	local ease = Enum and Enum.StatusBarInterpolation
+	return ease and ease.ExponentialEaseOut
 end
 
 function ResourceBar:UpdateResourceBar(barKey, config)
@@ -505,19 +503,24 @@ function ResourceBar:UpdateResourceBar(barKey, config)
 	local current, max = config.getValueFunc()
 	if config.estimate then
 		self.catEnergy = current
-		if self.estimating then self:EndEstimate(barKey) end
+		if self.estimating then
+			self:EndEstimate()
+			self:ForgetDraw(barKey, nil)
+		end
 		local clock = self.furorClock
 		if clock and clock.form ~= "cat" then Furor.Note(clock, "cat", GetTime()) end
 	end
 	if current == nil or max == nil then return end
 
 	if issecretvalue(current) or issecretvalue(max) then
-		local color = self.cachedColors[barKey]
-		if color then
-			bar:SetStatusBarColor(color.r, color.g, color.b)
+		if self.scaled[barKey] ~= true then
+			local color = self.cachedColors[barKey]
+			if color then
+				bar:SetStatusBarColor(color.r, color.g, color.b)
+			end
+			if pcall(bar.SetMinMaxValues, bar, 0, max) then self.scaled[barKey] = true end
 		end
-		pcall(bar.SetMinMaxValues, bar, 0, max)
-		pcall(bar.SetValue, bar, current)
+		pcall(bar.SetValue, bar, current, FillEase())
 		pcall(self[textName].SetFormattedText, self[textName], "%d", current)
 
 		self.lastValues[barKey] = nil
@@ -531,8 +534,11 @@ function ResourceBar:UpdateResourceBar(barKey, config)
 
 	if config.shouldUpdate(self, current, self.lastValues[barKey]) then
 		local extent = self.extents[barKey] or BAR_WIDTH
-		bar:SetMinMaxValues(0, max)
-		bar:SetValue(math_floor(current / max * extent + 0.5) / extent * max)
+		if self.scaled[barKey] ~= max then
+			bar:SetMinMaxValues(0, max)
+			self.scaled[barKey] = max
+		end
+		bar:SetValue(math_floor(current / max * extent + 0.5) / extent * max, FillEase())
 
 		local newText = tostring(current)
 
@@ -688,11 +694,13 @@ function ResourceBar:RegisterEvents()
 			if unitId ~= "player" then return end
 			if formEvent and event == formEvent then
 				self.idle[barKey] = nil
+				self.scaled[barKey] = nil
 				self:RefreshBar(barKey)
 				return
 			end
 			if self.idle[barKey] then return end
 			if powerToken and powerType ~= powerToken then return end
+			if event == "UNIT_MAXPOWER" or event == "UNIT_MAXHEALTH" then self.scaled[barKey] = nil end
 			self:RefreshBar(barKey)
 		end)
 	end
@@ -923,12 +931,6 @@ local function Shift(group, order, x, y, duration, smoothing)
 	return step
 end
 
-local function Turn(group, order, degrees, duration, smoothing)
-	local step = Step(group, "Rotation", order, duration, smoothing)
-	step:SetDegrees(degrees)
-	return step
-end
-
 local function RuneTexture(parent, layer, path, size, alpha, blend)
 	local texture = parent:CreateTexture(nil, layer)
 	texture:SetTexture(path)
@@ -940,114 +942,63 @@ local function RuneTexture(parent, layer, path, size, alpha, blend)
 	return texture
 end
 
+local function RuneLayer(parent, path, size, level)
+	local layer = CreateFrame("StatusBar", nil, parent)
+	layer:SetSize(size, size)
+	layer:SetPoint("CENTER", parent, "CENTER", 0, 0)
+	layer:SetFrameLevel(level)
+	layer:SetOrientation("VERTICAL")
+	layer:SetMinMaxValues(0, 1)
+	layer:SetStatusBarTexture(path)
+	layer:SetValue(0)
+	return layer
+end
+
 function ResourceBar:CreateRune()
 	local bar = self.energyBar
 	local BarUtils = SoundAlerter.BarUtils
 	local size = BarUtils:Snap(BAR_HEIGHT * RUNE_SCALE, bar)
-	local gate = CreateFrame("Frame", nil, bar)
-	gate:SetSize(size, size)
-	gate:SetPoint("LEFT", bar, "RIGHT", BarUtils:Snap(RUNE_GAP, bar), 0)
-	gate:SetFrameLevel(bar:GetFrameLevel() + 4)
-	local holder = CreateFrame("Frame", nil, gate)
-	holder:SetAllPoints(gate)
+	local holder = CreateFrame("Frame", nil, bar)
+	holder:SetSize(size, size)
+	holder:SetPoint("LEFT", bar, "RIGHT", BarUtils:Snap(RUNE_GAP, bar), 0)
+	holder:SetFrameLevel(bar:GetFrameLevel() + 4)
 	holder:Hide()
-	local glyphFrame = CreateFrame("Frame", nil, holder)
-	glyphFrame:SetAllPoints(holder)
-	glyphFrame:SetFrameLevel(holder:GetFrameLevel() + 2)
 
-	local rune = { gate = gate, holder = holder, glyphFrame = glyphFrame, size = size }
-	rune.disc = RuneTexture(holder, "BACKGROUND", RUNE_TEXTURES.disc, size, RUNE_DISC_ALPHA)
-	rune.ring = RuneTexture(holder, "ARTWORK", RUNE_TEXTURES.ring, size, 0.85)
-	rune.flash = RuneTexture(holder, "OVERLAY", RUNE_TEXTURES.flash, size * 2, 0, "ADD")
-	rune.glow = RuneTexture(glyphFrame, "BACKGROUND", RUNE_TEXTURES.glow, size, 0.6, "ADD")
-	rune.glyph = RuneTexture(glyphFrame, "ARTWORK", RUNE_TEXTURES.glyph, size, 1)
+	local rune = { holder = holder, size = size, layers = {}, state = "off" }
+	local base = holder:GetFrameLevel()
+	for index, key in ipairs(RUNE_LAYERS) do
+		rune.layers[index] = RuneLayer(holder, RUNE_TEXTURES[key], size, base + index)
+	end
+	rune.glyph = rune.layers[#rune.layers]
 
-	local ringIn = rune.ring:CreateAnimationGroup()
-	Fade(ringIn, 1, 0, 0, 0.42)
-	Grow(ringIn, 1, 0.9, 0.01)
-	Fade(ringIn, 2, 0, 0.85, 0.15)
-	Grow(ringIn, 2, 1.12 / 0.9, 0.15, "OUT")
-	Grow(ringIn, 3, 1 / 1.12, 0.19, "IN_OUT")
-	local discIn = rune.disc:CreateAnimationGroup()
-	Fade(discIn, 1, 0, 0, 0.01)
-	Grow(discIn, 1, 0.85, 0.01)
-	Fade(discIn, 2, 0, RUNE_DISC_ALPHA, 0.3)
-	Grow(discIn, 2, 1 / 0.85, 0.3, "OUT")
-	local glyphIn = glyphFrame:CreateAnimationGroup()
-	local drop = size * 0.3
-	Fade(glyphIn, 1, 0, 0, 0.12)
-	Grow(glyphIn, 1, 1.35, 0.01)
-	Shift(glyphIn, 1, 0, drop, 0.01)
-	Fade(glyphIn, 2, 0, 1, 0.32)
-	Grow(glyphIn, 2, 0.94 / 1.35, 0.32, "OUT")
-	Shift(glyphIn, 2, 0, -drop, 0.32, "OUT")
-	Grow(glyphIn, 3, 1.03 / 0.94, 0.1, "OUT")
-	Grow(glyphIn, 4, 1 / 1.03, 0.1, "IN_OUT")
-	glyphIn:SetScript("OnFinished", function() self:StartRuneIdle() end)
-	local flashIn = rune.flash:CreateAnimationGroup()
-	Fade(flashIn, 1, 0, 0, 0.38)
-	Grow(flashIn, 1, 0.7, 0.01)
-	Fade(flashIn, 2, 0, 0.85, 0.11)
-	Grow(flashIn, 2, 1 / 0.7, 0.11, "OUT")
-	Fade(flashIn, 3, 0.85, 0, 0.27, "IN")
-	Grow(flashIn, 3, 1.5, 0.27, "OUT")
-	local fadeIn = holder:CreateAnimationGroup()
-	Fade(fadeIn, 1, 0, 1, RUNE_FADE_IN, "OUT")
-	fadeIn:SetScript("OnFinished", function() self:StartRuneIdle() end)
-	rune.appear = { ringIn, discIn, glyphIn }
-	rune.flashIn, rune.fadeIn = flashIn, fadeIn
-
-	local ringIdle = rune.ring:CreateAnimationGroup()
-	ringIdle:SetLooping("REPEAT")
-	Turn(ringIdle, 1, -360, RUNE_RING_TURN)
-	local breathe = glyphFrame:CreateAnimationGroup()
+	local breathe = rune.glyph:CreateAnimationGroup()
 	breathe:SetLooping("BOUNCE")
 	Fade(breathe, 1, 1, RUNE_BREATH_LOW, RUNE_BREATH_TIME, "IN_OUT")
-	rune.idle = { ringIdle, breathe }
+	rune.breathe = breathe
 
-	local ringOut = rune.ring:CreateAnimationGroup()
-	rune.ringTurn = Turn(ringOut, 1, -260, RUNE_LEAVE, "IN")
-	rune.ringShrink = Grow(ringOut, 1, 0.1, RUNE_LEAVE, "IN")
-	local discOut = rune.disc:CreateAnimationGroup()
-	rune.discShrink = Grow(discOut, 1, 0.2, RUNE_LEAVE, "IN")
-	rune.discFade = Fade(discOut, 1, RUNE_DISC_ALPHA, 0, RUNE_LEAVE, "IN")
-	local glyphOut = glyphFrame:CreateAnimationGroup()
-	rune.glyphSwell = Grow(glyphOut, 1, 1.1, RUNE_LEAVE * 0.2, "OUT")
-	rune.glyphPull = Grow(glyphOut, 2, 0.05 / 1.1, RUNE_LEAVE * 0.8, "IN")
-	local holderOut = holder:CreateAnimationGroup()
-	rune.holdLit = Fade(holderOut, 1, 1, 1, RUNE_LEAVE * 0.8)
-	rune.holdDrop = Fade(holderOut, 2, 1, 0, RUNE_LEAVE * 0.2)
-	holderOut:SetScript("OnFinished", function() self:EndRuneLeave() end)
-	local fadeOut = holder:CreateAnimationGroup()
-	Fade(fadeOut, 1, 1, 0, RUNE_FADE_OUT, "IN")
-	fadeOut:SetScript("OnFinished", function() self:EndRuneLeave() end)
-	rune.leave = { ringOut, discOut, glyphOut, holderOut }
-	rune.fadeOut = fadeOut
-	rune.leaveTime = RUNE_LEAVE
+	local leave = holder:CreateAnimationGroup()
+	Fade(leave, 1, 1, 0, RUNE_LEAVE, "IN")
+	leave:SetScript("OnFinished", function() self:EndRuneLeave() end)
+	rune.leave = leave
 
-	local timerFrame = CreateFrame("Frame", nil, UIParent)
-	timerFrame:SetSize(1, 1)
-	timerFrame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", -10, -10)
-	timerFrame:SetAlpha(0)
-	local overdue = timerFrame:CreateAnimationGroup()
-	rune.overdueStep = Fade(overdue, 1, 0, 0, SA_RuneModel.Window(SA_RuneModel.GAP))
-	overdue:SetScript("OnFinished", function() self:OnRuneOverdue() end)
-	rune.overdue, rune.window = overdue, SA_RuneModel.Window(SA_RuneModel.GAP)
-
-	rune.state, rune.gap = "off", SA_RuneModel.GAP
 	self.rune = rune
 	self:BuildRuneExtras()
 end
 
 function ResourceBar:BuildRuneExtras()
 	local rune = self.rune
-	if rune.motes or self.db.comboAnimQuality ~= "high" then return end
+	if rune.extras or self.db.comboAnimQuality ~= "high" then return end
 	local size = rune.size
+	local extras = CreateFrame("Frame", nil, rune.holder)
+	extras:SetAllPoints(rune.holder)
+	extras:SetFrameLevel(rune.holder:GetFrameLevel() + #RUNE_LAYERS + 1)
+	extras:SetAlpha(0)
+	rune.extras = extras
 	rune.motes = {}
 	for index = 1, RUNE_MOTES do
-		local mote = RuneTexture(rune.holder, "OVERLAY", RUNE_TEXTURES.flash, size * 0.16, 0, "ADD")
+		local mote = RuneTexture(extras, "OVERLAY", RUNE_TEXTURES.flash, size * 0.16, 0, "ADD")
 		mote:ClearAllPoints()
-		mote:SetPoint("CENTER", rune.holder, "CENTER", (index - 2) * size * 0.22, -size * 0.18)
+		mote:SetPoint("CENTER", extras, "CENTER", (index - 2) * size * 0.22, -size * 0.18)
 		local rise = mote:CreateAnimationGroup()
 		rise:SetLooping("REPEAT")
 		Fade(rise, 1, 0, 0, 0.05 + (index - 1) * 0.6)
@@ -1057,16 +1008,16 @@ function ResourceBar:BuildRuneExtras()
 		Fade(rise, 3, 0.9, 0, 1.35, "IN")
 		rune.motes[index] = rise
 	end
-	local sheen = rune.glyphFrame:CreateTexture(nil, "OVERLAY")
+	local sheen = extras:CreateTexture(nil, "OVERLAY")
 	sheen:SetTexture(RUNE_TEXTURES.sheen)
 	sheen:SetBlendMode("ADD")
 	sheen:SetVertexColor(1, 1, 1, 1)
 	sheen:SetSize(size * 0.3, size)
-	sheen:SetPoint("RIGHT", rune.glyphFrame, "LEFT", 0, 0)
+	sheen:SetPoint("RIGHT", extras, "LEFT", 0, 0)
 	sheen:SetAlpha(0)
-	local mask = rune.glyphFrame:CreateMaskTexture()
+	local mask = extras:CreateMaskTexture()
 	mask:SetTexture(RUNE_TEXTURES.glyph, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-	mask:SetAllPoints(rune.glyph)
+	mask:SetAllPoints(extras)
 	sheen:AddMaskTexture(mask)
 	local sweep = sheen:CreateAnimationGroup()
 	sweep:SetLooping("REPEAT")
@@ -1087,22 +1038,18 @@ end
 
 function ResourceBar:StopRuneMotion()
 	local rune = self.rune
-	StopAll(rune.appear)
-	StopAll(rune.idle)
-	StopAll(rune.leave)
+	rune.breathe:Stop()
+	rune.leave:Stop()
 	StopAll(rune.motes)
-	rune.flashIn:Stop()
-	rune.fadeIn:Stop()
-	rune.fadeOut:Stop()
 	if rune.sweep then rune.sweep:Stop() end
 end
 
 function ResourceBar:StartRuneIdle()
 	local rune = self.rune
-	if not rune or rune.state ~= "shown" then return end
+	if not rune or rune.state ~= "on" then return end
 	local quality = self.db.comboAnimQuality
 	if quality == "low" then return end
-	PlayAll(rune.idle)
+	rune.breathe:Play()
 	if quality == "high" then
 		self:BuildRuneExtras()
 		PlayAll(rune.motes)
@@ -1112,79 +1059,45 @@ end
 
 function ResourceBar:RuneCurve()
 	if self.runeCurve == nil then
-		self.runeCurve = false
-		if C_CurveUtil and C_CurveUtil.CreateCurve and UnitPowerPercent and Enum and Enum.LuaCurveType then
-			local ok, curve = pcall(C_CurveUtil.CreateCurve)
-			if ok and curve then
-				curve:SetType(Enum.LuaCurveType.Step)
-				curve:AddPoint(0, 0)
-				curve:AddPoint(1, 1)
-				self.runeCurve = curve
-			end
-		end
+		self.runeCurve = UnitPowerPercent ~= nil and SoundAlerter.BarUtils:Curve("Step", FULL_POINTS) or false
 	end
 	return self.runeCurve
 end
 
-function ResourceBar:ApplyRuneGate()
+function ResourceBar:ApplyRuneValue()
 	local rune = self.rune
-	if rune.state == "leaving" then return end
-	local curve = self:RuneCurve()
-	if not curve then return end
-	local ok, alpha = pcall(UnitPowerPercent, "player", POWER_TYPE_ENERGY, false, curve)
-	if ok then rune.gate:SetAlpha(alpha) end
+	local ok, full = pcall(UnitPowerPercent, "player", POWER_TYPE_ENERGY, false, rune.curve)
+	if not ok then return end
+	local layers, ease = rune.layers, rune.ease
+	for index = 1, #layers do
+		if ease then layers[index]:SetValue(full, ease) else layers[index]:SetValue(full) end
+	end
+	if rune.extras then rune.extras:SetAlpha(full) end
 end
 
-function ResourceBar:RestartRuneTimer()
-	local rune = self.rune
-	local window = SA_RuneModel.Window(rune.gap)
-	if window ~= rune.window then
-		rune.window = window
-		rune.overdueStep:SetDuration(window)
-	end
-	rune.overdue:Stop()
-	rune.overdue:Play()
+function ResourceBar:RuneEase()
+	if self.db.comboAnimQuality == "low" then return nil end
+	return FillEase()
 end
 
 function ResourceBar:ShowRune()
 	local rune = self.rune
-	rune.state = "shown"
-	rune.doubt = false
+	rune.state = "on"
 	self:StopRuneMotion()
-	self:ApplyRuneGate()
+	rune.ease = self:RuneEase()
+	local layers = rune.layers
+	for index = 1, #layers do layers[index]:SetValue(0) end
 	rune.holder:SetAlpha(1)
 	rune.holder:Show()
-	if self.db.comboAnimQuality == "low" then
-		rune.fadeIn:Play()
-		return
-	end
-	PlayAll(rune.appear)
-	if self.db.comboAnimQuality == "high" then rune.flashIn:Play() end
+	self:StartRuneIdle()
+	self:ApplyRuneValue()
 end
 
-function ResourceBar:LeaveRune(quick)
+function ResourceBar:LeaveRune()
 	local rune = self.rune
 	rune.state = "leaving"
-	rune.doubt = false
 	self:StopRuneMotion()
-	rune.gate:SetAlpha(1)
-	if self.db.comboAnimQuality == "low" then
-		rune.fadeOut:Play()
-		return
-	end
-	local time = quick and RUNE_LEAVE_QUICK or RUNE_LEAVE
-	if time ~= rune.leaveTime then
-		rune.leaveTime = time
-		rune.ringTurn:SetDuration(time)
-		rune.ringShrink:SetDuration(time)
-		rune.discShrink:SetDuration(time)
-		rune.discFade:SetDuration(time)
-		rune.glyphSwell:SetDuration(time * 0.2)
-		rune.glyphPull:SetDuration(time * 0.8)
-		rune.holdLit:SetDuration(time * 0.8)
-		rune.holdDrop:SetDuration(time * 0.2)
-	end
-	PlayAll(rune.leave)
+	rune.leave:Play()
 end
 
 function ResourceBar:EndRuneLeave()
@@ -1192,18 +1105,7 @@ function ResourceBar:EndRuneLeave()
 	if rune.state ~= "leaving" then return end
 	self:StopRuneMotion()
 	rune.holder:Hide()
-	rune.state = rune.armed and "armed" or "off"
-	self:ApplyRuneGate()
-end
-
-function ResourceBar:OnRuneOverdue()
-	local rune = self.rune
-	if not (rune and rune.armed) then return end
-	if rune.state == "armed" then
-		self:ShowRune()
-	elseif rune.state == "shown" then
-		rune.doubt = false
-	end
+	rune.state = "off"
 end
 
 function ResourceBar:RuneEnergyForm()
@@ -1211,61 +1113,32 @@ function ResourceBar:RuneEnergyForm()
 	return Plain((UnitPowerType("player"))) == POWER_TYPE_ENERGY
 end
 
-function ResourceBar:RefreshRune(reason)
+function ResourceBar:RefreshRune()
 	local rune = self.rune
 	if not rune then return end
-	local armed = SA_RuneModel.Armed(rune.enabled, not InCombatLockdown(), self:RuneEnergyForm())
+	local armed = rune.enabled == true and not InCombatLockdown() and self:RuneEnergyForm()
 	if armed == rune.armed then return end
 	rune.armed = armed
 	local events = self.poisedEvents
 	if armed then
 		events:RegisterUnitEvent("UNIT_POWER_FREQUENT", "player")
-		rune.last = nil
-		if rune.state == "off" then rune.state = "armed" end
-		self:ApplyRuneGate()
-		self:RestartRuneTimer()
+		self:ShowRune()
 	else
 		events:UnregisterEvent("UNIT_POWER_FREQUENT")
-		rune.overdue:Stop()
-		if rune.state == "shown" then
-			self:LeaveRune(reason == "combat")
-		elseif rune.state == "armed" then
-			rune.state = "off"
-		end
+		if rune.state == "on" then self:LeaveRune() end
 	end
 end
 
 function ResourceBar:OnRuneEnergy(powerType)
 	if powerType ~= "ENERGY" then return end
-	local rune = self.rune
-	local now = GetTime()
-	if rune.last then rune.gap = SA_RuneModel.Learn(rune.gap, now - rune.last) end
-	rune.last = now
-	if rune.state == "shown" and rune.doubt then
-		self:DropRune()
-	else
-		rune.doubt = rune.state == "shown"
-		self:ApplyRuneGate()
-	end
-	self:RestartRuneTimer()
-end
-
-function ResourceBar:DropRune()
-	local rune = self.rune
-	rune.doubt = false
-	self:StopRuneMotion()
-	rune.holder:Hide()
-	rune.state = "armed"
-	self:ApplyRuneGate()
+	if self.rune.state == "on" then self:ApplyRuneValue() end
 end
 
 function ResourceBar:OnPoisedEvent(event, arg1, arg2)
 	if event == "UNIT_POWER_FREQUENT" then
 		self:OnRuneEnergy(arg2)
-	elseif event == "PLAYER_REGEN_DISABLED" then
-		self:RefreshRune("combat")
-	elseif event == "PLAYER_REGEN_ENABLED" or event == "UNIT_DISPLAYPOWER" then
-		self:RefreshRune("form")
+	elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" or event == "UNIT_DISPLAYPOWER" then
+		self:RefreshRune()
 	elseif event == "PLAYER_LEVEL_UP" then
 		self:UpdatePoisedTracking(arg1)
 	end
@@ -1273,21 +1146,23 @@ end
 
 function ResourceBar:ApplyPoisedQuality()
 	local rune = self.rune
-	if not rune or rune.state ~= "shown" then return end
-	StopAll(rune.idle)
-	StopAll(rune.motes)
-	if rune.sweep then rune.sweep:Stop() end
+	if not rune or rune.state ~= "on" then return end
+	self:StopRuneMotion()
+	rune.ease = self:RuneEase()
 	self:StartRuneIdle()
+	self:ApplyRuneValue()
 end
 
 function ResourceBar:UpdatePoisedTracking(level)
 	local info = self.poisedInfo
 	if not info or not self.db then return end
 	level = tonumber(level) or Plain(UnitLevel("player")) or 0
-	local enabled = self.db.poisedGlow == true and self.db.energyEnabled == true and level >= info.level
+	local curve = self:RuneCurve()
+	local enabled = curve ~= false and self.db.poisedGlow == true and self.db.energyEnabled == true and level >= info.level
 	local events = self.poisedEvents
 	if enabled then
 		if not self.rune then self:CreateRune() end
+		self.rune.curve = curve
 		events:RegisterEvent("PLAYER_REGEN_DISABLED")
 		events:RegisterEvent("PLAYER_REGEN_ENABLED")
 		if self.poisedClass == "DRUID" then events:RegisterUnitEvent("UNIT_DISPLAYPOWER", "player") end
@@ -1298,7 +1173,7 @@ function ResourceBar:UpdatePoisedTracking(level)
 	end
 	if not self.rune then return end
 	self.rune.enabled = enabled
-	self:RefreshRune("form")
+	self:RefreshRune()
 end
 
 function ResourceBar:UNIT_POWER_FREQUENT(event, unitId, powerType)
@@ -1476,6 +1351,7 @@ function ResourceBar:ApplyBarTexture()
 			SoundAlerter.BarTexture:Apply(self[barName], texture, quality)
 		end
 	end
+	if self.scaled then self.scaled = {} end
 end
 
 local BAR_FRAMES = { energyScale = "energyFrame", rageScale = "rageFrame", healthScale = "healthFrame", manaScale = "manaFrame", comboScale = "comboFrame" }
@@ -1545,6 +1421,7 @@ function ResourceBar:Layout()
 
 			self.extents[barKey] = math_max(1, math_floor(barWidth * BarUtils:PixelsPerUnit(bar) + 0.5))
 			self.lastValues[barKey] = -1
+			self.scaled[barKey] = nil
 
 			self.anchorOf[barKey]:Place()
 			self:RefreshBar(barKey)

@@ -8,6 +8,15 @@
 	<Binding name="CLICK SA_TrinketWeaponButton:Healing" category="SoundAlerter"/>
 	<Binding name="SOUNDALERTER_NEXTSET" category="SoundAlerter">SA_Actions.Run("nextset")</Binding>
 	<Binding name="SOUNDALERTER_PREVSET" category="SoundAlerter">SA_Actions.Run("prevset")</Binding>
+	<Binding name="CLICK SA_TrinketConsumableHeal:LeftButton" category="SoundAlerter"/>
+	<Binding name="CLICK SA_TrinketConsumableMana:LeftButton" category="SoundAlerter"/>
+	<Binding name="CLICK SA_TrinketConsumablePotion:LeftButton" category="SoundAlerter"/>
+	<Binding name="CLICK SA_TrinketConsumableElixir:LeftButton" category="SoundAlerter"/>
+	<Binding name="CLICK SA_TrinketConsumableFlask:LeftButton" category="SoundAlerter"/>
+	<Binding name="CLICK SA_TrinketConsumableFood:LeftButton" category="SoundAlerter"/>
+	<Binding name="CLICK SA_TrinketConsumableBandage:LeftButton" category="SoundAlerter"/>
+	<Binding name="CLICK SA_TrinketConsumableWeapon:LeftButton" category="SoundAlerter"/>
+	<Binding name="CLICK SA_TrinketConsumableConjured:LeftButton" category="SoundAlerter"/>
 	<Binding name="SOUNDALERTER_OPTIONS" header="SOUNDALERTER_WINDOWS" category="SoundAlerter">SA_Actions.Run("options")</Binding>
 	<Binding name="SOUNDALERTER_FINDER" category="SoundAlerter">SA_Actions.Run("finder")</Binding>
 	<Binding name="SOUNDALERTER_STATS" category="SoundAlerter">SA_Actions.Run("stats")</Binding>

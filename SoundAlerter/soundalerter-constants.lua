@@ -187,6 +187,26 @@ SA_COMPAT.ItemCooldown = function(itemID)
     return SA_COMPAT.Plain(start), SA_COMPAT.Plain(duration), SA_COMPAT.Plain(enable)
 end
 
+SA_COMPAT.ItemCount = function(itemID)
+    local read = C_Item and C_Item.GetItemCount
+    if not read then return nil end
+    return SA_COMPAT.Plain(read(itemID, false, false))
+end
+
+SA_COMPAT.ItemCounts = function(itemID)
+    local read = C_Item and C_Item.GetItemCount
+    if not read then return nil end
+    return SA_COMPAT.Plain(read(itemID, false, false)), SA_COMPAT.Plain(read(itemID, false, true))
+end
+
+SA_COMPAT.TooltipLines = function(reader, ...)
+    local read = C_TooltipInfo and C_TooltipInfo[reader]
+    if not read then return nil end
+    local ok, data = pcall(read, ...)
+    if not ok or type(data) ~= "table" or type(data.lines) ~= "table" then return nil end
+    return data.lines
+end
+
 SA_COMPAT.EquipItem = function(itemID, slot)
     local equip = C_Item and C_Item.EquipItemByName or EquipItemByName
     equip(itemID, slot)

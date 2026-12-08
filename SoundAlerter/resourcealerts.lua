@@ -120,22 +120,9 @@ function CustomAlerts:ReleaseAll()
 end
 
 function CustomAlerts:Curve(kind, points)
-    local signature = Model.Signature(kind, points)
-    local cached = self.curves[signature]
-    if cached ~= nil then return cached or nil end
-    local curve = false
-    if C_CurveUtil and C_CurveUtil.CreateCurve and Enum and Enum.LuaCurveType then
-        local ok, made = pcall(C_CurveUtil.CreateCurve)
-        if ok and made then
-            local built = pcall(made.SetType, made, Enum.LuaCurveType[kind])
-            for index = 1, #points do
-                built = built and pcall(made.AddPoint, made, points[index][1], points[index][2])
-            end
-            if built then curve = made end
-        end
-    end
-    if not curve and self.addon and self.addon.Debug then self.addon:Debug("Custom", "curve %s could not be built; the alert stays hidden", signature) end
-    self.curves[signature] = curve
+    local BarUtils = SoundAlerter.BarUtils
+    local curve, fresh = BarUtils:Curve(kind, points)
+    if not curve and fresh and self.addon and self.addon.Debug then self.addon:Debug("Custom", "curve %s could not be built; the alert stays hidden", BarUtils.CurveKey(kind, points)) end
     return curve or nil
 end
 
@@ -563,7 +550,7 @@ end
 function CustomAlerts:Initialize()
     if self.initialized then return end
     self.active, self.spare, self.rules, self.sounders, self.sounderCurves = {}, {}, {}, {}, {}
-    self.byKey, self.keys, self.keyInfo, self.curves, self.unitFrames = {}, {}, {}, {}, {}
+    self.byKey, self.keys, self.keyInfo, self.unitFrames = {}, {}, {}, {}
     self.state = { combat = false, zone = "world", form = 0, auras = {} }
     self.needs, self.auraNames, self.edge, self.fields = {}, {}, setmetatable({}, { __mode = "k" }), {}
     self.flashes, self.flashIndex = {}, 0

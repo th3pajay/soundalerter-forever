@@ -166,8 +166,9 @@ function Voice:AddSetting(card, spec)
     return entry
 end
 
-function Voice:Changed()
-    if self.spec.changed then self.spec.changed() end
+function Voice:Write(changes)
+    if next(changes) == nil then return end
+    self.spec.write(changes)
 end
 
 function Voice:Change(entry, value)
@@ -175,13 +176,11 @@ function Voice:Change(entry, value)
     local settings = self:Db()
     if spec.kind == "text" and settings[spec.key] == value then return end
     if spec.invert then value = not value end
-    settings[spec.key] = value
+    self:Write({ [spec.key] = value })
     if spec.after then spec.after(value, settings) end
     if spec.chat then
-        if self.spec.tracking then self.spec.tracking() end
         self:RefreshChat()
     else
-        self:Changed()
         self:Refresh()
     end
     FX.Flash(entry.flash)
@@ -348,33 +347,28 @@ function Voice:SelectedEntry(entries, onCount)
     return pick
 end
 
-function Voice:ChatTouched()
-    if self.spec.tracking then self.spec.tracking() end
-end
-
 function Voice:ApplySelectedPreset()
     local entry = self:SelectedEntry(self:PresetList())
     if not entry then return end
     local settings = self:Db()
-    local before = {}
-    local voice = Model.ApplySet(settings, self.model, entry.set, before)
-    local chat = Model.ApplyChat(settings, entry.chat, before)
+    local before, changes = {}, {}
+    local voice = Model.ApplySet(settings, self.model, entry.set, before, changes)
+    local chat = Model.ApplyChat(settings, entry.chat, before, changes)
     if voice + chat == 0 then return end
+    self:Write(changes)
     Model.PushHistory(self.history, entry.name, before)
     self.history[#self.history].chat = chat > 0
     self.spec.print("Preset applied: " .. entry.name)
-    if chat > 0 then self:ChatTouched() end
-    self:Changed()
     self:SpellsChanged()
     self:FlashChanged(Model.TouchedSpells(self.model, before))
 end
 
 function Voice:UndoPreset()
-    local step = Model.PopHistory(self:Db(), self.history)
+    local changes = {}
+    local step = Model.PopHistory(self.history, changes)
     if not step then return end
+    self:Write(changes)
     self.spec.print("Undone: " .. step.name)
-    if step.chat then self:ChatTouched() end
-    self:Changed()
     self:SpellsChanged()
     self:FlashChanged(Model.TouchedSpells(self.model, step.before))
 end
@@ -387,7 +381,6 @@ function Voice:SaveCurrentPreset()
     box:ClearFocus()
     self.selectedPreset = saved
     self.spec.print("Preset saved: " .. saved.name)
-    self:Changed()
     self:SyncPresets()
     self:LayoutSpells()
 end
@@ -404,7 +397,6 @@ function Voice:UpdateSelectedPreset()
     self.updateArmedAt = nil
     Model.OverwriteSaved(self:Db(), self.model, entry.saved)
     self.spec.print("Preset updated: " .. entry.name)
-    self:Changed()
     self:SyncPresets()
 end
 
@@ -421,7 +413,6 @@ function Voice:DeleteSelectedPreset()
     Model.DeleteSaved(self:Db(), entry.saved)
     self.selectedPreset = nil
     self.spec.print("Preset deleted: " .. entry.name)
-    self:Changed()
     self:SyncPresets()
     self:LayoutSpells()
 end
@@ -485,19 +476,19 @@ function Voice:TogglePill(row, pill)
     if self:Silenced(pill.event) then return end
     local settings = self:Db()
     local value = not Model.ChipOn(settings, row.spell, pill.event)
-    Model.SetChip(settings, row.spell, pill.event, value)
+    self:Write(Model.SetChip(row.spell, pill.event, value, {}))
     if value then self:PlayPill(pill) end
-    self:Changed()
     self:RowChanged(row)
 end
 
 function Voice:ToggleRow(row)
     local settings = self:Db()
     local spell = row.spell
-    local value, event = Model.ToggleTile(settings, spell, self.filter, self:SilencedSet())
+    local changes = {}
+    local value, event = Model.ToggleTile(settings, spell, self.filter, self:SilencedSet(), changes)
     if value == nil then return end
+    self:Write(changes)
     if value then self.spec.play(settings.sapath .. Model.SoundKeys(event, spell.eventKeys[event])[1] .. ".mp3") end
-    self:Changed()
     self:RowChanged(row)
     FX.Flash(row.flash)
 end
@@ -678,8 +669,7 @@ end
 function Voice:ToggleEventType(event)
     local settings = self:Db()
     local flag = Model.SILENCE_FLAG[event]
-    settings[flag] = not settings[flag]
-    self:Changed()
+    self:Write({ [flag] = not settings[flag] })
     self:SyncRows()
     self:SyncEventChips()
     self:SyncSummary()
@@ -814,9 +804,7 @@ function Voice:BuildStrip(parent)
     for _, row in ipairs(Model.ZONE_ROWS) do
         local key = row.key
         local chip = NewChip(self.zoneColumn.frame, row.label, function()
-            local settings = self:Db()
-            settings[key] = not settings[key]
-            self:Changed()
+            self:Write({ [key] = not self:Db()[key] })
             self:SyncStrip()
             self:SyncSummary()
         end)
@@ -827,9 +815,8 @@ function Voice:BuildStrip(parent)
     for _, row in ipairs(Model.WHO) do
         local key = row.key
         local chip = NewChip(self.whoColumn.frame, row.label, function()
-            Model.SetWho(self:Db(), key)
+            self:Write(Model.SetWho(key, {}))
             self:SyncStrip()
-            self:Changed()
         end)
         chip.key = key
         self.whoColumn.chips[#self.whoColumn.chips + 1] = chip
@@ -995,8 +982,7 @@ function Voice:EnsureDrawer(item)
 end
 
 function Voice:SetVisible(value)
-    Model.SetAll(self:Db(), self.visible, value, self.filter)
-    self:Changed()
+    self:Write(Model.SetAll(self.visible, value, self.filter, {}))
     self:SpellsChanged(false)
     local changed = {}
     for _, spell in ipairs(self.visible) do changed[spell.id] = true end
@@ -1458,7 +1444,7 @@ end
 function Voice:TypeText(key, value, source)
     local settings = self:Db()
     if settings[key] == value then return end
-    settings[key] = value
+    self:Write({ [key] = value })
     for _, entry in ipairs(self.textEntries[key] or {}) do
         if entry.control.frame ~= source then entry.control:Set(value) end
     end
@@ -1548,12 +1534,12 @@ function Voice:NewChatArea(area)
     local key = area.key
     if key == "spells" then
         entry.toggle = Kit.MakeToggle(head, function(value)
-            Model.SetAllChat(self:Db(), value)
+            self:Write(Model.SetAllChat(value, {}))
             self:RefreshChat()
         end)
     elseif area.toggle then
         entry.toggle = Kit.MakeToggle(head, function(value)
-            self:Db()[area.toggle] = value
+            self:Write({ [area.toggle] = value })
             self:RefreshChat()
         end)
     else
@@ -1595,14 +1581,14 @@ function Voice:EnsureAreaBody(entry)
     for _, channel in ipairs(Model.CHANNELS) do
         local channelKey = channel.key
         local chip = NewChip(body, channel.label, function()
-            Model.ToggleChannel(self:Db(), key, channelKey)
+            self:Write(Model.ToggleChannel(self:Db(), key, channelKey, {}))
             self:RefreshChat()
         end)
         chip.key = channelKey
         entry.chips[#entry.chips + 1] = chip
     end
     entry.copy = NewLink(body, "Use for all areas", function()
-        Model.CopyChannels(self:Db(), key)
+        self:Write(Model.CopyChannels(self:Db(), key, {}))
         self.spec.print(area.label .. " channels copied to every area")
         self:RefreshChat()
     end)
@@ -1647,7 +1633,7 @@ function Voice:NewChatGroup(parent, group)
     count:SetPoint("RIGHT", head, "RIGHT", -52, 0)
     local item = { group = group, frame = frame, head = head, caret = caret, count = count }
     item.toggle = Kit.MakeToggle(head, function(value)
-        Model.SetGroup(self:Db(), group, value)
+        self:Write(Model.SetGroup(group, value, {}))
         self:RefreshChat()
     end)
     item.toggle.frame:SetPoint("RIGHT", head, "RIGHT", -8, 0)
@@ -2001,7 +1987,7 @@ function Voice:ShowTab(key, animate)
 end
 
 function Voice:Reset()
-    Model.Reset(self:Db(), self.spec.defaults(), self.model)
+    self:Write(Model.Reset(self:Db(), self.spec.defaults(), self.model, {}))
     self.history = {}
     self:Refresh()
 end
@@ -2140,8 +2126,7 @@ function SoundAlerter:BuildVoiceAlertOptions()
             if play then play() end
         end,
         engineSupported = function() return SoundAlerter:EngineAuraSoundSupported() end,
-        changed = function() SoundAlerter:OnConfigTableChange(nil, "SoundAlerter") end,
-        tracking = function() SoundAlerter:InvalidateTrackedAuraIDs() end,
+        write = function(changes) SoundAlerter.Alerts:Write(changes) end,
         situation = function()
             local inInstance, instanceType = IsInInstance()
             return Model.PlaceFor(inInstance, instanceType, IsInGroup())

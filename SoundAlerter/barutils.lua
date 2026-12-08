@@ -81,6 +81,48 @@ local Group = {}
 Group.__index = Group
 
 local waiting, waiter, dragging = {}, nil, nil
+local SNAP_NEAR = 8
+
+local function Near(a, b, near)
+	return math.abs(a - b) < near
+end
+
+function BarUtils.SnapRect(rect, others, gap, near)
+	local left, bottom, width, height = rect[1], rect[2], rect[3], rect[4]
+	local top = bottom + height
+	for index = 1, #others do
+		local other = others[index]
+		local oLeft, oBottom, oWidth, oHeight = other[1], other[2], other[3], other[4]
+		local oTop, oRight = oBottom + oHeight, oLeft + oWidth
+		local rows = bottom < oTop + near and top > oBottom - near
+		local cols = left < oRight + near and left + width > oLeft - near
+		local alignTop = Near(top, oTop, near) and oTop - height or bottom
+		local alignLeft = Near(left, oLeft, near) and oLeft or left
+		if rows and Near(left, oRight + gap, near) then return oRight + gap, alignTop end
+		if rows and Near(left + width + gap, oLeft, near) then return oLeft - width - gap, alignTop end
+		if cols and Near(top + gap, oBottom, near) then return alignLeft, oBottom - gap - height end
+		if cols and Near(bottom, oTop + gap, near) then return alignLeft, oTop + gap end
+	end
+	return nil
+end
+
+local function snapAnchor(anchor)
+	local gap = anchor.group.snap
+	local frame = anchor.frame
+	local left, bottom, width, height = frame:GetRect()
+	if not left then return end
+	local others = {}
+	for _, other in ipairs(anchor.group.list) do
+		if other ~= anchor and other.frame:IsShown() then
+			local oLeft, oBottom, oWidth, oHeight = other.frame:GetRect()
+			if oLeft then others[#others + 1] = { oLeft, oBottom, oWidth, oHeight } end
+		end
+	end
+	local x, y = BarUtils.SnapRect({ left, bottom, width, height }, others, gap, SNAP_NEAR)
+	if not x then return nil end
+	local screenWidth, screenHeight = UIParent:GetSize()
+	return x + width / 2 - screenWidth / 2, y + height / 2 - screenHeight / 2
+end
 
 local function plateDragStop(plate)
 	local anchor = plate.anchor
@@ -89,7 +131,11 @@ local function plateDragStop(plate)
 	dragging = nil
 	waiter:UnregisterEvent("PLAYER_REGEN_DISABLED")
 	anchor.frame:StopMovingOrSizing()
-	anchor:Save()
+	if anchor.group.snap then
+		anchor:Save(snapAnchor(anchor))
+	else
+		anchor:Save()
+	end
 end
 
 local function onWaiterEvent(_, event)
@@ -162,8 +208,8 @@ function Anchor:Place()
 	BarUtils:Place(frame, x, y, self.last)
 end
 
-function Anchor:Save()
-	local x, y = BarUtils:Offset(self.frame)
+function Anchor:Save(x, y)
+	if not x then x, y = BarUtils:Offset(self.frame) end
 	if not x then return end
 	self.store.write(x, y)
 	self.last.px = nil
@@ -214,6 +260,10 @@ function Group:SetLocked(locked, shown)
 	self.unlocked = unlocked
 	local list = self.list
 	for index = 1, #list do showPlate(list[index], unlocked) end
+end
+
+function Group:SetSnap(gap)
+	self.snap = gap
 end
 
 function Group:Place()
@@ -297,6 +347,34 @@ function BarUtils:ShouldUpdate(lastUpdate, throttle)
 	end
 
 	return false, now
+end
+
+local curves = {}
+
+function BarUtils.CurveKey(kind, points)
+    local parts = { kind }
+    for index, point in ipairs(points) do parts[index + 1] = string.format("%.6f:%.4f", point[1], point[2]) end
+    return table.concat(parts, "|")
+end
+
+function BarUtils:Curve(kind, points)
+    local key = BarUtils.CurveKey(kind, points)
+    local cached = curves[key]
+    if cached ~= nil then return cached, false end
+    local curve = false
+    local kinds = C_CurveUtil and C_CurveUtil.CreateCurve and Enum and Enum.LuaCurveType
+    if kinds and kinds[kind] ~= nil then
+        local ok, made = pcall(C_CurveUtil.CreateCurve)
+        if ok and made then
+            local built = pcall(made.SetType, made, kinds[kind])
+            for index = 1, #points do
+                built = built and pcall(made.AddPoint, made, points[index][1], points[index][2])
+            end
+            if built then curve = made end
+        end
+    end
+    curves[key] = curve
+    return curve, true
 end
 
 SoundAlerter.BarUtils = BarUtils
