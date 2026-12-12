@@ -13,7 +13,8 @@ local HEADER_HEIGHT = 52
 local RAIL_WIDTH = 230
 local RAIL_GAP = 14
 local RAIL_ROW = 32
-local RAIL_TOP = 44
+local RAIL_TOP = 74
+local RAIL_BUTTON = 26
 local PREVIEW_HEIGHT = 84
 local TRY_ROW = 26
 local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
@@ -71,6 +72,19 @@ function Custom:Changed(field)
     self.spec.rebuild()
 end
 
+function Custom:BindHideAfter(alert)
+    local row, by = self.hideAfterRow, Model.TimedBy(alert)
+    row.control:Set(alert.showFor or 0)
+    row:SetActive(by ~= nil)
+    if by == "rule" then
+        row:SetHint("Hides it this many seconds after the rule becomes true. Off keeps it up while the rule holds.")
+    elseif by == "condition" then
+        row:SetHint("The timer starts when its combat, zone, form, buff or item condition becomes true. Crossing the line cannot start it: the game hides that value.")
+    else
+        row:SetHint("Add a combat, zone, form, buff or item condition to use it: the game hides this value, so only those can start the timer.", DANGER)
+    end
+end
+
 function Custom:Write(field, value)
     local alert = self:Alert()
     if not alert then return end
@@ -103,6 +117,32 @@ function Custom:SetSecond(on)
     if not alert then return end
     if on then Model.AddCheck(alert) else Model.RemoveCheck(alert, 2) end
     self:Changed("checks")
+end
+
+function Custom:PickItem(pick)
+    local alert = self:Alert()
+    if not alert then return end
+    if pick == "id" then
+        if Model.ItemPick(alert.item) == "id" then return end
+        alert.item = "id"
+    else
+        alert.item = pick
+    end
+    self:Changed("item")
+    self:AfterEdit()
+end
+
+function Custom:CommitItemId(value)
+    local alert = self:Alert()
+    if not alert then return end
+    local text = tostring(value or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if text ~= "" and not Model.IsSpellId(text) then
+        self.spec.print("Item IDs are numbers only.")
+        FX.Shake(self.itemIdRow.control.frame)
+        return
+    end
+    alert.item = text == "" and "id" or text
+    self:Changed("item")
 end
 
 function Custom:Rename(value)
@@ -167,7 +207,10 @@ function Custom:AddAlert(kind)
     local custom = self:Custom()
     local name = self.spec.newName(kind)
     local alert = Model.Add(custom, name, self.spec.everything(), kind)
-    if not alert then return end
+    if not alert then
+        if custom[name] then self:Select(name) end
+        return
+    end
     Model.Normalize(alert)
     self:Changed("kind")
     self.keys = Model.Sorted(custom, self.keys)
@@ -214,6 +257,11 @@ function Custom:BuildRail()
     self.newResource = Kit.MakeButton(rail, "+ Resource alert", function() self:AddAlert("resource") end)
     self.newResource.frame:SetSize(half, 26)
     self.newResource.frame:SetPoint("TOPLEFT", rail, "TOPLEFT", half + 4, 0)
+    self.newPotion = Kit.MakeButton(rail, "+ " .. Model.POTION_NAME, function() self:AddAlert("potion") end)
+    self.newPotion.frame:SetSize(RAIL_WIDTH, RAIL_BUTTON)
+    self.newPotion.frame:SetPoint("TOPLEFT", rail, "TOPLEFT", 0, -(RAIL_BUTTON + 4))
+    self.newPotion.frame:HookScript("OnEnter", function() Kit.ShowTip(self.newPotion.frame, Model.POTION_NAME, "A ready-made alert: in combat, when your health is below 20 % and a healing potion is ready, a potion icon and Use potion show in green. Edit it like any other alert.") end)
+    self.newPotion.frame:HookScript("OnLeave", Kit.HideTip)
     self.railRows = 10
     self.rows = {}
     self.scrollbar = Kit.MakeScrollbar(rail, function(fraction)
@@ -494,6 +542,36 @@ function Custom:BuildEditor()
     self.auraWantRow = self:AddRow(self.whenCard, { kind = "select", label = "That buff", options = Model.AURA_WANT, indent = 18,
         set = function(value) page:Write("auraWant", value) end })
 
+    self.itemCard = NewCard(child, "Item")
+    self.itemChips = {}
+    for _, pick in ipairs(Model.ITEM_PICKS) do
+        local key = pick[1]
+        local chip = Kit.MakeChip(self.itemCard.frame, pick[2], function() page:PickItem(key) end)
+        chip.key = key
+        self.itemChips[#self.itemChips + 1] = chip
+    end
+    self.itemIdRow = self:AddRow(self.itemCard, { kind = "text", label = "Item ID", hint = "", width = 120, tip = "The number in the item's link or on a database site. Numbers only.",
+        set = function(value) page:CommitItemId(value) end })
+    self.itemWantRow = self:AddRow(self.itemCard, { kind = "select", label = "That item", options = Model.ITEM_WANT,
+        set = function(value) page:Write("itemWant", value) end })
+    self.itemStatus = Text(self.itemCard.frame, 11.5, COLOR.muted)
+    if self.itemStatus.SetWordWrap then self.itemStatus:SetWordWrap(true) end
+    self.itemStatus:SetJustifyV("TOP")
+    self.itemCard.content = function(card, width, y)
+        local bottom = Kit.Flow(card.frame, self.itemChips, width - 24, 6, 12, y + 4, 28)
+        for _, row in ipairs(card.rows) do
+            row.frame:ClearAllPoints()
+            row.frame:SetPoint("TOPLEFT", card.frame, "TOPLEFT", 8, -bottom)
+            bottom = bottom + row.height
+        end
+        local text = self.itemStatus:GetText()
+        if not self.itemStatus:IsShown() or not text or text == "" then return bottom end
+        self.itemStatus:ClearAllPoints()
+        self.itemStatus:SetPoint("TOPLEFT", card.frame, "TOPLEFT", 14, -(bottom + 2))
+        self.itemStatus:SetWidth(width - 28)
+        return bottom + 6 + self.itemStatus:GetStringHeight()
+    end
+
     self.showCard = NewCard(child, "Show")
     self.badgeRow = self:AddRow(self.showCard, { kind = "toggle", label = "Text badge", hint = "A word in the alert stack, pulsing gently.",
         set = function(value) page:WriteVisual("badge", value) end })
@@ -522,6 +600,8 @@ function Custom:BuildEditor()
         set = function(value) page:Write("color", value) end })
     self.durationRow = self:AddRow(self.showCard, { kind = "range", label = "Show for", min = 1, max = 10, step = 0.5, unit = " s",
         set = function(value) page:Write("duration", value) end })
+    self.hideAfterRow = self:AddRow(self.showCard, { kind = "range", label = "Hide after", hint = "Off keeps it up while the rule holds.", min = 0, max = Model.SHOW_FOR_MAX, step = 1, unit = " s", zero = "Off",
+        set = function(value) page:Write("showFor", value) end })
     self.testRow = self:AddRow(self.showCard, { kind = "button", label = "Try it on screen", hint = "Shows the visual for a few seconds and plays the sound.", button = "Test",
         onClick = function() page:Test() end })
     self:BuildPreview(self.showCard)
@@ -612,8 +692,8 @@ function Custom:BuildEditor()
     self.none:SetText("Nothing selected. Create an alert on the left.")
 
     self.spellCards = { self.spellCard, self.eventsCard, self.showCard, self.soundCard }
-    self.resourceCards = { self.triggerCard, self.whenCard, self.showCard, self.soundCard }
-    self.allCards = { self.ruleCard, self.spellCard, self.eventsCard, self.triggerCard, self.whenCard, self.showCard, self.soundCard, self.sourceCard, self.destCard, self.placeCard }
+    self.resourceCards = { self.triggerCard, self.whenCard, self.itemCard, self.showCard, self.soundCard }
+    self.allCards = { self.ruleCard, self.spellCard, self.eventsCard, self.triggerCard, self.whenCard, self.itemCard, self.showCard, self.soundCard, self.sourceCard, self.destCard, self.placeCard }
 
     view.onWidth = function(width)
         self.width = width
@@ -700,6 +780,23 @@ function Custom:BindWhen(alert)
     self:ShowRows(self.whenCard, Visible(self.combatRow, self.zoneRow, self.formRow, self.auraRow, alert.aura ~= "" and self.auraWantRow))
 end
 
+function Custom:BindItem(alert)
+    local item = alert.item or ""
+    local pick = Model.ItemPick(item)
+    for _, chip in ipairs(self.itemChips) do chip:Set(chip.key == pick, true) end
+    local byId = pick == "id"
+    if byId then
+        self.itemIdRow.control:Set(item == "id" and "" or item)
+        local name = item ~= "id" and self.spec.itemName(tonumber(item)) or nil
+        self.itemIdRow:SetHint(item == "id" and "Type the item's ID." or (name and ("Item: " .. name) or "Unknown item ID"), (item ~= "id" and not name) and DANGER or nil)
+    end
+    self.itemWantRow.control:Set(alert.itemWant or "ready")
+    self:ShowRows(self.itemCard, Visible(byId and self.itemIdRow, item ~= "" and self.itemWantRow))
+    local status = item ~= "" and item ~= "id" and self.spec.itemStatus(item) or nil
+    self.itemStatus:SetText(status or "")
+    self.itemStatus:SetShown(status ~= nil)
+end
+
 function Custom:BindShow(alert)
     local visual = alert.visual or {}
     self.badgeRow.control:Set(visual.badge and true or false)
@@ -711,7 +808,9 @@ function Custom:BindShow(alert)
     self.textRow.control:Set(alert.text or "")
     self.colorRow.control:Set(alert.color)
     self.durationRow.control:Set(alert.duration or Model.DURATION)
-    self:ShowRows(self.showCard, Visible(self.badgeRow, self.glowRow, visual.glow and self.glowStrengthRow, self.iconRow, self.textRow, self.colorRow, not Model.IsResource(alert) and self.durationRow, self.testRow))
+    local resource = Model.IsResource(alert)
+    if resource then self:BindHideAfter(alert) end
+    self:ShowRows(self.showCard, Visible(self.badgeRow, self.glowRow, visual.glow and self.glowStrengthRow, self.iconRow, self.textRow, self.colorRow, not resource and self.durationRow, resource and self.hideAfterRow, self.testRow))
     for index, slot in ipairs(self.try) do
         local check = Model.IsResource(alert) and alert.checks[index]
         slot.shown = check and true or false
@@ -833,11 +932,13 @@ function Custom:BindEditor()
     local ctx = self.ctx
     ctx.formName = alert.form and alert.form > 0 and self.spec.formName(alert.form) or nil
     ctx.unitName = "Name"
+    ctx.itemName = tonumber(alert.item) and self.spec.itemName(tonumber(alert.item)) or nil
     self.sentence:SetText(Model.Describe(alert, ctx))
     self.notes:SetText(table.concat(Model.Explain(alert), "\n"))
     if Model.IsResource(alert) then
         self:BindChecks(alert)
         self:BindWhen(alert)
+        self:BindItem(alert)
     else
         self:BindSpell(alert)
     end
@@ -984,7 +1085,15 @@ function SoundAlerter:BuildCustomAlertOptions()
                 profile.custom = profile.custom or {}
                 return profile.custom
             end,
-            newName = function(kind) return kind == "resource" and "New resource alert" or L["New Alert"] end,
+            newName = function(kind)
+                if kind == "potion" then return Model.POTION_NAME end
+                return kind == "resource" and "New resource alert" or L["New Alert"]
+            end,
+            itemName = function(id) return id and SA_COMPAT.ItemName(id) or nil end,
+            itemStatus = function(key)
+                local module = display()
+                return module and module.ItemStatus and module:ItemStatus(key) or nil
+            end,
             everything = function() return COMBATLOG_FILTER_EVERYTHING end,
             soundFolder = SOUND_FOLDER,
             lookup = function(id) return (SA_COMPAT.GetSpellInfo(id)) end,

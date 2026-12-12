@@ -43,6 +43,10 @@ local math_sin, math_cos = math.sin, math.cos
 local TWO_PI = 2 * math.pi
 local CLOCK_WRAP = 6000
 local FLICKER_MAX = 0.35
+local FLASH_RATIO = 2.37
+local FLASH_PHASE = 1.3
+local FLASH_FLOOR = 0.82
+local FLASH_RISE = 0.12
 
 local Wave = {}
 Wave.__index = Wave
@@ -159,8 +163,9 @@ local BACKDROP_ALPHA = 0.8
 local FLAT = {
 	default = { label = "Default", path = BarTexture.STATUSBAR_PATH, alpha = 1 },
 	solid = { label = "Solid", path = "Interface\\Buttons\\WHITE8X8", alpha = 1 },
-	transparent = { label = "Transparent", path = "Interface\\AddOns\\SoundAlerter\\Textures\\bar_clear", alpha = 1, clear = true, fillAlpha = 0.28 },
+	transparent = { label = "Transparent", path = MEDIA .. "bar_clear", alpha = 1, clear = true, fillAlpha = 0.28 },
 }
+local CLEAR_PATH = FLAT.transparent.path
 
 local ANIMATED = {
 	waves = {
@@ -262,6 +267,25 @@ local ANIMATED = {
 		},
 		high = {
 			{ file = "bar_grass_4", rate = 0.32, alpha = 1, blend = "BLEND" },
+		},
+	},
+	magma = {
+		label = "Magma",
+		clear = true,
+		layers = {
+			{ file = "bar_magma_1", rate = 0.03, alpha = 1, blend = "BLEND" },
+		},
+	},
+	storm = {
+		label = "Storm",
+		horizontal = true,
+		layers = {
+			{ file = "bar_storm_1", rate = 0.05, alpha = 1, blend = "BLEND", keep = true },
+			{ file = "bar_storm_2", rate = 0.12, rise = -1.6, alpha = 0.8 },
+			{ file = "bar_storm_3", rate = 0.015, alpha = 1, pulse = { hz = 0.7, flash = true } },
+		},
+		high = {
+			{ file = "bar_storm_4", rate = 0.03, alpha = 1, pulse = { hz = 1.1, flash = true } },
 		},
 	},
 	tide = {
@@ -527,6 +551,7 @@ local function applyStyle(state, style, fill, quality)
 		texture:SetTexture(MEDIA .. layer.file, "REPEAT", layer.rise and "REPEAT" or "CLAMP")
 		texture:SetBlendMode(layer.blend or "ADD")
 		texture:SetVertexColor(1, 1, 1, layer.alpha)
+		texture.flashDark = nil
 		texture:Show()
 		state.offsets[index] = 0
 		state.rises[index] = 0
@@ -570,6 +595,20 @@ local function pulseLayer(texture, layer, clock)
 	end
 	local phase = clock * pulse.hz * TWO_PI
 	local wave = math_sin(phase)
+	if pulse.flash then
+		wave = wave * math_sin(phase * FLASH_RATIO + FLASH_PHASE)
+		if wave <= FLASH_FLOOR then
+			if texture.flashDark then return end
+			texture.flashDark = true
+			texture:SetVertexColor(1, 1, 1, 0)
+			return
+		end
+		texture.flashDark = nil
+		local lit = (wave - FLASH_FLOOR) / FLASH_RISE
+		if lit > 1 then lit = 1 end
+		texture:SetVertexColor(1, 1, 1, layer.alpha * lit)
+		return
+	end
 	if pulse.beat then
 		local echo = math_sin(phase - 0.9)
 		if echo > wave then wave = echo end
@@ -1322,7 +1361,9 @@ function BarTexture:Apply(bar, setting, quality)
 
 	if not (FLAT[setting] or ANIMATED[setting]) then setting = "default" end
 	local flat = FLAT[setting]
-	local path = flat and flat.path or self.STATUSBAR_PATH
+	local style = flat or ANIMATED[setting]
+	local clearStyle = style.clear and style or nil
+	local path = (flat and flat.path) or (clearStyle and CLEAR_PATH) or self.STATUSBAR_PATH
 
 	bar:SetStatusBarTexture(path)
 	bar:GetStatusBarTexture():SetHorizTile(false)
@@ -1332,7 +1373,7 @@ function BarTexture:Apply(bar, setting, quality)
 	bar:SetAlpha(flat and flat.alpha or 1)
 
 	local fill = bar:GetStatusBarTexture()
-	local clear = flat and flat.clear
+	local clear = clearStyle ~= nil
 	if bar.clearApplied and not clear then
 		bar.clearApplied = nil
 		bar.fillAlpha = nil
@@ -1347,20 +1388,24 @@ function BarTexture:Apply(bar, setting, quality)
 
 	if clear then
 		bar.clearApplied = true
-		bar.fillAlpha = flat.fillAlpha
+		bar.fillAlpha = clearStyle.fillAlpha
 		if not bar.rawSetStatusBarColor then
 			bar.rawSetStatusBarColor = bar.SetStatusBarColor
 		end
 		bar.SetStatusBarColor = tintedFill
 		local ghost = bar.ghostFill
-		if not ghost then
-			ghost = bar:CreateTexture(nil, "ARTWORK")
-			ghost:SetTexture("Interface\\Buttons\\WHITE8X8")
-			bar.ghostFill = ghost
+		if clearStyle.fillAlpha then
+			if not ghost then
+				ghost = bar:CreateTexture(nil, "ARTWORK")
+				ghost:SetTexture("Interface\\Buttons\\WHITE8X8")
+				bar.ghostFill = ghost
+			end
+			ghost:ClearAllPoints()
+			ghost:SetAllPoints(fill)
+			ghost:Show()
+		elseif ghost then
+			ghost:Hide()
 		end
-		ghost:ClearAllPoints()
-		ghost:SetAllPoints(fill)
-		ghost:Show()
 		local r, g, b = bar:GetStatusBarColor()
 		bar:SetStatusBarColor(r, g, b, 1)
 		if bar.bg then bar.bg:Hide() end

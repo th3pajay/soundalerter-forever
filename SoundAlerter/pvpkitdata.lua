@@ -1,5 +1,5 @@
 SA_PvPKitData = {
-    BUILD = "1.60.1.71309",
+    BUILD = "1.60.1.71346",
     ITEMS = {
         { id = 10586, name = "The Big One", quality = 1, effect = "stun", dur = 5, radius = 10, dr = "stun", cd = 60, shared = true, useRank = 225, slot = "", only = "", proc = false, kind = "craft", conf = "wiki", source = "Engineering 235, trainer", note = "Best raw lockdown for a kill window.", new = false },
         { id = 260817, name = "EZ-Thro Dark Bomb", quality = 1, effect = "stun", dur = 4, radius = 5, dr = "stun", cd = 60, shared = true, useRank = 0, slot = "", only = "", proc = false, kind = "craft", conf = "wiki", source = "Engineering 300, schematic source unknown", note = "", new = true },

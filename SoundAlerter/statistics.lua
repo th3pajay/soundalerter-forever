@@ -1292,6 +1292,16 @@ function Statistics:UpdateTopSpells(spellID, sourceGUID, sourceName, spellSchool
 	end
 end
 
+function Statistics:EnemyRecord(name)
+	local sadb = GetDB()
+	local stats = sadb and sadb.statistics
+	if not stats or not stats.enabled or type(name) ~= "string" then return nil end
+	local tracking = stats.allTime and stats.allTime.playerTracking
+	local enemies = tracking and tracking.enemies
+	if not enemies then return nil end
+	return enemies[name] or enemies[name:sub(1, 1):upper() .. name:sub(2):lower()]
+end
+
 function Statistics:TrackEnemyPlayer(sourceGUID, sourceName, spellID, knownClass)
 	local sadb = GetDB()
 	if not sourceGUID or not sourceName then return end

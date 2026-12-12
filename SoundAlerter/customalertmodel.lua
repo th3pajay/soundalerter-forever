@@ -43,6 +43,15 @@ Model.COMBO_OPS = { { "below", "Below" }, { "above", "Above" }, { "between", "Be
 Model.COMBAT = { { "any", "Any time" }, { "in", "In combat" }, { "out", "Out of combat" } }
 Model.ZONES = { { "all", "Anywhere" }, { "world", "World" }, { "battleground", "Battlegrounds" }, { "arena", "Arenas" }, { "instance", "Dungeons" } }
 Model.AURA_WANT = { { "up", "Is up" }, { "missing", "Is missing" } }
+Model.ITEM_PICKS = { { "", "None" }, { "heal", "Healing potion" }, { "mana", "Mana potion" }, { "healthstone", "Healthstone" }, { "id", "Item ID" } }
+Model.ITEM_WANT = { { "ready", "Is ready" }, { "cooldown", "Is not ready" } }
+Model.ITEM_SOURCE = { heal = "heal", mana = "mana", healthstone = "conjured" }
+Model.ITEM_ICONS = { heal = "Interface\\Icons\\INV_Potion_54", mana = "Interface\\Icons\\INV_Potion_76", healthstone = "Interface\\Icons\\INV_Stone_04" }
+Model.ITEM_WORD = { heal = "a healing potion", mana = "a mana potion", healthstone = "a healthstone" }
+Model.MANA_GEMS = { [5513] = true, [5514] = true, [8007] = true, [8008] = true, [22044] = true }
+Model.ITEM_GCD = 1.5
+Model.POTION_NAME = "Potion reminder"
+Model.SHOW_FOR_MAX = 30
 Model.MAX_CHECKS = 2
 Model.MAX_RAMP = 50
 Model.COMBO_MAX = 5
@@ -116,6 +125,9 @@ function Model.NewResource(name)
         form = 0,
         aura = "",
         auraWant = "up",
+        item = "",
+        itemWant = "ready",
+        showFor = 0,
         visual = { badge = true, glow = false, icon = false },
         text = "",
         color = color(1, 0.29, 0.24),
@@ -128,8 +140,102 @@ function Model.NewResource(name)
     }
 end
 
+function Model.NewPotionAlert(name)
+    local alert = Model.NewResource(name)
+    alert.checks[1].a = 20
+    alert.combat = "in"
+    alert.item, alert.itemWant = "heal", "ready"
+    alert.visual = { badge = true, glow = false, icon = true }
+    alert.text = "Use potion"
+    alert.color = color(0.37, 0.83, 0.54)
+    return alert
+end
+
+function Model.ItemKey(value)
+    local text = trim(tostring(value or ""))
+    if Model.ITEM_SOURCE[text] or text == "id" then return text end
+    if text:match("^%d+$") and tonumber(text) > 0 then return text end
+    return ""
+end
+
+function Model.ItemPick(item)
+    if item == nil or item == "" then return "" end
+    if Model.ITEM_SOURCE[item] then return item end
+    return "id"
+end
+
+local groupIDs = {}
+
+function Model.GroupIDs(key)
+    local ids = groupIDs[key]
+    if ids then return ids end
+    local source = Model.ITEM_SOURCE[key]
+    local data = SA_ConsumableData
+    local text = source and data and data.ITEMS and data.ITEMS[source]
+    if not text then return nil end
+    ids = {}
+    for id in text:gmatch("%d+") do
+        id = tonumber(id)
+        if not (key == "healthstone" and Model.MANA_GEMS[id]) then ids[#ids + 1] = id end
+    end
+    groupIDs[key] = ids
+    return ids
+end
+
+function Model.ItemReady(count, start, duration, enable, now)
+    if count == nil then return nil end
+    if count <= 0 then return false end
+    if start == nil or duration == nil then return nil end
+    if enable == 0 then return false end
+    if start <= 0 or duration <= Model.ITEM_GCD then return true end
+    return start + duration <= now
+end
+
+function Model.ItemWake(start, duration, enable, now)
+    if not start or not duration or enable == 0 or start <= 0 or duration <= Model.ITEM_GCD then return nil end
+    local ends = start + duration
+    if ends <= now then return nil end
+    return ends
+end
+
+function Model.ItemStatus(name, count, ready, ends, enable, now)
+    if count == nil then return "The game did not say how many you carry, so the alert stays hidden." end
+    if count <= 0 then return "None in your bags." end
+    local head = (name or "Item") .. " x" .. count .. ": "
+    if ready == nil then return head .. "the game hides its cooldown, so the alert stays hidden." end
+    if ready then return head .. "ready." end
+    if enable == 0 then return head .. "ready again after combat." end
+    return head .. "ready in " .. math.ceil((ends or now) - now) .. " s."
+end
+
 function Model.IsResource(alert)
     return alert ~= nil and alert.kind == "resource"
+end
+
+function Model.HasConditions(alert)
+    return alert.combat ~= "any" or alert.zone ~= "all" or (alert.form or 0) ~= 0 or (alert.aura or "") ~= "" or (alert.item or "") ~= ""
+end
+
+function Model.TimedBy(alert)
+    if not Model.IsResource(alert) then return nil end
+    if Model.CanSound(alert) then return "rule" end
+    if Model.HasConditions(alert) then return "condition" end
+    return nil
+end
+
+function Model.ShowFor(alert)
+    local seconds = alert.showFor or 0
+    if seconds <= 0 or not Model.TimedBy(alert) then return nil end
+    return seconds
+end
+
+function Model.Window(window, pass, now, seconds)
+    if not pass then
+        window.pass = false
+        return false
+    end
+    if not window.pass then window.pass, window.ends = true, now + seconds end
+    return now < window.ends
 end
 
 function Model.IsEnabled(alert)
@@ -214,6 +320,9 @@ function Model.Normalize(alert)
     alert.form = tonumber(alert.form) or 0
     alert.aura = trim(alert.aura)
     if alert.auraWant ~= "missing" then alert.auraWant = "up" end
+    alert.item = Model.ItemKey(alert.item)
+    if alert.itemWant ~= "cooldown" then alert.itemWant = "ready" end
+    alert.showFor = math.floor(clamp(alert.showFor or 0, 0, Model.SHOW_FOR_MAX))
     if not Model.CanSound(alert) then
         alert.playSound = false
         alert.chatAlert = false
@@ -353,6 +462,11 @@ function Model.FiltersPass(alert, state)
         local up = state.auras and state.auras[alert.aura]
         if up ~= nil and (alert.auraWant == "missing") == up then return false end
     end
+    local item = alert.item
+    if item and item ~= "" then
+        local ready = state.items and state.items[item]
+        if ready == nil or (alert.itemWant == "cooldown") == ready then return false end
+    end
     return true
 end
 
@@ -445,7 +559,13 @@ function Model.Describe(alert, ctx)
             text = text .. ", " .. mark("in " .. (ctx.formName or "that form"))
         end
         if alert.aura ~= "" then text = text .. ", while " .. mark(alert.aura) .. (alert.auraWant == "missing" and " is missing" or " is up") end
-        return text .. ", " .. outputsText(alert, ctx) .. "."
+        local item = alert.item or ""
+        if item ~= "" then
+            local word = Model.ITEM_WORD[item] or (item == "id" and "an item (set its ID)") or (ctx.itemName or ("item " .. item))
+            text = text .. ", while " .. mark(word) .. (alert.itemWant == "cooldown" and " is not ready" or " is ready")
+        end
+        local seconds = Model.ShowFor(alert)
+        return text .. ", " .. outputsText(alert, ctx) .. (seconds and (" for " .. mark(seconds .. " s")) or "") .. "."
     end
     local events = {}
     for _, event in ipairs(Model.EVENTS) do
@@ -477,6 +597,19 @@ function Model.Explain(alert)
             lines[#lines + 1] = "In battlegrounds and arenas the game may refuse this unit. The alert then stays hidden instead of guessing."
         end
         if #alert.checks > 1 then lines[#lines + 1] = "Both checks must hold at once. Make a second alert for either one." end
+        if (alert.item or "") ~= "" then
+            lines[#lines + 1] = "Ready means at least one in your bags and its cooldown over. If the game hides the cooldown, the alert stays hidden instead of guessing."
+        end
+        if (alert.showFor or 0) > 0 then
+            local by = Model.TimedBy(alert)
+            if by == "rule" then
+                lines[#lines + 1] = "It hides " .. alert.showFor .. " s after the rule becomes true, until the rule stops and starts again."
+            elseif by == "condition" then
+                lines[#lines + 1] = "It hides " .. alert.showFor .. " s after its conditions (combat, zone, form, buff or item) become true. Crossing the line itself cannot start the timer, because the game hides that value."
+            else
+                lines[#lines + 1] = "Hide after needs a combat, zone, form, buff or item condition here: the game hides the value, so nothing else can start the timer."
+            end
+        end
         lines[#lines + 1] = "Each alert keeps its own place in the stack, because the game does not tell addons which ones are showing."
     else
         lines[#lines + 1] = "Plays each time the event happens. Keep the events to the fewest you need."
@@ -488,7 +621,12 @@ function Model.Explain(alert)
 end
 
 function Model.Icon(alert, spellIcon)
-    if Model.IsResource(alert) then return Model.ICONS[alert.checks[1].res] end
+    if Model.IsResource(alert) then
+        local item = alert.item or ""
+        if Model.ITEM_ICONS[item] then return Model.ITEM_ICONS[item] end
+        if item ~= "" and spellIcon then return spellIcon end
+        return Model.ICONS[alert.checks[1].res]
+    end
     return spellIcon
 end
 
@@ -513,7 +651,14 @@ end
 
 function Model.Add(custom, name, everything, kind)
     if custom[name] then return nil end
-    local alert = kind == "resource" and Model.NewResource(name) or Model.NewAlert(name, everything)
+    local alert
+    if kind == "potion" then
+        alert = Model.NewPotionAlert(name)
+    elseif kind == "resource" then
+        alert = Model.NewResource(name)
+    else
+        alert = Model.NewAlert(name, everything)
+    end
     custom[name] = alert
     return alert
 end
@@ -683,7 +828,7 @@ local function spellFields(fields)
 end
 
 local function addV2(alert, fields)
-    local kind, playSound, enabled, visual, text, colorHex, duration, unit, checks, combat, zone, form, aura, auraWant, glow = unpack(fields, V1_FIELDS + 1, V1_FIELDS + 15)
+    local kind, playSound, enabled, visual, text, colorHex, duration, unit, checks, combat, zone, form, aura, auraWant, glow, item = unpack(fields, V1_FIELDS + 1, V1_FIELDS + 16)
     alert.kind = kind == "resource" and "resource" or "spell"
     alert.playSound = playSound == "1"
     alert.enabled = enabled ~= "0"
@@ -700,6 +845,8 @@ local function addV2(alert, fields)
         alert.unit = unit
         alert.checks = decodeChecks(checks)
         alert.combat, alert.zone, alert.form, alert.aura, alert.auraWant = combat, zone, tonumber(form) or 0, aura, auraWant
+        local key, want, seconds = (item or ""):match("^(%w*):(%a*):?(%d*)$")
+        alert.item, alert.itemWant, alert.showFor = key or "", want ~= "" and want or "ready", tonumber(seconds) or 0
     end
     return alert
 end
@@ -769,7 +916,7 @@ function SA_CustomExport.Encode(custom)
             css.aura or "",
             css.auraWant or "up",
             string.format("%d:%s%s%s%s", math.floor(css.glowStrength or Model.GLOW_STRENGTH), css.glowTop ~= false and "1" or "0", css.glowBottom ~= false and "1" or "0", css.glowLeft ~= false and "1" or "0", css.glowRight ~= false and "1" or "0"),
-            "",
+            ((css.item or "") ~= "" or (css.showFor or 0) > 0) and ((css.item or "") .. ":" .. (css.itemWant == "cooldown" and "cooldown" or "ready") .. ((css.showFor or 0) > 0 and (":" .. css.showFor) or "")) or "",
         }
         entries[#entries + 1] = table.concat(fields, FS)
     end

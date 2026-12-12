@@ -272,7 +272,7 @@ function SoundAlerter:BuildTrinketMenuOptions()
         Page.When("showGear", Page.Stepper(Page.Select("gearMain", "Main set", "The set you wear most. A click goes back to it.", gearOptions, false, "Gear"))),
         Page.When("showGear", Page.Stepper(Page.Select("gearAlt", "Alternate set", "The set a click switches to from the main set.", gearOptions, false, "Gear"))),
         Page.Block("Equipment sets", gearText, false, "Gear"),
-        Page.Toggle("showWeapon", "Weapon swap button", "A button after the trinkets that switches between your DPS and Healing weapons at once, also in combat. Shift-click it to save what you wear.", false, "Weapons"),
+        Page.Toggle("showWeapon", "Weapon swap button", "A button after the trinkets that switches between your DPS and Healing weapons at once, also in combat. Shift-click it to save what you wear. With Notices on, each swap flashes its icon and name on screen.", false, "Weapons"),
         saveWeaponAction(1),
         saveWeaponAction(2),
         Page.When("showWeapon", Page.Block("Weapon pairs", weaponText, false, "Weapons")),

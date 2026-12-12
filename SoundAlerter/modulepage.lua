@@ -26,6 +26,9 @@ local COLOR = {
     onFill = { 0.135, 0.336, 0.279 },
     knob = { 0.95, 0.95, 0.95 },
     experimental = { 0.06, 0.12, 0.32 },
+    danger = { 0.702, 0.149, 0.118 },
+    dangerArmed = { 0.898, 0.216, 0.169 },
+    white = { 1, 1, 1 },
 }
 
 local cache = setmetatable({}, { __mode = "k" })
@@ -109,6 +112,7 @@ local function Digits(step)
 end
 
 local function Format(row, value)
+    if row.zero and value == 0 then return row.zero end
     return string.format("%." .. Digits(row.step) .. "f", value) .. (row.unit or "")
 end
 
@@ -163,6 +167,11 @@ function Page.Action(label, hint, onClick, advanced, group)
     return row
 end
 
+function Page.Danger(row)
+    row.danger = true
+    return row
+end
+
 function Page.Text(key, label, hint, advanced, group, lines)
     local row = Row("text", key, label, hint, advanced, group)
     row.lines = lines or 1
@@ -170,6 +179,7 @@ function Page.Text(key, label, hint, advanced, group, lines)
 end
 
 function Page.Block(label, text, advanced, group)
+    assert(type(text) == "function", "Page.Block text must be a function of the settings")
     local row = Row("block", nil, label, "", advanced, group)
     row.text = text
     return row
@@ -678,7 +688,23 @@ local function MakeButton(parent, text, onClick)
     button:SetWidth(math.max(70, label:GetStringWidth() + 24))
     button:SetScript("OnClick", onClick)
     SA_MenuFX.Press(button, fill, label)
-    return { frame = button, label = label }
+    return { frame = button, label = label, fill = fill }
+end
+
+local function DangerLook(control, armed)
+    local color = armed and COLOR.dangerArmed or COLOR.danger
+    control.fill:SetVertexColor(color[1], color[2], color[3], 1)
+    control.label:SetTextColor(COLOR.white[1], COLOR.white[2], COLOR.white[3])
+    if not control.ring then
+        local ring = control.frame:CreateTexture(nil, "BACKGROUND", nil, -1)
+        ring:SetTexture(FLAT)
+        ring:SetVertexColor(COLOR.dangerArmed[1], COLOR.dangerArmed[2], COLOR.dangerArmed[3], 0.45)
+        ring:SetPoint("TOPLEFT", control.frame, "TOPLEFT", -2, 2)
+        ring:SetPoint("BOTTOMRIGHT", control.frame, "BOTTOMRIGHT", 2, -2)
+        ring:Hide()
+        control.ring = ring
+    end
+    SA_MenuFX.Pulse(control.ring, armed)
 end
 
 local function MakePlay(parent, onPlay)
@@ -1211,12 +1237,14 @@ function Methods:AddRow(row, advanced)
                 control.armed = true
                 control.label:SetText(question)
                 control.frame:SetWidth(math.max(control.frame:GetWidth(), control.label:GetStringWidth() + 24))
+                if row.danger then DangerLook(control, true) end
                 if C_Timer and C_Timer.After then
                     C_Timer.After(5, function()
                         if armed then
                             armed = false
                             control.armed = false
                             control.label:SetText(labelNow())
+                            if row.danger then DangerLook(control, false) end
                         end
                     end)
                 end
@@ -1226,10 +1254,12 @@ function Methods:AddRow(row, advanced)
                 armed = false
                 control.armed = false
                 control.label:SetText(labelNow())
+                if row.danger then DangerLook(control, false) end
             end
             if row.onClick and row.onClick() == false then SA_MenuFX.Shake(control.frame) end
             page:Refresh()
         end)
+        if row.danger then DangerLook(control, false) end
     end
 
     local entry = { spec = row, frame = frame, control = control, height = height, highlight = highlight, flash = flash, tint = tint }

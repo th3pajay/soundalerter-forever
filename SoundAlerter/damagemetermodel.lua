@@ -197,6 +197,7 @@ local function summary(session)
             pulls[#pulls + 1] = { o = fight.at - session.start, s = fight.seconds, d = fight.damage, b = fight.boss and fight.name or nil }
         end
         item.pulls = pulls
+        item.share, item.shareOf = Model.Share(session)
     end
     return item
 end
@@ -461,6 +462,80 @@ function Model.OwnInterrupts(session)
     return 0
 end
 
+local secret = issecretvalue or function() return false end
+
+function Model.NoteRecords(records, spells, casts, index, place)
+    if type(spells) ~= "table" then return end
+    for name, amount in pairs(spells) do
+        if not secret(amount) and type(amount) == "number" and amount > 0 then
+            local rec = records[name]
+            if not rec then
+                rec = { f = 0, t = 0 }
+                records[name] = rec
+            end
+            rec.f = rec.f + 1
+            if amount > rec.t then rec.t, rec.ti, rec.tn = amount, index, place end
+            local count = casts and casts[name]
+            if type(count) == "number" and not secret(count) and count > 0 then
+                rec.cd, rec.cn = (rec.cd or 0) + amount, (rec.cn or 0) + count
+                local per = amount / count
+                if per > (rec.b or 0) then rec.b, rec.c, rec.bi, rec.bn = per, count, index, place end
+            end
+        end
+    end
+end
+
+function Model.PruneRecords(records, keep)
+    for name in pairs(records) do
+        if not keep[name] then records[name] = nil end
+    end
+end
+
+local function recordsFor(owner, field)
+    local all = owner.records
+    if type(all) ~= "table" then
+        all = {}
+        owner.records = all
+    end
+    local map = all[field]
+    if not map then
+        map = {}
+        all[field] = map
+    end
+    return map
+end
+
+Model.RecordsFor = recordsFor
+
+local recordOut = {}
+
+function Model.Records(owner, field, name, total)
+    local all = owner and owner.records
+    local rec = type(all) == "table" and type(all[field]) == "table" and all[field][name]
+    if type(rec) ~= "table" or (rec.f or 0) < 1 or type(total) ~= "number" or secret(total) then return nil end
+    local out = recordOut
+    out.mark, out.where = nil, nil
+    if field ~= "taken" and rec.b and (rec.cn or 0) > 0 then
+        out.avgLabel, out.avg = "Average cast", rec.cd / rec.cn
+        out.bestLabel, out.best = "Best cast", rec.b
+        out.mark = rec.c == 1 and "exact" or "approx"
+        out.index, out.place = rec.bi, rec.bn
+    else
+        out.avgLabel, out.avg = "Average per fight", total / rec.f
+        out.bestLabel, out.best = field == "taken" and "Worst fight" or "Best fight", rec.t
+        out.index, out.place = rec.ti, rec.tn
+    end
+    if out.index then
+        out.where = "Fight " .. out.index .. (out.place and out.place ~= "" and (" · " .. out.place) or "")
+    elseif out.place then
+        out.where = out.place
+    end
+    if out.mark == "approx" and rec.c then
+        out.where = (out.where and (out.where .. " · ") or "") .. rec.c .. " casts"
+    end
+    return out
+end
+
 function Model.AddMembers(session, fight)
     if not fight.members then return end
     local members = session.members
@@ -486,6 +561,9 @@ function Model.AddMembers(session, fight)
                     local map = spells[field] or {}
                     spells[field] = map
                     Model.AddCapped(map, from, Model.MEMBER_SPELL_CAP)
+                    local recs = recordsFor(into, field)
+                    Model.NoteRecords(recs, from, nil, session.count, fight.name)
+                    Model.PruneRecords(recs, map)
                 end
             end
         end
@@ -505,6 +583,11 @@ end
 
 local function byDamage(a, b)
     if a.damage ~= b.damage then return a.damage > b.damage end
+    return a.name < b.name
+end
+
+local function byTotal(a, b)
+    if a.total ~= b.total then return a.total > b.total end
     return a.name < b.name
 end
 
@@ -548,7 +631,8 @@ end
 
 local rosterAll, rosterPool, rosterIndex = {}, {}, {}
 
-function Model.PartyRoster(points, count, limit, out)
+function Model.PartyRoster(points, count, limit, out, column)
+    column = column or Model.METRIC_COLUMN.damage
     for i = #out, 1, -1 do out[i] = nil end
     for i = #rosterAll, 1, -1 do rosterAll[i] = nil end
     for name in pairs(rosterIndex) do rosterIndex[name] = nil end
@@ -566,16 +650,16 @@ function Model.PartyRoster(points, count, limit, out)
                         entry = {}
                         rosterPool[n] = entry
                     end
-                    entry.name, entry.class, entry.damage, entry.me = name, member[2], 0, nil
+                    entry.name, entry.class, entry.total, entry.me = name, member[2], 0, nil
                     rosterAll[n], rosterIndex[name] = entry, entry
                 end
-                entry.damage = entry.damage + (member[3] or 0)
+                entry.total = entry.total + (member[column] or 0)
                 entry.class = member[2] or entry.class
                 if member[6] then entry.me = true end
             end
         end
     end
-    table.sort(rosterAll, byDamage)
+    table.sort(rosterAll, byTotal)
     local me
     for i = 1, #rosterAll do
         if rosterAll[i].me then
@@ -646,6 +730,14 @@ function Model.Fold(db, fight, now)
     Model.AddCapped(session.targets, fight.targets, Model.TARGET_CAP)
     Model.AddCapped(session.takenSpells, fight.takenSpells, Model.TARGET_CAP)
     Model.AddCapped(session.healSpells, fight.healSpells, Model.TARGET_CAP)
+    for field, key in pairs(OWN_SPELLS) do
+        local from = fight[key]
+        if from and next(from) then
+            local recs = recordsFor(session, field)
+            Model.NoteRecords(recs, from, field ~= "taken" and fight.casts or nil, session.count, fight.name)
+            Model.PruneRecords(recs, session[key])
+        end
+    end
     Model.AddMembers(session, fight)
     addCounts(session.hits, fight.hits)
     addCounts(session.avoid, fight.avoid)
@@ -800,7 +892,7 @@ function Model.PullLayout(pulls, width, gap)
     return math.max(1, t1 - t0), top, step
 end
 
-local function compareRow(out, n, label, now, history, field, lower, best)
+local function compareRow(out, n, label, now, history, field, lower, best, percent)
     local sum, count = 0, 0
     for _, item in ipairs(history) do
         local value = field(item)
@@ -811,7 +903,7 @@ local function compareRow(out, n, label, now, history, field, lower, best)
         end
     end
     local row = out[n] or {}
-    row.label, row.now, row.lower = label, now, lower
+    row.label, row.now, row.lower, row.percent = label, now, lower, percent
     row.average = count > 0 and sum / count or nil
     row.best = best
     out[n] = row
@@ -824,6 +916,33 @@ local function itemHealing(item) return item.healing end
 local function itemDeaths(item) return item.deaths end
 local function itemTime(item) return item.finish - item.start end
 local function itemCount(item) return item.count end
+local shareField
+
+local function itemShare(item)
+    if item.share == nil and type(item.full) == "table" then
+        item.share, item.shareOf = Model.Share(item.full)
+        if item.share == nil then item.share = false end
+    end
+    if item.share and item.shareOf == shareField then return item.share end
+    return nil
+end
+
+function Model.Share(session)
+    local members = session and session.members
+    if type(members) ~= "table" then return nil end
+    local me, damage, healing, others = nil, 0, 0, 0
+    for _, m in pairs(members) do
+        damage = damage + (m.damage or 0)
+        healing = healing + (m.healing or 0)
+        if m.me then me = m elseif (m.damage or 0) > 0 or (m.healing or 0) > 0 then others = others + 1 end
+    end
+    if not me or others == 0 then return nil end
+    local field = (me.healing or 0) > (me.damage or 0) and "healing" or "damage"
+    local total = field == "healing" and healing or damage
+    if total <= 0 then return nil end
+    return (me[field] or 0) / total, field
+end
+
 local compareHistory = {}
 
 function Model.CompareRows(store, session, out)
@@ -840,7 +959,12 @@ function Model.CompareRows(store, session, out)
     n = compareRow(out, n + 1, "Healing", session.healing, history, itemHealing, false)
     n = compareRow(out, n + 1, "Deaths", session.deaths, history, itemDeaths, true)
     if session.kind == "run" then
-        compareRow(out, n + 1, "Run time", session.lastAt - session.start, history, itemTime, true)
+        n = compareRow(out, n + 1, "Run time", session.lastAt - session.start, history, itemTime, true)
+        local share, of = Model.Share(session)
+        if share then
+            shareField = of
+            compareRow(out, n + 1, of == "healing" and "Heal share" or "Your share", share, history, itemShare, false, nil, true)
+        end
     else
         compareRow(out, n + 1, "Fights", session.count, history, itemCount, false)
     end

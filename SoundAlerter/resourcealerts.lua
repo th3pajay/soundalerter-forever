@@ -19,6 +19,10 @@ local HEALTH_EVENTS = { "UNIT_HEALTH", "UNIT_MAXHEALTH" }
 local POWER_EVENTS = { "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER" }
 local GLOBAL_EVENTS = { "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED", "UNIT_PET" }
 local ROOTS = "roots"
+local ITEMS = "items"
+local ITEM_EVENTS = { "BAG_UPDATE_DELAYED", "BAG_UPDATE_COOLDOWN" }
+local WAKE_PAD = 0.05
+local COMPAT = SA_COMPAT
 
 local CustomAlerts = {}
 
@@ -236,7 +240,87 @@ function CustomAlerts:ClearTracking()
     for index = #self.sounders, 1, -1 do self.sounders[index] = nil end
     for key in pairs(self.sounderCurves) do self.sounderCurves[key] = nil end
     for key in pairs(self.auraNames) do self.auraNames[key] = nil end
-    self.needs.target, self.needs.focus, self.needs.party, self.needs.form, self.needs.aura = false, false, false, false, false
+    for key in pairs(self.itemKeys) do self.itemKeys[key] = nil end
+    for index = #self.timed, 1, -1 do self.timed[index] = nil end
+    for key in pairs(self.windows) do self.windows[key] = nil end
+    self.comboTimed = false
+    self.needs.target, self.needs.focus, self.needs.party, self.needs.form, self.needs.aura, self.needs.item = false, false, false, false, false, false
+end
+
+function CustomAlerts:ResolveItem(key)
+    local id = tonumber(key)
+    if id then return id, COMPAT.ItemCount(id) end
+    local ids = Model.GroupIDs(key)
+    if not ids then return nil, nil end
+    local total, first = 0, nil
+    for index = 1, #ids do
+        local count = COMPAT.ItemCount(ids[index])
+        if count == nil then return nil, nil end
+        if count > 0 then
+            total = total + count
+            first = first or ids[index]
+        end
+    end
+    return first, total
+end
+
+function CustomAlerts:ArmWake(key, at)
+    local wake = self.wakes[key]
+    if wake.at == at then return end
+    if wake.timer then wake.timer:Cancel() end
+    wake.timer, wake.at = nil, at
+    if not at or not (C_Timer and C_Timer.NewTimer) then return end
+    wake.timer = C_Timer.NewTimer(math.max(0, at - GetTime()) + WAKE_PAD, function()
+        wake.timer, wake.at = nil, nil
+        self:Request(key)
+    end)
+end
+
+function CustomAlerts:RefreshItems()
+    local items, keys, owned, counts = self.state.items, self.itemKeys, self.itemOwned, self.itemCounts
+    if self.bagsDirty then
+        self.bagsDirty = false
+        for key in pairs(owned) do owned[key], counts[key] = nil, nil end
+        for key in pairs(keys) do
+            local id, count = self:ResolveItem(key)
+            owned[key], counts[key] = id or false, count
+        end
+    end
+    local now, wake, changed = GetTime(), nil, false
+    for key in pairs(keys) do
+        local id, count, ready = owned[key], counts[key], nil
+        if count ~= nil then
+            if id then
+                local start, duration, enable = COMPAT.ItemCooldown(id)
+                ready = Model.ItemReady(count, start, duration, enable, now)
+                local ends = Model.ItemWake(start, duration, enable, now)
+                if ends and (not wake or ends < wake) then wake = ends end
+            else
+                ready = Model.ItemReady(count)
+            end
+        end
+        if items[key] ~= ready then
+            items[key] = ready
+            changed = true
+        end
+    end
+    for key in pairs(items) do
+        if not keys[key] then
+            items[key] = nil
+            changed = true
+        end
+    end
+    self:ArmWake(ITEMS, wake)
+    return changed
+end
+
+function CustomAlerts:ItemStatus(key)
+    if not key or key == "" or key == "id" then return nil end
+    local id, count = self:ResolveItem(key)
+    if count == nil or count <= 0 or not id then return Model.ItemStatus(nil, count) end
+    local now = GetTime()
+    local start, duration, enable = COMPAT.ItemCooldown(id)
+    return Model.ItemStatus(COMPAT.ItemName(id), count, Model.ItemReady(count, start, duration, enable, now), Model.ItemWake(start, duration, enable, now), enable, now)
 end
 
 function CustomAlerts:Rebuild()
@@ -264,6 +348,20 @@ function CustomAlerts:Rebuild()
             needs.aura = true
             self.auraNames[rule.aura] = true
         end
+        if rule.item ~= "" then
+            needs.item = true
+            self.itemKeys[rule.item] = true
+        end
+        local seconds = shows and Model.ShowFor(rule)
+        if seconds then
+            local by = Model.TimedBy(rule)
+            self.timed[#self.timed + 1] = rule
+            self.windows[rule] = { pass = false, ends = 0, shown = false, seconds = seconds, rule = by == "rule" }
+            if by == "rule" then
+                self.sounderCurves[rule] = self:RuleCurves(rule, comboMax)
+                self.comboTimed = true
+            end
+        end
         if shows then
             for _, token in ipairs(Model.TOKENS[rule.unit]) do
                 local element = self:Acquire()
@@ -276,27 +374,32 @@ function CustomAlerts:Rebuild()
                     self:Track(token, check.res, gate)
                 end
                 if #rule.checks < 2 then element.inner:SetAlpha(1) end
-                self:Style(element, rule, rule.unit == "party" and Plain(UnitName(token)) or nil)
+                self:Style(element, rule, rule.unit == "party" and Plain(UnitName(token)) or nil, self:ItemIcon(rule.item))
                 self:PlaceElement(element, math.max(1, slot), step, visual.badge and true or false)
             end
         end
         if Model.CanSound(rule) and (Model.PlaysSound(rule) or rule.chatAlert) then
-            local curves = {}
-            for index, check in ipairs(rule.checks) do
-                local kind, points = Model.Points(check, comboMax)
-                curves[index] = { res = check.res, kind = kind, points = points }
-            end
             self.sounders[#self.sounders + 1] = rule
-            self.sounderCurves[rule] = curves
+            self.sounderCurves[rule] = self.sounderCurves[rule] or self:RuleCurves(rule, comboMax)
             needs.target = true
         end
     end
     self.slots, self.anyIcon = slot, anyIcon
+    if #self.timed == 0 then self:ArmWake(ROOTS, nil) end
     self:RegisterNeeds()
+    self.bagsDirty = true
+    self:RefreshItems()
     self:RefreshState()
     self:RefreshRoots()
     self:UpdateAll()
     self:CheckSounders(true)
+end
+
+function CustomAlerts:ItemIcon(item)
+    local id = tonumber(item)
+    if not id then return nil end
+    local _, icon = COMPAT.ItemBasics(id)
+    return icon
 end
 
 function CustomAlerts:UnitFrame(token)
@@ -320,6 +423,9 @@ function CustomAlerts:RegisterNeeds()
     if needs.focus then frame:RegisterEvent("PLAYER_FOCUS_CHANGED") end
     if needs.party then frame:RegisterEvent("GROUP_ROSTER_UPDATE") end
     if needs.form then frame:RegisterEvent("UPDATE_SHAPESHIFT_FORM") end
+    if needs.item then
+        for _, event in ipairs(ITEM_EVENTS) do frame:RegisterEvent(event) end
+    end
     local player = self:UnitFrame("player")
     player:RegisterUnitEvent("UNIT_FACTION", "player")
     if needs.aura then player:RegisterUnitEvent("UNIT_AURA", "player") end
@@ -361,13 +467,23 @@ function CustomAlerts:OnUnitEvent(token, event, _, extra)
                 for _, key in pairs(keys) do self:Request(key) end
             end
         end
-        if token == "player" and res == "combo" and #self.sounders > 0 then self:CheckSounders(false) end
+        if token == "player" and res == "combo" then
+            if #self.sounders > 0 then self:CheckSounders(false) end
+            if self.comboTimed then self:Request(ROOTS) end
+        end
         return
     end
     if event == "UNIT_AURA" or event == "UNIT_FACTION" then self:Request(ROOTS) end
 end
 
 function CustomAlerts:Flush(key)
+    if key == ITEMS then
+        if self:RefreshItems() then
+            self:RefreshRoots()
+            self:CheckSounders(false)
+        end
+        return
+    end
     if key == ROOTS then
         self:RefreshState()
         self:RefreshRoots()
@@ -414,12 +530,50 @@ function CustomAlerts:GateOpen()
     return not emitter or emitter:Open("resource")
 end
 
+function CustomAlerts:RuleCurves(rule, comboMax)
+    local curves = {}
+    for index, check in ipairs(rule.checks) do
+        local kind, points = Model.Points(check, comboMax)
+        curves[index] = { res = check.res, kind = kind, points = points }
+    end
+    return curves
+end
+
+function CustomAlerts:PlainPass(rule, count, max)
+    local alpha = 1
+    for _, curve in ipairs(self.sounderCurves[rule]) do
+        if curve.res ~= "combo" then return false end
+        alpha = alpha * Model.Evaluate(curve.kind, curve.points, Model.Fraction(curve.res, count, max))
+    end
+    return alpha >= 0.5
+end
+
+function CustomAlerts:RefreshWindows(open)
+    local timed = self.timed
+    if #timed == 0 then return end
+    local state, windows, now, wake = self.state, self.windows, GetTime(), nil
+    local count, max
+    if self.comboTimed then count, max = Plain(UnitPower("player", COMBO)), self.comboMax or Model.COMBO_MAX end
+    for _, rule in ipairs(timed) do
+        local window = windows[rule]
+        local pass = open and Model.FiltersPass(rule, state)
+        if pass and window.rule then pass = count ~= nil and self:PlainPass(rule, count, max) end
+        window.shown = Model.Window(window, pass, now, window.seconds)
+        if window.shown and (not wake or window.ends < wake) then wake = window.ends end
+    end
+    self:ArmWake(ROOTS, wake)
+end
+
 function CustomAlerts:RefreshRoots()
     local unlocked = self.unlocked
-    local open = unlocked or self:GateOpen()
-    local state = self.state
+    local gate = self:GateOpen()
+    local open = unlocked or gate
+    local state, windows = self.state, self.windows
+    self:RefreshWindows(gate)
     for _, element in ipairs(self.active) do
-        local show = unlocked or (open and Model.FiltersPass(element.rule, state) and Present(element.token))
+        local rule = element.rule
+        local window = windows[rule]
+        local show = unlocked or (open and Model.FiltersPass(rule, state) and Present(element.token) and (not window or window.shown))
         element.root:SetShown(show and true or false)
     end
 end
@@ -480,7 +634,9 @@ function CustomAlerts:Flash(alert, spellID)
         self.flashes[index] = flash
     end
     local spellIcon
-    if spellID and C_Spell and C_Spell.GetSpellTexture then
+    if Model.IsResource(alert) then
+        spellIcon = self:ItemIcon(alert.item)
+    elseif spellID and C_Spell and C_Spell.GetSpellTexture then
         local ok, texture = pcall(C_Spell.GetSpellTexture, spellID)
         if ok then spellIcon = texture end
     end
@@ -499,6 +655,16 @@ function CustomAlerts:Flash(alert, spellID)
 end
 
 function CustomAlerts:OnEvent(event)
+    if event == "BAG_UPDATE_DELAYED" then
+        self.bagsDirty = true
+        self:Request(ITEMS)
+        return
+    end
+    if event == "BAG_UPDATE_COOLDOWN" then
+        self:Request(ITEMS)
+        return
+    end
+    if event == "PLAYER_REGEN_ENABLED" and self.needs.item then self:Request(ITEMS) end
     if event == "PLAYER_TARGET_CHANGED" then
         local keys = self.keys.target
         if keys then for _, key in pairs(keys) do self:Request(key) end end
@@ -551,8 +717,10 @@ function CustomAlerts:Initialize()
     if self.initialized then return end
     self.active, self.spare, self.rules, self.sounders, self.sounderCurves = {}, {}, {}, {}, {}
     self.byKey, self.keys, self.keyInfo, self.unitFrames = {}, {}, {}, {}
-    self.state = { combat = false, zone = "world", form = 0, auras = {} }
+    self.state = { combat = false, zone = "world", form = 0, auras = {}, items = {} }
     self.needs, self.auraNames, self.edge, self.fields = {}, {}, setmetatable({}, { __mode = "k" }), {}
+    self.itemKeys, self.itemOwned, self.itemCounts = {}, {}, {}
+    self.timed, self.windows, self.wakes = {}, {}, { [ITEMS] = {}, [ROOTS] = {} }
     self.flashes, self.flashIndex = {}, 0
     local layer = CreateFrame("Frame", nil, UIParent)
     layer:SetAllPoints(UIParent)

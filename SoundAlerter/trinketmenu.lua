@@ -85,6 +85,7 @@ local FLASH_GAP = 3
 local FLASH_IN = 0.15
 local FLASH_HOLD = 0.7
 local FLASH_OUT = 0.45
+local WEAPON_SWAP_TEXT = { "DPS weapons", "Healing weapons" }
 local CONSUMABLE_SNIPPET = [[
     if button ~= "RightButton" then return end
     local count = self:GetAttribute("cons-count") or 0
@@ -943,6 +944,12 @@ end
 
 local function FlashDone(group)
     group:GetParent():Hide()
+end
+
+local function SwapNotices()
+    local notices = SoundAlerter.Notices
+    if notices and notices.ShowsSwaps and notices:ShowsSwaps() then return notices end
+    return nil
 end
 
 function TrinketMenu:FlashWeapon(index)
@@ -2035,8 +2042,8 @@ function TrinketMenu:Paint()
     SetLabel(face, Model.SetLabel(db.activeSet))
     SetWaiting(face, self:SetQueued())
 
-    if self:GearShown() then self:PaintGear() end
-    if self:WeaponShown() then self:PaintWeapon() end
+    if self:GearShown() then self:PaintGear() else self.gearLast = nil end
+    if self:WeaponShown() then self:PaintWeapon() else self.weaponLast = nil end
     if self:ConsumablesShown() then self:PaintConsumables() end
 
     if self.diamond then
@@ -2053,7 +2060,16 @@ end
 function TrinketMenu:PaintGear()
     local face = self.buttons.gear.face
     local _, byName = self:GearSets()
-    local shown = self.swap:WaitingGear() or self:GearTarget()
+    local db, waiting, wearing = self.db, self.swap:WaitingGear(), self:WearingGear()
+    if wearing then
+        local notices = self.gearLast and self.gearLast ~= wearing and SwapNotices()
+        if notices then
+            local worn = byName[wearing]
+            notices:Swapped("gear", worn and worn.icon or UNKNOWN_ICON, wearing, SET_COLOR)
+        end
+        self.gearLast = wearing
+    end
+    local shown = waiting or Model.GearTarget(db.gearMain, db.gearAlt, wearing, waiting)
     local set = shown and byName[shown]
     face.texture:SetTexture(set and set.icon or UNKNOWN_ICON)
     face.texture:SetDesaturated(set == nil)
@@ -2090,10 +2106,14 @@ function TrinketMenu:PaintWeapon()
         SetBase(face, WEAPON_COLORS[worn])
         SetLabel(face, Model.WeaponLabel(worn, self.db.iconSize))
         if self.weaponLast and self.weaponLast ~= worn then
+            local notices = SwapNotices()
+            if notices and self.swap:WaitingGear() == nil then
+                notices:Swapped("weapon", icon, WEAPON_SWAP_TEXT[worn], WEAPON_COLORS[worn])
+            end
             local diamond = self.diamond
             if self.bar:IsShown() then
                 Squeeze(face)
-            elseif diamond and diamond:IsShown() then
+            elseif not notices and diamond and diamond:IsShown() then
                 self:FlashWeapon(worn)
             end
         end
@@ -2344,7 +2364,7 @@ end
 
 SoundAlerter.TrinketMenu = TrinketMenu
 local function SwitchProfile(module)
-    module.weaponLast = nil
+    module.weaponLast, module.gearLast = nil, nil
     module.swap:Cancel()
     for _, state in pairs(module.consumableStates) do state.pending, state.signature, state.shown = false, false, false end
     module:ForgetGear()

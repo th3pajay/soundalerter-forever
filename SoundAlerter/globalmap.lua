@@ -759,11 +759,18 @@ local function ClusterHas(cluster, mapID)
 end
 
 local function StyleRing(ring)
-    local lit = litZone ~= nil and ring.cluster ~= nil and ClusterHas(ring.cluster, litZone)
-    local scale = (lit and LIT_SCALE or 1) / ring.k
+    local cluster = ring.cluster
+    local lit = litZone ~= nil and cluster ~= nil and ClusterHas(cluster, litZone)
+    local factor = lit and LIT_SCALE or 1
+    local scale = factor / ring.k
     if ring.scaleSet ~= scale then
         ring.scaleSet = scale
         ring:SetScale(scale)
+    end
+    if cluster and (ring.px ~= cluster.x or ring.py ~= cluster.y or ring.factor ~= factor) then
+        ring.px, ring.py, ring.factor = cluster.x, cluster.y, factor
+        ring:ClearAllPoints()
+        ring:SetPoint("CENTER", layer, "TOPLEFT", cluster.x / factor, cluster.y / factor)
     end
 end
 
@@ -816,11 +823,17 @@ local function BuildPanel()
     panel = SA_GlobalPanel.Create(WorldMapFrame.ScrollContainer or WorldMapFrame, panelHooks)
 end
 
+local TREND_ARROW = "|TInterface\\AddOns\\SoundAlerter\\Textures\\cp_triangle:8:8:0:0:64:64:0:64:%s:%d:%d:%d|t"
+
+local function Arrow(down, r, g, b)
+    return string.format(TREND_ARROW, down and "64:0" or "0:64", math.floor(r * 255), math.floor(g * 255), math.floor(b * 255))
+end
+
 local function Trend(data, change)
     if change > 0 then
-        data.trend, data.trR, data.trG, data.trB = "+" .. change, 1, 0.48, 0.35
+        data.trend, data.trR, data.trG, data.trB = Arrow(false, 1, 0.48, 0.35) .. change, 1, 0.48, 0.35
     elseif change < 0 then
-        data.trend, data.trR, data.trG, data.trB = tostring(change), 0.5, 0.83, 0.54
+        data.trend, data.trR, data.trG, data.trB = Arrow(true, 0.5, 0.83, 0.54) .. -change, 0.5, 0.83, 0.54
     else
         data.trend, data.trR, data.trG, data.trB = "", 0.55, 0.58, 0.64
     end
@@ -1166,11 +1179,6 @@ local function DrawRings(store, host, canvas, now, tier, stitched, showRings)
         ring.cluster = cluster
         ring.k = k
         StyleRing(ring)
-        if ring.px ~= cluster.x or ring.py ~= cluster.y then
-            ring.px, ring.py = cluster.x, cluster.y
-            ring:ClearAllPoints()
-            ring:SetPoint("CENTER", layer, "TOPLEFT", cluster.x, cluster.y)
-        end
         AssignCrests(ring, cluster.classes)
         if ring.shownTotal ~= cluster.total then
             ring.shownTotal = cluster.total

@@ -682,10 +682,10 @@ function SoundAlerter:BuildFootstepsOptions()
             Page.Range("dotSize", "Dot size", "Size of each dot in pixels.", 2, 16, 1, false, "Look", " px"),
             Page.Color("color", "Dot color", "", false, "Look"),
             Page.Toggle("ageFade", "Fade with age", "Older dots are fainter, so the direction you came from is easy to read.", false, "Look"),
-            Page.Action("Clear trail", "Erase every recorded step.", function()
+            Page.Danger(Page.Action("Clear trail", "Erase every recorded step.", function()
                 local active = module()
                 if active then active:ClearTrail() end
-            end, false, "Trail"),
+            end, false, "Trail")),
             Page.Range("spacing", "Spacing", "Distance in yards between two dots.", 1, 10, 0.5, true, "Look", " yd"),
             Page.Select("rotation", "Minimap rotation", "Automatic follows the game's setting. If the trail drifts while you turn, pick Rotating or Fixed north to match your minimap.", {
                 { "auto", "Auto" }, { "rotate", "Rotating" }, { "fixed", "Fixed north" },

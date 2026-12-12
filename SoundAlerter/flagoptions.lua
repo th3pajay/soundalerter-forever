@@ -230,14 +230,14 @@ function SoundAlerter:BuildFlagOptions()
                     SoundAlerter:Print("|cffFF0000Error: FlagAlerts module not loaded|r")
                 end
             end, true, "Performance"),
-            Page.Action("Reset metrics", "Clear performance tracking data.", function()
+            Page.Danger(Page.Action("Reset metrics", "Clear performance tracking data.", function()
                 local active = flags()
                 if active then
                     active:ResetMetrics()
                 else
                     SoundAlerter:Print("|cffFF0000Error: FlagAlerts module not loaded|r")
                 end
-            end, true, "Performance"),
+            end, true, "Performance")),
         }),
     })
     local options = Page.Options(spec, "Battleground Alerts", "Interface\\Icons\\INV_BannerPVP_02", "Track battlefield objectives: flag pickups, captures, base assaults, and more.", 2.7)

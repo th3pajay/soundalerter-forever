@@ -124,8 +124,10 @@ Model.AVAILABILITY_ORDER = { "addon", "game", "blocked", "untested" }
 Model.AVAILABILITY_LEGEND = { addon = "SoundAlerter", game = "the game plays it", blocked = "hidden there", untested = "not tested yet" }
 
 local ENEMY_EVENT = { ["Gained"] = true, ["Faded"] = true, ["Cast start"] = true, ["Cast"] = true, ["On enemy"] = true, ["CC faded"] = true }
+local HIDDEN_CAST = { ["Cast start"] = true, ["Cast"] = true }
 
 function Model.Availability(event, place, db)
+    if HIDDEN_CAST[event] then return "blocked" end
     if place == "world" then return "addon" end
     if event == "Gained" then
         if db.battleVoices then return "game" end

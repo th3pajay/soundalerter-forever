@@ -203,6 +203,7 @@ local TRACKER_TABS = {
     { key = "display", label = "Display", groups = { "Display" } },
     { key = "nameplate", label = "Nameplate", groups = { "Target nameplate" } },
     { key = "combat", label = "Combat data", groups = { "Combat data" } },
+    { key = "limits", label = "What works", groups = { "What works" } },
 }
 
 local TrackerPreview = { height = 290 }
@@ -331,7 +332,7 @@ function SoundAlerter:BuildSpellTrackerOptions()
     rows[#rows + 1] = Page.Select("g.skullArt", "Lethal skull look", "The mark shown when your damage over time will finish the target.", SKULL_ARTS, false, "Display")
     rows[#rows + 1] = Page.Toggle("g.skullPop", "Pulse the lethal skull", "The skull gives a short bounce every 1.6 seconds while it shows, so it catches your eye. Follows the Spell Tracker animation quality; off on Low.", false, "Display")
     rows[#rows + 1] = Page.Visible(function(settings) return settings.cdm.available end,
-        Page.Toggle("cdm.use", "See debuffs land in combat", "Uses the game's Cooldown Manager to see, in combat, whether your debuffs landed on the target, when they fall off or are removed, their stacks, and your procs such as Clearcasting. It is switched on at your next reload or logout, and its own icons stay hidden while this is on so they do not clash with your Spell Tracker icons. Turning this off puts it back as it was at the next reload.", false, "Combat data"))
+        Page.Toggle("cdm.use", "See debuffs land in combat", "Uses the game's Cooldown Manager to see, in combat, whether your debuffs landed on the target, when they fall off or are removed, their stacks, and your procs such as Clearcasting. It covers only your own spells that the Cooldown Manager lists. It is switched on at your next reload or logout, and its own icons stay hidden while this is on so they do not clash with your Spell Tracker icons. Turning this off puts it back as it was at the next reload.", false, "Combat data"))
     rows[#rows + 1] = Page.Toggle("g.plateEnabled", "Show icons on the target's nameplate", "Spells tracked on your target sit in a row above its nameplate, the one ending soonest drawn larger in front. Choose per spell under Selected spell. Your own spells stay on screen.", false, "Target nameplate")
     local function plate(row) return Page.When("g.plateEnabled", row) end
     rows[#rows + 1] = plate(Page.Range("g.plateSize", "Icon size", "Size of the icons on the nameplate. The first icon is drawn 1.4 times larger.", 14, 40, 1, false, "Target nameplate", " px"))
@@ -343,7 +344,7 @@ function SoundAlerter:BuildSpellTrackerOptions()
     rows[#rows + 1] = plate(Page.Select("g.plateFallback", "When there is no plate", "The target's nameplate can be missing: too far, behind the camera, or a friendly plate inside an instance.", PLATE_FALLBACKS, false, "Target nameplate"))
 
     rows[#rows + 1] = Page.Text("add.spellID", "Spell ID", "Enter the numeric spell ID, then press Add spell. Use Find Spell in Developer Tools to look IDs up.", false, "Add a spell")
-    rows[#rows + 1] = Page.Select("add.unit", "Track on", "Which unit to read this aura from.", UNIT_OPTIONS, false, "Add a spell")
+    rows[#rows + 1] = Page.Select("add.unit", "Track on", "Which unit to read this aura from. Only you and your target: focus, party members and arena enemies cannot be tracked.", UNIT_OPTIONS, false, "Add a spell")
     rows[#rows + 1] = Page.Select("add.auraType", "Aura type", "Whether to track a buff or a debuff.", AURA_OPTIONS, false, "Add a spell")
     rows[#rows + 1] = Page.Action("Add spell", "Add this spell to the tracker. It is listed under its class.", tryAddSpell, false, "Add a spell")
     for _, suggestion in ipairs(Model.SUGGESTED) do
@@ -354,7 +355,7 @@ function SoundAlerter:BuildSpellTrackerOptions()
     local function editor(row)
         return Page.Visible(function(settings) return settings.sel.valid end, row)
     end
-    rows[#rows + 1] = editor(Page.Select("sel.unit", "Track on", "Which unit to read this aura from.", UNIT_OPTIONS, false, "Selected spell"))
+    rows[#rows + 1] = editor(Page.Select("sel.unit", "Track on", "Which unit to read this aura from. Only you and your target: focus, party members and arena enemies cannot be tracked.", UNIT_OPTIONS, false, "Selected spell"))
     rows[#rows + 1] = editor(Page.Select("sel.auraType", "Aura type", "Whether this tracks a buff or a debuff.", AURA_OPTIONS, false, "Selected spell"))
     rows[#rows + 1] = editor(Page.Toggle("sel.trackCooldown", "Track cooldown", "Show when this spell is ready to cast again. This is your own cooldown, not an enemy's.", false, "Selected spell"))
     rows[#rows + 1] = editor(Page.Toggle("sel.showWhenInactive", "Show when inactive", "Keep the icon on screen, faded, while the aura is not active.", false, "Selected spell"))
@@ -365,7 +366,7 @@ function SoundAlerter:BuildSpellTrackerOptions()
     rows[#rows + 1] = editor(Page.Range("sel.size", "Icon size", "Size of the spell tracker icon in pixels.", 24, 80, 4, false, "Selected spell", " px"))
     rows[#rows + 1] = editor(Page.Range("sel.cooldownTextSize", "Cooldown text size", "Font size for the cooldown countdown text. Only visible when Cooldown is on.", 8, 32, 1, false, "Selected spell", " pt"))
     rows[#rows + 1] = editor(Page.Range("sel.auraDuration", "Aura duration in combat", "Used for the in-combat aura spiral and number when the game hides the aura. 0 means automatic: the duration is learned the last time the aura was visible out of combat. Set a value for spells that can only be used in combat.", 0, 180, 0.5, false, "Selected spell", " s"))
-    local delete = editor(Page.Action("Delete spell", "Remove the selected spell from the tracker.", deleteSpell, false, "Selected spell"))
+    local delete = editor(Page.Danger(Page.Action("Delete spell", "Remove the selected spell from the tracker.", deleteSpell, false, "Selected spell")))
     delete.confirm = function(settings)
         if settings.g.deleteWithoutConfirm then return nil end
         return "Click again to delete"
@@ -379,7 +380,11 @@ function SoundAlerter:BuildSpellTrackerOptions()
     end
     rows[#rows + 1] = Page.When("undo.available", Page.Action(function() return lastPreset and ("Undo " .. lastPreset) or "Undo" end, "Restore Enabled and Cooldown from before the last preset.", undoPreset, true, "Presets"))
 
-    local groupOrder = { "Tracked spells", "Selected spell", "Display", "Combat data", "Target nameplate", "Add a spell", "Presets" }
+    rows[#rows + 1] = Page.Block("Works", function() return "Buffs and debuffs on you and on your target, found by the spell IDs you add. Out of combat each icon shows and hides with its aura and shows the exact time left. When the game hides an aura's timing, the icon still shows and the game draws the spiral itself. In combat, once the game stops reporting your target's auras, a debuff starts when you cast it and runs its full length: the length last seen out of combat, or the one set under Aura duration in combat. Your own spell cooldowns, in combat too. With See debuffs land in combat on, the landing, fading, early removal and stacks of your own spells and procs that the game's Cooldown Manager lists." end, false, "What works")
+    rows[#rows + 1] = Page.Block("Does not work", function() return "Focus, party members, raid members, arena enemies and every nameplate but your target's. Enemy cooldowns and enemy casts: the game hides which spell an enemy uses (Notices, Enemy casts shows hard casts as they happen). In combat without the Cooldown Manager: whether your debuff landed, missed, was dispelled or was refreshed by someone else; its timer just runs out. Debuffs other players put on your target disappear in combat once the game hides them. When the game hides your own aura changes in combat, a buff of yours that ends early, eaten or dispelled, keeps its timer unless the Cooldown Manager lists it." end, false, "What works")
+    rows[#rows + 1] = Page.Block("Not yet tested in game", function() return "Enemy players' auras in battlegrounds, arenas and duels, where the game hides more than in the open world. Until that is checked, treat target icons there as unconfirmed." end, false, "What works")
+
+    local groupOrder = { "Tracked spells", "Selected spell", "Display", "Combat data", "Target nameplate", "Add a spell", "Presets", "What works" }
     local sorted = {}
     for _, group in ipairs(groupOrder) do
         for _, row in ipairs(rows) do
@@ -391,7 +396,7 @@ function SoundAlerter:BuildSpellTrackerOptions()
     local spec = Page.Spec({
         title = "Spell Tracker",
         icon = "Interface\\Icons\\INV_Misc_PocketWatch_02",
-        blurb = "Track important buffs and debuffs with cooldown overlays and countdown timers. Click a tracked spell to edit it.",
+        blurb = "Track buffs and debuffs on you and your target, and your own cooldowns, with countdown timers. Click a tracked spell to edit it. What works lists exactly what the game lets it see.",
         master = false,
         get = view,
         set = write,

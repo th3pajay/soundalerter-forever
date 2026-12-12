@@ -245,6 +245,27 @@ local function TipShare(row, amount)
     if row.total and row.total > 0 then Pair("Share", Percent(amount / row.total)) end
 end
 
+local RECORD_MARK = { exact = " |cff1eff00exact|r", approx = " |cff9aa3b2≈|r" }
+
+local function TipRecords(owner, field, name, total)
+    local r = Model.Records(owner, field, name, total)
+    if not r then return false end
+    GameTooltip:AddLine("Records", 0.42, 0.45, 0.51)
+    Pair(r.avgLabel, Num(r.avg))
+    Pair(r.bestLabel, Num(r.best) .. (RECORD_MARK[r.mark] or ""))
+    if r.where then GameTooltip:AddLine(r.where, 0.6, 0.64, 0.7) end
+    return true
+end
+
+local function TipCasts(session, name)
+    local casts = session and session.casts[name]
+    if casts and casts > 0 then
+        Pair("Casts", tostring(casts))
+        return casts
+    end
+    return nil
+end
+
 local function TipSpell(window, name)
     local id = window.meter:SpellFor(name)
     if type(id) == "number" and SoundAlerter.AddSpellTooltip then SoundAlerter:AddSpellTooltip(GameTooltip, id) end
@@ -256,12 +277,11 @@ Window.TIPS = {
         TipHead(item[1], window.meter:IconFor(item[1]))
         Pair("Damage", Num(item[2]))
         TipShare(row, item[2])
-        local casts = session and session.casts[item[1]]
-        if casts and casts > 0 then
-            Pair("Casts", tostring(casts))
+        local casts = TipCasts(session, item[1])
+        if session and session.seconds > 0 then Pair("DPS", string.format("%.1f", item[2] / session.seconds)) end
+        if not TipRecords(session, "damage", item[1], session and session.spells[item[1]]) and casts then
             Pair("Per cast", Num(item[2] / casts))
         end
-        if session and session.seconds > 0 then Pair("DPS", string.format("%.1f", item[2] / session.seconds)) end
         TipSpell(window, item[1])
     end,
     target = function(_, row, item)
@@ -274,6 +294,8 @@ Window.TIPS = {
         TipHead(item[1], window.meter:IconFor(item[1]))
         Pair("Taken", Num(item[2]))
         TipShare(row, item[2])
+        local session = window.session
+        TipRecords(session, "taken", item[1], session and session.takenSpells[item[1]])
         TipSpell(window, item[1])
     end,
     heal = function(window, row, item)
@@ -281,13 +303,20 @@ Window.TIPS = {
         TipHead(item[1], window.meter:IconFor(item[1]))
         Pair("Healing", Num(item[2]))
         TipShare(row, item[2])
+        TipCasts(session, item[1])
         if session and session.seconds > 0 then Pair("HPS", string.format("%.1f", item[2] / session.seconds)) end
+        TipRecords(session, "healing", item[1], session and session.healSpells[item[1]])
         TipSpell(window, item[1])
     end,
     detail = function(window, row, item)
         TipHead(item[1], window.meter:IconFor(item[1]))
         Pair((window:StatInfo()), Num(item[2]))
         TipShare(row, item[2])
+        local session = window.session
+        local member = session and window.memberPick and session.members[window.memberPick]
+        local field = window.stat
+        local map = member and Model.MemberBreakdown(member, field, session)
+        if map then TipRecords(member.me and session or member, field, item[1], map[item[1]]) end
         TipSpell(window, item[1])
     end,
     member = function(window, _, m)

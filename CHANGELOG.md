@@ -1,5 +1,103 @@
 # Changelog
 
+## 0.4.06
+
+## Alert Recipes
+
+### New
+
+Bar textures
+- **Magma: a crust of cooling rock on a clear bar**, for resource bars and casting bars.
+  - Dark plates with glowing orange edges slide slowly along the bar.
+  - The bar itself is see-through: you see the world through the cracks, and how far the crust reaches is the bar's value.
+  - Works on vertical bars too.
+- **Storm: rolling cloud, slanted rain and lightning**, for resource bars and casting bars.
+  - Bolts flash at uneven gaps. On High a second, sideways arc flashes on its own rhythm; on Low the rain goes and the cloud and lightning stay.
+  - Horizontal bars only, like Fire and Snow. Both textures keep their pace at any frame rate and through lag.
+
+![Magma and Storm: a see-through resource bar with glowing rock plates reaching 88 %, a Fireball casting bar in crust, and a Storm mana bar and Lightning Bolt casting bar with cloud, rain and a bolt](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/bars-magma-storm.png)
+
+Notices
+- **New Enemy casts tab: a slim line when an enemy player on your target or focus starts a spell with a cast bar**, like Aimed Shot or Polymorph.
+  - No box or border: the spell's icon, its name in white, the caster and the seconds left in small grey text, and a thin red line that drains until the spell goes off.
+  - It fades in with a soft tick, the same for every spell. A cast that does not finish stays a moment, its name green for Interrupted or grey for Failed.
+  - Options: arena enemies, creatures, dungeons and size. Off by default.
+  - The game hides which spell an enemy casts, so SoundAlerter can show it but cannot read it: every cast-bar spell shows, heals included, no spell gets its own voice, and it cannot tell whether a cast is aimed at you. Instant spells never get a line, because the game sends nothing for them.
+- **Enemy instants: the icon of a buff your enemy target or focus just gained flashes for 2 seconds**, like Divine Shield, Evasion or a trinket.
+  - In a duel, also the debuffs the opponent just put on you, like Kidney Shot.
+  - The game draws these icons itself, like the Cast Feed's aura display, so they show although the spell is hidden. SoundAlerter cannot see them, so there is no tick.
+  - Instants that leave no buff or debuff, like Kick or Arcane Shot, never show. An option on the Enemy casts tab, off by default.
+- **New Gear swaps tab: the new main-hand or set icon and its name flash mid-screen for about 2 seconds** when your weapons or gear set change.
+  - Like a green Healing weapons, an amber DPS weapons, or the name of your main or alternate set. Silent, and needs no target.
+  - Follows swaps made with the Trinket Menu's buttons, the game's equipment manager or by hand, and needs the Trinket Menu's weapon or gear button turned on. A set swap that also changes weapons shows once, as the set.
+  - While it is on, the small word under the Trinket Menu's collapsed diamond stays quiet; with Notices off the word shows as before.
+  - On by default once Notices is on, with Try it and its own size.
+
+Custom alerts
+- **New Item check: show a resource alert only while a potion, healthstone or any item is ready**, on its own Item card.
+  - Pick Healing potion, Mana potion, Healthstone or an item by ID. Ready means at least one in your bags and its cooldown over; you can also show it only while not ready.
+  - A status line says how many you carry and when it is ready again. If the game ever hides the cooldown, the alert stays hidden instead of guessing.
+  - The new **+ Potion reminder** button makes one in a click: in combat, with health below 20 % and a healing potion ready, a potion icon and Use potion show in green, and go away as soon as you drink. It is visual only: the game hides your health from addons, so it cannot play a sound.
+  - It costs nothing while nothing changes: bags are read only when they change, the cooldown only when it changes, and one timer waits for the cooldown's end.
+- **New Hide after slider: a resource alert hides a set number of seconds after it starts**, on the Show card. 1 to 30 seconds, Off by default.
+  - Like a Thorns reminder that shows for 5 seconds when the buff drops, then gets out of the way.
+  - It starts again the next time the alert starts: rebuff and let it drop, or spend and build your combo points.
+  - Your own combo points start it from the rule. Health, mana, rage and energy are hidden from addons, so for those the alert's combat, zone, form, buff or item condition starts it; without one the slider is greyed out and says why.
+  - One timer waits for the earliest end, and nothing runs while no alert uses it.
+
+![Custom alerts: a green Use potion badge with a potion icon at 16 % health in combat, the Item card with Healing potion picked, Is ready and a status line, and a Hide after timeline where a Thorns reminder shows for 5 seconds, hides while Thorns is still missing, and shows again after a rebuff and a new drop](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/custom-alerts-potion.png)
+
+### Improved
+
+Damage meter
+- **Ability tooltips now show Records: average and best, per cast or per fight.** Hover an ability on DAM, a heal or damage taken on DEF, or a spell in a party member's detail.
+  - Spells you cast: Average cast and Best cast, the biggest amount per cast in any one fight. Best cast is marked exact when that fight had a single cast, so a crit shows as itself, and ≈ when it is that fight's average.
+  - Abilities with no casts, like Attack, Thorns or ticking damage, and party members: Average per fight and Best fight. Damage taken shows Worst fight. A line under it names the fight.
+  - The game hides single hit amounts from addons, so a true highest crit cannot be read; these come from the totals after each fight. Sessions from before this update show no Records.
+
+![Damage meter: the DAM list with Shred hovered, its tooltip with Average cast, Best cast marked exact and the fight it came from, and a Thorns tooltip with Average per fight and Best fight](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/meter-records.png)
+
+- **The graph now has a legend: each member's name in class colour with their total.**
+  - Pulls: run totals for the metric you picked, Damage, Healing or Taken. Members with nothing in that metric are left out.
+  - Session › Party: each member's group damage, in place of the names that were packed into the note.
+- **Compare has a Your share row in dungeon runs: your % of the party's damage, against your earlier runs there.**
+  - If you healed more than you damaged, it becomes Heal share and is compared only with runs where you also healed.
+  - Hidden when you ran alone. Runs from before this update fill in as you play; the last five saved runs count right away.
+
+![Damage meter: the Pulls graph with class-coloured stacks and a legend line under it naming each member with their run total, next to Compare for The Deadmines with a Your share row at 34% against your average and best](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/meter-legend-share.png)
+
+Options
+- **Buttons that delete or reset something are now red**, so they stand out: Delete spell in the Spell Tracker, Reset session and Reset all-time in Statistics, Clear trail in Footsteps and Reset metrics in Battleground Alerts.
+  - The first click arms them in a brighter red with a pulsing edge and asks again; the second click does it.
+
+![Danger buttons: a plain Export button, a red Reset session button at rest, and the armed Click again to reset with a brighter red and pulsing edge](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/danger-buttons.png)
+
+Spell Tracker
+- **New What works tab: exactly what the tracker can follow and what the game keeps from it**, as works, does not work and not yet tested in game.
+  - In short: buffs and debuffs on you and your target, and your own cooldowns. Never focus, party or arena enemies, enemy cooldowns or enemy casts.
+  - The Track on picker now says only you and your target, and See debuffs land in combat says it covers only your own spells that the Cooldown Manager lists.
+
+Watchlist
+- **Watched players and guilds are now lists instead of text boxes.**
+  - Each player row: the main name in class colour, the second name and the zone under it, when you last saw them, and an x to stop watching.
+  - Type a player as Main Second in the box under the list and press Enter or Add. The line under the box shows how the name splits, and warns when that player is already watched.
+  - Sort by last seen or A-Z.
+- **Hover a row for its story**: when you last saw them, where they were reported this session, who spotted them and how many alerts they gave you.
+  - Guild rows show the last member you saw. Last seen comes from Statistics and is hidden while Statistics is off.
+  - Reset on the Proximity page no longer empties the lists.
+
+![Watchlist: watched player rows in class colours with second name, zone, last seen and an x, sorted by last seen, the Add box showing how a name splits, and the hover card with last seen, this session's reports, who spotted them and alerts given](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/watchlist-rows.png)
+
+### Fixed
+
+Global sightings
+- **Hovered zones on the world map card keep their count ring in place.** The ring grew as meant, but its position grew with it, so it landed out at sea or in another zone; it now grows over its own zone.
+
+Watchlist
+- **Players added with their second name, like Bloodfang Ashveil, now alert.** The game gives addons only the main name, so a two-part entry never matched.
+  - Entries now match on the main name; the second name is kept for you to read.
+  - Bloodfang and Bloodfang Ashveil count as the same player: adding one when the other is listed does nothing, and Ctrl-click removes either.
+
 ## 0.4.05
 
 ## PvP in sight

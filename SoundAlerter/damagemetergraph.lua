@@ -21,6 +21,7 @@ Graph.FLAT = "Interface\\Buttons\\WHITE8X8"
 Graph.CIRCLE = "Interface\\AddOns\\SoundAlerter\\Textures\\circle"
 Graph.HEAD, Graph.BEST, Graph.TREND_W = 5, 9, 1.2
 Graph.PARTY_LINES, Graph.ME_W, Graph.PARTY_HEAD = 5, 2, 4
+Graph.LEGEND_H, Graph.COMPARE_ROWS, Graph.COMPARE_GAP = 14, 6, 26
 Graph.SUBS = {
     time = { { "me", "Me" }, { "party", "Party" } },
     pull = { { "damage", "Damage" }, { "healing", "Healing" }, { "taken", "Taken" } },
@@ -153,6 +154,8 @@ function Graph.Build(window, body, width)
     end
     pane.marks = CreateFrame("Frame", nil, plot)
     pane.marks:SetAllPoints(plot)
+    pane.lineLayer = CreateFrame("Frame", nil, plot)
+    pane.lineLayer:SetAllPoints(plot)
     pane.band = Paint(plot, COLOR.band, "BACKGROUND")
     pane.band:SetHeight(Graph.PLOT_H)
     pane.band:Hide()
@@ -171,7 +174,13 @@ function Graph.Build(window, body, width)
     pane.first:SetPoint("TOPLEFT", plot, "BOTTOMLEFT", 0, -Graph.AXIS_Y)
     pane.last = window:Text(pane, 10, window.COLOR.muted, "RIGHT")
     pane.last:SetPoint("TOPRIGHT", plot, "BOTTOMRIGHT", 0, -Graph.AXIS_Y)
+    pane.legend = window:Text(pane.lineLayer, 10, window.COLOR.muted, "LEFT")
+    pane.legend:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, -(Graph.TOP + Graph.PLOT_H + 20))
+    pane.legend:SetWidth(width)
+    pane.legend:SetWordWrap(false)
+    pane.legend:Hide()
     pane.note = window:Text(pane, 10, window.COLOR.dim, "LEFT")
+    pane.noteDrop = 0
     pane.note:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, -(Graph.TOP + Graph.PLOT_H + 20))
     pane.note:SetWidth(width - 250)
     pane.note:SetWordWrap(true)
@@ -184,8 +193,6 @@ function Graph.Build(window, body, width)
     grow:SetOrigin("BOTTOM", 0, 0)
     grow:SetDuration(Graph.RISE)
     if grow.SetSmoothing then grow:SetSmoothing("OUT") end
-    pane.lineLayer = CreateFrame("Frame", nil, plot)
-    pane.lineLayer:SetAllPoints(plot)
     pane.sweep = pane.lineLayer:CreateAnimationGroup()
     local fade = pane.sweep:CreateAnimation("Alpha")
     fade:SetFromAlpha(0)
@@ -194,8 +201,8 @@ function Graph.Build(window, body, width)
     fade:SetDuration(Graph.RISE)
     pane.sweep:SetToFinalAlpha(true)
     pane.compare = {}
-    for i = 1, 5 do
-        local y = -(Graph.TOP + 8 + (i - 1) * 30)
+    for i = 1, Graph.COMPARE_ROWS do
+        local y = -(Graph.TOP + 8 + (i - 1) * Graph.COMPARE_GAP)
         local row = { y = y }
         row.label = window:Text(pane, 11, window.COLOR.text, "LEFT")
         row.label:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, y)
@@ -349,6 +356,13 @@ function Graph.Portrait(pane, id)
     return texture
 end
 
+local function NoteDrop(pane, drop)
+    if pane.noteDrop == drop then return end
+    pane.noteDrop = drop
+    pane.note:ClearAllPoints()
+    pane.note:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, -(Graph.TOP + Graph.PLOT_H + 20 + drop))
+end
+
 local function Flag(pane, texture, size, color)
     local flag = Take(pane.flags, function() return pane.lineLayer:CreateTexture(nil, "OVERLAY") end)
     flag:SetTexture(texture)
@@ -373,6 +387,21 @@ local function ColorCode(class)
     return string.format("|cff%02x%02x%02x", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
 end
 
+function Graph.Legend(pane, members)
+    for i = #legend, 1, -1 do legend[i] = nil end
+    if members < 2 then return false end
+    local FirstName = SoundAlerter.DamageMeterWindow.FirstName
+    for m = 1, members do
+        local member = roster[m]
+        if member.total > 0 then legend[#legend + 1] = ColorCode(member.class) .. FirstName(member.name) .. "|r " .. Graph.Short(member.total) end
+    end
+    if #legend == 0 then return false end
+    pane.legend:SetText(table.concat(legend, "   "))
+    pane.legend:Show()
+    NoteDrop(pane, Graph.LEGEND_H)
+    return true
+end
+
 function Graph.DrawParty(pane, count, step)
     local members = Model.PartyRoster(points, count, Graph.PARTY_LINES, roster)
     local column = Model.METRIC_COLUMN.damage
@@ -389,7 +418,6 @@ function Graph.DrawParty(pane, count, step)
     top = Graph.NiceTop(top)
     Graph.Grid(pane, top)
     local Window = SoundAlerter.DamageMeterWindow
-    for i = #legend, 1, -1 do legend[i] = nil end
     for m = members, 1, -1 do
         local member = roster[m]
         local r, g, b = Window.ClassColor(member.class)
@@ -417,11 +445,11 @@ function Graph.DrawParty(pane, count, step)
             end
         end
     end
-    for m = 1, members do legend[m] = ColorCode(roster[m].class) .. roster[m].name .. "|r" end
+    Graph.Legend(pane, members)
     pane.step, pane.count = step, count
     pane.first:SetText("first fight")
     pane.last:SetText("last fight")
-    pane.note:SetText("Group DPS per fight: " .. table.concat(legend, ", ") .. ". Your line is the thick one; fights outside a group leave gaps.")
+    pane.note:SetText("Group DPS per fight; the names carry their group damage. Your line is the thick one; fights outside a group leave gaps.")
     return true
 end
 
@@ -552,10 +580,11 @@ function Graph.DrawPulls(pane, store, session)
             flag:SetPoint("CENTER", pane.plot, "BOTTOMLEFT", center, mark)
         end
     end
+    Graph.Legend(pane, Model.PartyRoster(pulls, #pulls, Graph.PARTY_LINES, roster, field))
     pane.count = #pulls
     pane.first:SetText("Pull 1")
     pane.last:SetText("Pull " .. #pulls .. " / " .. Model.Clock(span))
-    pane.note:SetText((run.name or "Dungeon") .. ": " .. Graph.METRIC[metric][1] .. " per pull, stacked by member, one column per pull in order. The strip under each column is its length against the longest pull. Bosses fought this play session show their portrait, others a gold mark; red dots are deaths. Hover a pull for names and who did what.")
+    pane.note:SetText((run.name or "Dungeon") .. ": " .. Graph.METRIC[metric][1] .. " per pull, one column per pull, stacked by member; the names carry run totals. The strip under each column is its length against the longest pull. Bosses show their portrait or a gold mark; red dots are deaths. Hover a pull for who did what.")
     return true
 end
 
@@ -588,7 +617,14 @@ function Graph.DrawCompare(pane, store, session)
                 row.best:ClearAllPoints()
                 row.best:SetPoint("TOPLEFT", pane, "TOPLEFT", X(item.best) - 1, y + 3)
             end
-            local text = item.label == "Run time" and Model.Clock(item.now) or Window.Num(item.now)
+            local text
+            if item.percent then
+                text = math.floor(item.now * 100 + 0.5) .. "%"
+            elseif item.label == "Run time" then
+                text = Model.Clock(item.now)
+            else
+                text = Window.Num(item.now)
+            end
             row.value:SetText(text)
         end
     end
@@ -632,6 +668,8 @@ function Graph.Render(pane, session, store)
     Release(pane.tracks)
     Release(pane.fills)
     HideGrid(pane)
+    pane.legend:Hide()
+    NoteDrop(pane, 0)
     Axis(pane, pane.view == "pull" and Graph.STRIP_Y + Graph.STRIP_H + Graph.AXIS_Y or Graph.AXIS_Y)
     pane.count = 0
     pane.partyAvailable, pane.partyShown = false, false

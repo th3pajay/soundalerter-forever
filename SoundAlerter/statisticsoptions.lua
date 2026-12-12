@@ -3571,8 +3571,10 @@ function SoundAlerter:BuildStatisticsOptions()
     local exportRow = Page.Text("text.export", "Export", "Select all and copy to share or keep your numbers.", true, "Data", 8)
     local resetSessionRow = Page.Action("Reset session", "Reset this session's numbers. All-time statistics are kept.", resetSession, true, "Data")
     resetSessionRow.confirm = "Click again to reset"
+    Page.Danger(resetSessionRow)
     local resetAllRow = Page.Action("Reset all-time", "Delete all statistics for this profile, session and all-time. This cannot be undone.", resetAllTime, true, "Data")
     resetAllRow.confirm = "Click again to delete everything"
+    Page.Danger(resetAllRow)
 
     local function bgOn(settings)
         return settings.enabled and settings.mode == "bg"

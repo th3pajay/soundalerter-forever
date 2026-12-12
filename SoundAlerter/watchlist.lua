@@ -5,11 +5,24 @@ function SA_Watchlist.Normalize(text, isGuild)
     if type(text) ~= "string" then return nil end
     local value = text:match("^%s*(.-)%s*$")
     if not isGuild then
-        value = value:match("^([^-]*)")
+        value = value:match("^([^-]*)"):match("^%s*(%S*)")
     end
     value = value:lower()
     if value == "" then return nil end
     return value
+end
+
+function SA_Watchlist.Split(entry, isGuild)
+    if type(entry) ~= "string" then return nil end
+    local value = entry:match("^%s*(.-)%s*$")
+    if isGuild then
+        if value == "" then return nil end
+        return value, ""
+    end
+    value = value:match("^([^-]*)")
+    local main, rest = value:match("^%s*(%S+)%s*(.-)%s*$")
+    if not main then return nil end
+    return main, (rest:gsub("%s+", " "))
 end
 
 function SA_Watchlist.Entries(text)
@@ -148,6 +161,8 @@ local MATCH_LIMIT = 400
 local KEY_LIMIT = 512
 local watchAlertAt = {}
 local noticeAt, noticeZone = {}, {}
+local seenPlayers, seenGuilds = {}, {}
+local seenVersion = 0
 local hush, HushActive = SA_Hush.shared, SA_Hush.Active
 local cache = { namesText = nil, guildsText = nil, names = {}, guilds = {} }
 local state = { version = 0, active = false }
@@ -191,6 +206,11 @@ local function NameKey(name)
     return key
 end
 
+local function PlayerKey(name)
+    if type(name) ~= "string" then return nil end
+    return NameKey(name) or nil
+end
+
 local function NameWatched(names, name)
     if type(name) ~= "string" then return false end
     local key = NameKey(name)
@@ -218,9 +238,35 @@ local function FireWatchAlert(self, guid, name, guild, now, spotter)
     self:Print(string.format("|cffFF7D0AWatchlist:|r %s%s is nearby%s", tostring(name or "A watched player"), guild and (" <" .. guild .. ">") or "", spotter and (" (spotted by " .. spotter .. ")") or ""))
 end
 
+local function Note(store, key, name, class, zone, spotter)
+    if not key then return end
+    local record = store[key]
+    if not record then
+        record = {}
+        store[key] = record
+    end
+    record.at, record.name, record.class = time(), name, class or record.class
+    record.zone, record.spotter = zone or record.zone, spotter
+    seenVersion = seenVersion + 1
+end
+
+local function HereZone()
+    local zone = GetRealZoneText and Plain(GetRealZoneText())
+    if zone == "" then return nil end
+    return zone
+end
+
 local function OptionsOpen()
     local dialog = LibStub and LibStub("AceConfigDialog-3.0", true)
     return dialog and dialog.OpenFrames and dialog.OpenFrames["SoundAlerter"] ~= nil
+end
+
+local function RefreshViews(self, profile)
+    Sets(profile)
+    if OptionsOpen() then LibStub("AceConfigRegistry-3.0"):NotifyChange("SoundAlerter") end
+    local toasts = self.ProximityToasts
+    if toasts and toasts.RefreshWatched then toasts:RefreshWatched() end
+    if self.RefreshEnemyFinder then self:RefreshEnemyFinder() end
 end
 
 local function ReportChange(self, profile, entry, result)
@@ -232,11 +278,20 @@ local function ReportChange(self, profile, entry, result)
     else
         self:Print("No longer watching " .. entry .. ".")
     end
-    Sets(profile)
-    if OptionsOpen() then LibStub("AceConfigRegistry-3.0"):NotifyChange("SoundAlerter") end
-    local toasts = self.ProximityToasts
-    if toasts and toasts.RefreshWatched then toasts:RefreshWatched() end
-    if self.RefreshEnemyFinder then self:RefreshEnemyFinder() end
+    RefreshViews(self, profile)
+end
+
+function SoundAlerter:RefreshWatched()
+    RefreshViews(self, self.db1.profile)
+end
+
+function SoundAlerter:WatchSeenVersion()
+    return seenVersion
+end
+
+function SoundAlerter:WatchSeen(key, isGuild)
+    if not key then return nil end
+    return (isGuild and seenGuilds or seenPlayers)[key]
 end
 
 function SoundAlerter:WatchState()
@@ -327,6 +382,7 @@ function SoundAlerter:AlertGlobalWatch(record, sender)
     local spotter = type(sender) == "string" and sender:match("^[^-]*") or nil
     if spotter == "" then spotter = nil end
     FireWatchAlert(self, guid, record.name, nil, now, spotter)
+    Note(seenPlayers, PlayerKey(record.name), record.name, record.class, HereZone(), spotter)
     local toasts = self.ProximityToasts
     if toasts and toasts:GetSettings().enabled then
         local sighting = toasts:Sighting()
@@ -350,6 +406,7 @@ function SoundAlerter:NoticeGlobalWatch(record, sender)
     local spotter = type(sender) == "string" and sender:match("^[^-]*") or nil
     if spotter == "" then spotter = nil end
     self:Print(string.format("|cffFF7D0AWatchlist:|r %s reported in %s%s", tostring(record.name or "A watched player"), zone, spotter and (" (spotted by " .. spotter .. ")") or ""))
+    Note(seenPlayers, PlayerKey(record.name), record.name, record.class, info and zone or nil, spotter)
     return true
 end
 
@@ -374,6 +431,12 @@ function SoundAlerter:CheckWatchlist(unit)
     end
     self:Debug("Watchlist", "%s matched by %s (guild %s)", tostring(name), kind, tostring(guild))
     FireWatchAlert(self, guid, name, guild, now)
+    local class = SafeUnitClass(unit)
+    if kind == "guild" then
+        Note(seenGuilds, Normalize(guild, true), name, class, HereZone(), nil)
+    else
+        Note(seenPlayers, PlayerKey(name), name, class, HereZone(), nil)
+    end
     if profile.shareAlertsSend and not byName then self:ShareAlert("W", guid, 0, SafeUnitClass(unit), nil, name) end
     return kind
 end

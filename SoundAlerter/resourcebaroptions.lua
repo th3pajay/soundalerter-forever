@@ -195,7 +195,7 @@ function SoundAlerter:BuildResourceBarOptions()
         },
         rows = {
             Page.Select("barTexture", "Bar texture", "One texture for every resource bar: health, mana, energy and rage.", textureOptions(), false, "Look"),
-            Page.Select("barTextureQuality", "Texture quality", "Low animates 15 times a second and drops the farthest layer. Normal is the full animation. High adds a fourth layer to Fire, Leaves, Blood and Snow. Only animated textures are affected.", TEXTURE_QUALITIES, false, "Look"),
+            Page.Select("barTextureQuality", "Texture quality", "Low animates 15 times a second and drops the farthest layer. Normal is the full animation. High adds a fourth layer to Fire, Leaves, Blood, Snow and Storm. Only animated textures are affected.", TEXTURE_QUALITIES, false, "Look"),
             Page.Toggle("energyEnabled", "Show energy bar", "For rogues and druids in Cat Form.", false, "Energy"),
             Page.Toggle("rageEnabled", "Show rage bar", "Display rage bar (for Warriors, Druids in Bear Form). Out of Bear Form the bar reads empty, and rage starts fresh when you shift back.", false, "Rage"),
             Page.When("rageEnabled", Page.Toggle("rageFade", "Fade rage bar when empty", "Fade the rage bar out of view while you have no rage, and while a druid is out of Bear Form. Works while the bars are locked; unlock to see and move it.", false, "Rage")),

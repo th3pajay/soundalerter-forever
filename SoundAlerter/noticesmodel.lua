@@ -232,6 +232,42 @@ function Model.BreathLeft(progress, scale)
     return left
 end
 
+Model.CAST_SLOT = { target = 1, focus = 2, arena1 = 3, arena2 = 4, arena3 = 5 }
+Model.CAST_SLOTS = 5
+Model.CAST_UNIT_KEYS = { "enemyCastTarget", "enemyCastFocus", "enemyCastArena", "enemyCastArena", "enemyCastArena" }
+Model.CAST_ZONE_KEYS = { world = "enemyCastWorld", battleground = "enemyCastBattleground", arena = "enemyCastArenaZone", instance = "enemyCastInstance" }
+
+function Model.CastWatched(db, slot, zone)
+    local unitKey = Model.CAST_UNIT_KEYS[slot]
+    if not unitKey or not db[unitKey] then return false end
+    local zoneKey = Model.CAST_ZONE_KEYS[zone]
+    return zoneKey ~= nil and db[zoneKey] == true
+end
+
+function Model.CastEnd(state, outcome, channel)
+    if state ~= "casting" and state ~= "channeling" then return nil end
+    if outcome == "done" then
+        if (state == "channeling") ~= (channel == true) then return nil end
+        return "done"
+    end
+    if outcome == "interrupted" or outcome == "failed" then return outcome end
+    return nil
+end
+
+function Model.CastRows(cards, rows)
+    local row = 0
+    for slot = 1, Model.CAST_SLOTS do
+        local card = cards[slot]
+        if card and card.live then
+            rows[slot] = row
+            row = row + 1
+        else
+            rows[slot] = nil
+        end
+    end
+    return rows
+end
+
 function Model.FileLines()
     local lines = {}
     for index = 1, #Model.NOTICES do

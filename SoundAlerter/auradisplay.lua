@@ -37,12 +37,16 @@ local function IsEnemy(unit)
     return issecretvalue(attackable) or attackable == true
 end
 
-local function IsDuelOpponent(unit)
+SA_AuraFeed = {}
+
+function SA_AuraFeed.IsDuelOpponent(unit)
     if Plain(UnitIsPlayer(unit)) ~= true or Plain(UnitCanAttack("player", unit)) ~= true then return false end
     if Plain((IsInInstance())) ~= false then return false end
     local mine, theirs = Plain((UnitFactionGroup("player"))), Plain((UnitFactionGroup(unit)))
     return type(mine) == "string" and mine ~= "" and mine == theirs
 end
+
+local IsDuelOpponent = SA_AuraFeed.IsDuelOpponent
 
 local function BuildButton(button, kind)
     local edge = button:CreateTexture(nil, "BACKGROUND")
@@ -95,29 +99,36 @@ end
 local Feed = {}
 Feed.__index = Feed
 
+function SA_AuraFeed.New(parent, kind, style)
+    return setmetatable({ parent = parent, kind = kind, style = style, unit = "none", token = 0 }, Feed)
+end
+
+local LIST_STYLE = { build = BuildButton, axis = "Vertical", max = MAX_BUTTONS, settle = SETTLE }
+
 local function NewFeed(spot, kind)
-    return setmetatable({ spot = spot, kind = kind, unit = "none", token = 0 }, Feed)
+    return SA_AuraFeed.New(spot.frame, kind, LIST_STYLE)
 end
 
 function Feed:Create()
-    local kind = self.kind
-    local holder = CreateFrame("Frame", nil, self.spot.frame)
+    local kind, style, parent = self.kind, self.style, self.parent
+    local holder = CreateFrame("Frame", nil, parent)
     holder:SetSize(1, 1)
     holder:EnableMouse(false)
     holder:SetAlpha(0)
-    holder:SetPoint("TOPLEFT", self.spot.frame, "TOPLEFT", 0, 0)
+    holder:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, 0)
     local container = CreateFrame("AuraContainer", nil, holder, "CustomAuraContainerTemplate")
     container:SetEditModePreviewEnabled(false)
-    container:SetFlowLayoutAxis(AnchorUtil.FlowLayoutAxis.Vertical)
+    container:SetFlowLayoutAxis(AnchorUtil.FlowLayoutAxis[style.axis])
     container:SetFlowLayoutGrowthDirection(AnchorUtil.FlowDirection.Right, AnchorUtil.FlowDirection.Down)
     container:SetFlowLayoutAnchorPoint("TOPLEFT")
+    local build = style.build
     container:AddAuraGroup(kind, FILTERS[kind], {
-        maxFrameCount = MAX_BUTTONS,
+        maxFrameCount = style.max,
         sortMethod = AuraContainerSortMethod.AuraInstanceIDOnly,
         sortDirection = AuraContainerSortDirection.Reverse,
         layout = { lineSpacing = 1 },
         initializeFrame = function(button)
-            local ok, err = pcall(BuildButton, button, kind)
+            local ok, err = pcall(build, button, kind)
             if not ok then SA_Secret.Block("aura", err) end
         end,
     })
@@ -165,7 +176,7 @@ function Feed:SetUnit(unit, fresh)
     self.holder:SetAlpha(0)
     if unit ~= "none" then
         local token = self.token
-        C_Timer.After(SETTLE, function() self:Reveal(token) end)
+        C_Timer.After(self.style.settle, function() self:Reveal(token) end)
     end
 end
 

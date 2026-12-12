@@ -12,13 +12,14 @@ local FLASH_TIME = 0.65
 local SHAKE_TIME = 0.05
 local SHAKE_OFFSETS = { 7, -13, 9, -5, 2 }
 local PRESS_ALPHA = 0.75
+local PULSE_TIME = 0.45
 
 local function registry()
     return setmetatable({}, { __mode = "k" })
 end
 
 local slides, fades, glides, flashes, shakes = registry(), registry(), registry(), registry(), registry()
-local moves, appears = registry(), registry()
+local moves, appears, pulses = registry(), registry(), registry()
 
 function FX.Enabled()
     local addon = SoundAlerter
@@ -96,6 +97,24 @@ function FX.Hover(frame, tint, ...)
         child:HookScript("OnEnter", enter)
         child:HookScript("OnLeave", leave)
     end
+end
+
+function FX.Pulse(region, on)
+    local group = pulses[region]
+    if not on then
+        if group then group:Stop() end
+        region:Hide()
+        return
+    end
+    region:Show()
+    if not FX.Enabled() then return end
+    if not group then
+        group = region:CreateAnimationGroup()
+        group:SetLooping("BOUNCE")
+        alpha(group, 1, 0.25, 1, PULSE_TIME)
+        pulses[region] = group
+    end
+    group:Play()
 end
 
 function FX.Press(button, fill, label)
