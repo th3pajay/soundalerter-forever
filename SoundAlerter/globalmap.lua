@@ -220,10 +220,9 @@ end
 local MENU_MEMBERS = 10
 SA_GlobalMap.MENU_MEMBERS = MENU_MEMBERS
 
-function SA_GlobalMap.ClickAction(button, shift, ctrl, onWorldMap)
+function SA_GlobalMap.ClickAction(button, shift, onWorldMap)
     if button == "RightButton" then return "menu" end
     if button ~= "LeftButton" then return nil end
-    if ctrl then return "watch" end
     if shift then return "waypoint" end
     if onWorldMap then return nil end
     return "map"
@@ -274,11 +273,16 @@ do
 local SoundAlerter = SoundAlerter
 local M = SA_GlobalMap
 
-local MARKS = "Interface\\AddOns\\SoundAlerter\\Textures\\gs_marks"
+local WantedMark = SA_WantedMark
+local PRIORITY = WantedMark.PRIORITY
 local NOTCH_TEXTURE = "Interface\\AddOns\\SoundAlerter\\Textures\\gs_notch"
 local CREST, CELL, COORDS = M.CREST, M.CELL, M.COORDS
 local FLAT = "Interface\\Buttons\\WHITE8X8"
 local WATCH_COLOR = { r = 1, g = 0.16, b = 0.16 }
+local WANTED_COLOR = { r = 1, g = 0.6, b = 0.15 }
+local HIT_COLOR = { personal = WATCH_COLOR, global = WANTED_COLOR }
+local HIT_LINE = { personal = "On your Hit List", global = "Wanted on the global Hit List" }
+local HUNT_LINE = "You are hunting this player"
 local WATCH_ROW_ALPHA = 0.32
 local DOT_SIZE = 17
 local WINDOW = 300
@@ -288,7 +292,7 @@ local RING_CREST_ANGLES = { -50, 0, 50 }
 local MERGE_DISTANCE = 26
 local TIP_ZONES = 8
 local GROUP_LIMIT = 60
-local NOTCH_SCALE, EYE_SCALE, EYE_AT, BADGE_SCALE, BADGE_AT = 32 / 28, 0.36, 0.19, 0.44, 0.8
+local NOTCH_SCALE, EYE_SCALE, EYE_AT, BADGE_SCALE, BADGE_AT = 32 / 28, 0.48, 0.19, 0.44, 0.8
 local ARC_COLOR = { 0.91, 0.93, 0.96, 0.85 }
 local BADGE_COLOR = { 1, 0.62, 0.11 }
 local RIM_COLOR = { 1, 0.85, 0.63 }
@@ -307,7 +311,7 @@ local dots, rings = {}, {}
 local dotsShown, ringsShown = 0, 0
 local mode = "rings"
 local clusters = {}
-local markersOn = false
+local markersOn, wantedOn, marking = false, false, false
 local crestTop = {}
 local cellLead, cellCount, cellKeys = {}, {}, {}
 local hostShown, scaleShown, quietUntil = nil, nil, 0
@@ -327,8 +331,8 @@ local worldData = { kind = "world", rows = {}, tiles = { {}, {}, {} }, mix = wor
 local groups, groupOf, groupDistance, order, swatchParts, worldSizes = {}, {}, {}, {}, {}, {}
 local hush, HushActive = SA_Hush.shared, SA_Hush.Active
 local MarkMenu = {}
-local HINT_PIN = "Click: map  Shift: waypoint  Ctrl: watch  Right: actions"
-local HINT_MAP = "Shift-click: waypoint  Ctrl-click: watch  Right-click: actions"
+local HINT_PIN = "Click: map  Shift: waypoint  Right-click: Hit List and actions"
+local HINT_MAP = "Shift: waypoint  Right-click: Hit List and actions"
 
 local function ClassColor(class)
     local colors = RAID_CLASS_COLORS
@@ -416,6 +420,26 @@ local function LayerLevel(canvas)
     return math.min(level, 9000)
 end
 
+local function UpdateMarking()
+    marking = wantedOn and SoundAlerter.HitList:HasMarks() or false
+end
+
+local function MarkOf(record)
+    return marking and record.mark or false
+end
+
+local function AddHitLines(record)
+    local hit, hitList = SoundAlerter:StampWatched(record), SoundAlerter.HitList
+    local kind = hitList and hitList.StampMark and hitList:StampMark(record)
+    if kind == "hunted" then GameTooltip:AddLine(HUNT_LINE, WATCH_COLOR.r, WATCH_COLOR.g, WATCH_COLOR.b) end
+    if hit == "personal" then GameTooltip:AddLine(HIT_LINE.personal, WATCH_COLOR.r, WATCH_COLOR.g, WATCH_COLOR.b) end
+    if kind and record.rank then
+        GameTooltip:AddLine("Wanted #" .. record.rank .. " on the global Hit List", WANTED_COLOR.r, WANTED_COLOR.g, WANTED_COLOR.b)
+    elseif hit == "global" then
+        GameTooltip:AddLine(HIT_LINE.global, WANTED_COLOR.r, WANTED_COLOR.g, WANTED_COLOR.b)
+    end
+end
+
 local function ShowTip(owner)
     local record = owner.record
     if not record or not record.guid then return end
@@ -438,30 +462,12 @@ local function ShowTip(owner)
     if tier.tip >= 3 then
         GameTooltip:AddLine("Via " .. (SOURCE_TEXT[record.source] or "?") .. ", first seen " .. M.Ago(now - record.firstSeen), 0.6, 0.65, 0.7)
     end
-    if SoundAlerter:StampWatched(record) then GameTooltip:AddLine("On your watchlist", WATCH_COLOR.r, WATCH_COLOR.g, WATCH_COLOR.b) end
+    AddHitLines(record)
     GameTooltip:AddLine(owner.onWorldMap and HINT_MAP or HINT_PIN, 0.55, 0.58, 0.64)
     GameTooltip:Show()
 end
 
 local function HideTip() GameTooltip:Hide() end
-
-local function NewPulse(texture, scale, duration, fromAlpha)
-    local pulse = texture:CreateAnimationGroup()
-    pulse:SetLooping("REPEAT")
-    local grow = pulse:CreateAnimation("Scale")
-    if grow.SetScaleFrom then
-        grow:SetScaleFrom(1, 1)
-        grow:SetScaleTo(scale, scale)
-    else
-        grow:SetScale(scale, scale)
-    end
-    grow:SetDuration(duration)
-    local fade = pulse:CreateAnimation("Alpha")
-    fade:SetFromAlpha(fromAlpha)
-    fade:SetToAlpha(0)
-    fade:SetDuration(duration)
-    return pulse
-end
 
 local function Cell(texture, index)
     local c = COORDS[index]
@@ -470,13 +476,14 @@ end
 
 local function MarkTexture(frame, drawLayer, sublevel, index)
     local texture = frame:CreateTexture(nil, drawLayer, nil, sublevel)
-    texture:SetTexture(MARKS)
+    WantedMark.Load(texture, WantedMark.ICONS)
     if index then Cell(texture, index) end
     return texture
 end
 
 local function NewMarker(parent)
     local mark = CreateFrame("Button", nil, parent)
+    mark.layer = parent
     mark.body = MarkTexture(mark, "OVERLAY", 0)
     mark.body:SetAllPoints(mark)
     mark.arc = MarkTexture(mark, "OVERLAY", 1)
@@ -494,7 +501,11 @@ local function PlaceEye(mark, size)
     local eye = mark.eye
     eye:SetSize(size * EYE_SCALE, size * EYE_SCALE)
     eye:ClearAllPoints()
-    eye:SetPoint("CENTER", mark, "TOPLEFT", size * EYE_AT, -size * EYE_AT)
+    if mark.framed then
+        eye:SetPoint("CENTER", mark, "TOPLEFT", size * WantedMark.EYE_X, -size * WantedMark.EYE_Y)
+    else
+        eye:SetPoint("CENTER", mark, "TOPLEFT", size * EYE_AT, -size * EYE_AT)
+    end
 end
 
 local function PlaceBadge(mark, size)
@@ -510,7 +521,8 @@ local function PlaceBadge(mark, size)
 end
 
 local function PlaceNotch(mark, size)
-    mark.notch:SetSize(size * NOTCH_SCALE, size * NOTCH_SCALE)
+    local side = size * NOTCH_SCALE * (mark.framed and WantedMark.NOTCH or 1)
+    mark.notch:SetSize(side, side)
 end
 
 local function NewEye(mark)
@@ -535,13 +547,18 @@ local function NewNotch(mark)
 end
 
 local function StyleMarker(mark, record, size, count, age, bearing)
-    if mark.size ~= size then
-        mark.size = size
+    local kind = MarkOf(record)
+    local framed = kind ~= false
+    if framed then size = size * WantedMark.GROW end
+    if mark.size ~= size or mark.framed ~= framed then
+        mark.size, mark.framed = size, framed
         mark:SetSize(size, size)
+        WantedMark.Fit(mark, size)
         if mark.eye then PlaceEye(mark, size) end
         if mark.badge then PlaceBadge(mark, size) end
         if mark.notch then PlaceNotch(mark, size) end
     end
+    WantedMark.Dress(mark, kind, mark.onWorldMap and kind and record.rank or nil, tier.ringPulse)
     local class = record.class
     if mark.class ~= class then
         mark.class = class
@@ -605,7 +622,7 @@ local function NewDot()
     dot.ring:SetBlendMode("ADD")
     dot.ring:SetAllPoints(dot)
     dot.ring:Hide()
-    dot.pulse = NewPulse(dot.ring, 2.4, 1.2, 0.9)
+    dot.pulse = WantedMark.Pulse(dot.ring, 2.4, 1.2, 0.9)
     return dot
 end
 
@@ -674,7 +691,7 @@ local function NewRing()
     ring.tick:SetSize(9, 9)
     ring.tick:SetPoint("CENTER", ring, "CENTER", 10, -10)
     ring.tick:Hide()
-    ring.pulse = NewPulse(ring.glow, 1.7, 1.4, 0.8)
+    ring.pulse = WantedMark.Pulse(ring.glow, 1.7, 1.4, 0.8)
     ring:SetScript("OnEnter", ShowRingTip)
     ring:SetScript("OnLeave", HideTip)
     return ring
@@ -724,6 +741,14 @@ end
 
 local function ByRecent(a, b) return a.lastSeen > b.lastSeen end
 
+local function Before(a, b)
+    if marking then
+        local first, second = PRIORITY[a.mark] or 0, PRIORITY[b.mark] or 0
+        if first ~= second then return first > second end
+    end
+    return a.lastSeen > b.lastSeen
+end
+
 local function HideFrom(list, first, shown)
     for i = first, shown do list[i]:Hide() end
 end
@@ -740,7 +765,8 @@ local function ShowRowTip(owner)
     local now = GetTime()
     for i = 1, row.count do
         local record = row.members[i]
-        local color = SoundAlerter:StampWatched(record) and WATCH_COLOR or ClassColor(record.class)
+        local hit = SoundAlerter:StampWatched(record)
+        local color = hit and (HIT_COLOR[hit] or WATCH_COLOR) or ClassColor(record.class)
         local level = type(record.level) == "number" and record.level >= 0 and tostring(record.level) or "??"
         GameTooltip:AddDoubleLine(record.name .. "  " .. level, M.Short(now - record.lastSeen) .. " ago", color.r, color.g, color.b, 0.7, 0.7, 0.7)
         if record.reporterCount and record.reporterCount >= 2 then
@@ -795,6 +821,8 @@ end
 local panelHooks = {
     factsTip = ShowFactsTip,
     rowTip = ShowRowTip,
+    wantedTip = ShowTip,
+    wantedClick = function(row, button) MarkMenu.Click(row, button) end,
     hideTip = HideTip,
     rowEnter = function(mapID)
         litZone = mapID
@@ -881,7 +909,7 @@ local function GroupCells(list, limit, leads, counts, keys)
         local key = M.CellKey(record.mapID, record.cx, record.cy)
         keys[i] = key
         local lead = leads[key]
-        if not lead or record.lastSeen > lead.lastSeen then leads[key] = record end
+        if not lead or Before(record, lead) then leads[key] = record end
         counts[key] = (counts[key] or 0) + 1
     end
 end
@@ -902,6 +930,35 @@ local function Swatches(group, size)
     end
     for i = count + 1, #swatchParts do swatchParts[i] = nil end
     return table.concat(swatchParts, "")
+end
+
+local headline = {}
+
+local function Outranks(record, best)
+    local first, second = PRIORITY[record.mark], PRIORITY[best.mark]
+    if first ~= second then return first > second end
+    local a, b = record.rank or math.huge, best.rank or math.huge
+    if a ~= b then return a < b end
+    return record.lastSeen > best.lastSeen
+end
+
+local function Headline(store, now)
+    UpdateMarking()
+    if not marking then return nil end
+    local hitList, best = SoundAlerter.HitList, nil
+    local cutoff = now - M.GONE_AGE
+    for _, record in pairs(store.records) do
+        if record.lastSeen > cutoff and hitList:StampMark(record) and (not best or Outranks(record, best)) and (hush.count == 0 or not HushActive(hush, record.guid, now)) then
+            best = record
+        end
+    end
+    if not best then return nil end
+    local color = ClassColor(best.class)
+    headline.record, headline.kind, headline.class = best, best.mark, best.class
+    headline.name = best.rank and ("#" .. best.rank .. " " .. best.name) or best.name
+    headline.r, headline.g, headline.b = color.r, color.g, color.b
+    headline.zone, headline.ago = ZoneName(best.mapID), SA_GlobalPanel.AgeText(now - best.lastSeen)
+    return headline
 end
 
 local function DrawPanel(store, zone, now)
@@ -964,6 +1021,7 @@ local function DrawPanel(store, zone, now)
     Tile(tiles[1], "Enemies", data.countText, data.trend, data.trR, data.trG, data.trB)
     Tile(tiles[2], "Nearest", nearest and (M.Yards(nearest) .. " yd " .. nearestDir) or "none")
     Tile(tiles[3], "Watching", tostring(store.watcherCounts[zone] or 0))
+    data.wanted = Headline(store, now)
     for g = 1, total do order[g] = g end
     for g = total + 1, #order do order[g] = nil end
     table.sort(order, ByGroup)
@@ -1010,14 +1068,18 @@ end
 
 local function DrawDots(store, host, canvas, now, tier, stitched)
     local count, cutoff = 0, now - M.GONE_AGE
+    local hitList = marking and SoundAlerter.HitList
     for _, record in pairs(store.records) do
         if record.lastSeen > cutoff and (stitched or record.mapID == host) and (hush.count == 0 or not HushActive(hush, record.guid, now)) then
-            count = count + 1
-            ordered[count] = record
+            local kind = hitList and hitList:StampMark(record)
+            if kind or markersOn then
+                count = count + 1
+                ordered[count] = record
+            end
         end
     end
     for i = count + 1, #ordered do ordered[i] = nil end
-    if count > tier.cap then table.sort(ordered, ByRecent) end
+    if count > tier.cap then table.sort(ordered, Before) end
     local width, height = canvas:GetWidth(), canvas:GetHeight()
     local k = canvas:GetEffectiveScale() / UIParent:GetEffectiveScale()
     local size = DOT_SIZE / (k > 0.01 and k or 1)
@@ -1055,6 +1117,7 @@ local function DrawDots(store, host, canvas, now, tier, stitched)
                 dot:SetPoint("CENTER", layer, "TOPLEFT", px, py)
             end
             local alpha = M.MarkAlpha(age, tier.step)
+            if dot.framed and alpha < WantedMark.FLOOR then alpha = WantedMark.FLOOR end
             if dot.alpha ~= alpha then
                 dot.alpha = alpha
                 dot:SetAlpha(alpha)
@@ -1243,6 +1306,7 @@ local function DrawWorldPanel(store, host, stitched)
     Tile(tiles[1], "Enemies", data.countText, data.trend, data.trR, data.trG, data.trB)
     Tile(tiles[2], "Zones", tostring(zoneCount))
     Tile(tiles[3], "Watching", tostring(watchers))
+    data.wanted = Headline(store, GetTime())
     local rows = SA_GlobalPanel.RowLimit(zoneCount, expanded)
     data.rowCount = rows
     data.more = SA_GlobalPanel.MoreText(zoneCount, rows, expanded)
@@ -1302,7 +1366,8 @@ local function Draw()
     if mode == "dots" then
         HideFrom(rings, 1, ringsShown)
         ringsShown = 0
-        if markersOn then
+        UpdateMarking()
+        if markersOn or marking then
             DrawDots(store, host, canvas, now, tier, stitched)
         else
             HideFrom(dots, 1, dotsShown)
@@ -1379,7 +1444,7 @@ end
 
 local PIN_SIZE, RIM_SIZE, RIM_ALPHA = 15, 11, 0.55
 local GATHER_EVERY = 1
-local pinFrame
+local pinFrame, pinsAll
 local pins, pinsShown = {}, 0
 local nearby, nearbyCount, gatherZone, nextGather, sincePin = {}, 0, nil, 0, 0
 local pinLead, pinCount, pinKeys = {}, {}, {}
@@ -1402,16 +1467,23 @@ end
 
 local function GatherNearby(store, zone, now)
     nextGather, gatherZone = now + GATHER_EVERY, zone
+    UpdateMarking()
     local count, cutoff = 0, now - M.GONE_AGE
-    for _, record in pairs(store.records) do
-        if record.mapID == zone and record.lastSeen > cutoff and (hush.count == 0 or not HushActive(hush, record.guid, now)) then
-            count = count + 1
-            nearby[count] = record
+    if pinsAll or marking then
+        local hitList = marking and SoundAlerter.HitList
+        for _, record in pairs(store.records) do
+            if record.mapID == zone and record.lastSeen > cutoff and (hush.count == 0 or not HushActive(hush, record.guid, now)) then
+                local kind = hitList and hitList:StampMark(record)
+                if kind or pinsAll then
+                    count = count + 1
+                    nearby[count] = record
+                end
+            end
         end
     end
     for index = count + 1, nearbyCount do nearby[index] = nil end
     nearbyCount = count
-    if count > 1 then table.sort(nearby, ByRecent) end
+    if count > 1 then table.sort(nearby, Before) end
     GroupCells(nearby, count, pinLead, pinCount, pinKeys)
 end
 
@@ -1429,6 +1501,8 @@ local function PlacePin(pin, alpha, x, y)
 end
 
 local function DrawPins()
+    local now = GetTime()
+    if not pinsAll and nearbyCount == 0 and now < nextGather then return end
     local store = SoundAlerter:GlobalSightStore()
     if not store or store.count == 0 or SA_COMPAT.Plain(IsInInstance()) then
         HidePins()
@@ -1439,7 +1513,6 @@ local function DrawPins()
         HidePins()
         return
     end
-    local now = GetTime()
     if zone ~= gatherZone or now >= nextGather then GatherNearby(store, zone, now) end
     if nearbyCount == 0 then
         HidePins()
@@ -1480,6 +1553,7 @@ local function DrawPins()
             if bearing and facing then bearing = bearing + facing end
             StyleMarker(pin, record, rim and RIM_SIZE or PIN_SIZE, pinCount[cell], age, bearing)
             local alpha = M.MarkAlpha(age, tier.step)
+            if pin.framed and alpha < WantedMark.FLOOR then alpha = WantedMark.FLOOR end
             if rim then alpha = alpha * RIM_ALPHA end
             PlacePin(pin, alpha, x * half, y * half)
         end
@@ -1512,7 +1586,9 @@ function SoundAlerter:UpdateGlobalMap()
     markersOn = sharing and profile.globalMapMarkers == true or false
     local panelApi = SA_GlobalPanel
     local panels = sharing and (not panelApi or panelApi.Option(profile.globalPanelZone) ~= "off" or panelApi.Option(profile.globalPanelWorld) ~= "off")
-    local on = sharing and (markersOn or panels)
+    local hitList = self.HitList
+    wantedOn = sharing and profile.watchlistEnabled ~= false and profile.hitListMapIcons ~= false and hitList ~= nil and hitList.StampMark ~= nil
+    local on = sharing and (markersOn or wantedOn or panels)
     tier = M.Tier(profile and profile.globalQuality)
     M.SetLifetime(SA_GlobalSight.Lifetime(profile and profile.globalLifetime))
     forceDraw = true
@@ -1525,7 +1601,8 @@ function SoundAlerter:UpdateGlobalMap()
         HideAll()
         layer:Hide()
     end
-    local wantPins = sharing and profile.globalMinimap ~= false
+    pinsAll = sharing and profile.globalMinimap ~= false
+    local wantPins = pinsAll or wantedOn
     if wantPins then
         AttachPins()
         if pinFrame then
@@ -1540,6 +1617,7 @@ end
 
 local Enemy = {
     REFRESH = 5,
+    MARK = 26,
     TITLE = "SoundAlerter - Enemy Finder",
     CLASS_ICONS = "Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES",
     SETTINGS = { scope = "names", fuzzy = true, autocomplete = false, descending = false },
@@ -1753,18 +1831,34 @@ function Enemy.WatchTint(row, on)
         if not on then return end
         tint = row.frame:CreateTexture(nil, "BORDER")
         tint:SetAllPoints(row.frame)
-        tint:SetColorTexture(WATCH_COLOR.r, WATCH_COLOR.g, WATCH_COLOR.b, WATCH_ROW_ALPHA)
         row.watch = tint
     elseif row.watchOn == on then
         return
     end
     row.watchOn = on
-    tint:SetShown(on)
+    if on then
+        local color = HIT_COLOR[on] or WATCH_COLOR
+        tint:SetColorTexture(color.r, color.g, color.b, WATCH_ROW_ALPHA)
+    end
+    tint:SetShown(on and true or false)
+end
+
+function Enemy.RowMark(row, record)
+    local hitList = SoundAlerter.HitList
+    local kind = hitList and hitList.StampMark and hitList:StampMark(record) or false
+    if not row.mark then
+        if not kind then return end
+        row.mark = WantedMark.New(row.frame, Enemy.MARK)
+        row.mark.frame:SetPoint("CENTER", row.icon, "CENTER", 0, 0)
+    end
+    WantedMark.Set(row.mark, kind, record.class)
+    row.icon:SetShown(not kind)
 end
 
 function Enemy.BindRow(row, record)
-    Enemy.WatchTint(row, SoundAlerter:StampWatched(record) and true or false)
+    Enemy.WatchTint(row, SoundAlerter:StampWatched(record) or false)
     Enemy.Icon(row.icon, record.class)
+    Enemy.RowMark(row, record)
     row.name:SetText(record.name or "?")
     row.rank:SetText(Enemy.LevelText(record))
     row.tag:SetText(ZoneName(record.mapID))
@@ -1778,8 +1872,8 @@ function Enemy.RowTip(record)
     GameTooltip:AddLine(Enemy.LevelText(record) .. " " .. (race and (race .. " ") or "") .. Enemy.ClassName(record.class), 1, 1, 1)
     GameTooltip:AddLine(Enemy.Where(record.mapID, record.cx, record.cy, record.sx, record.sy), 0.8, 0.8, 0.8)
     GameTooltip:AddLine("Last seen " .. M.Ago(GetTime() - record.lastSeen), 0.6, 0.65, 0.7)
-    if record.watched then GameTooltip:AddLine("On your watchlist", WATCH_COLOR.r, WATCH_COLOR.g, WATCH_COLOR.b) end
-    GameTooltip:AddLine("Ctrl-click to " .. (record.watched and "unwatch" or "watch"), 0.55, 0.58, 0.64)
+    AddHitLines(record)
+    GameTooltip:AddLine("Right-click: Hit List and actions", 0.55, 0.58, 0.64)
 end
 
 function Enemy.FillDetail(window, fields, record)
@@ -1790,10 +1884,13 @@ function Enemy.FillDetail(window, fields, record)
         fields.facts:SetText("")
         fields.props:SetText("")
         fields.id:SetText("")
-        fields.description:SetText("Select an enemy to see everything known about them. Ctrl-click a row to watch or unwatch.")
+        fields.description:SetText("Select an enemy to see everything known about them. Right-click a row, or use the buttons below, to add them to your Hit List or vote on the global list.")
         window:SetButtons(false, false)
+        Enemy.detailGuid = nil
+        Enemy.Actions(window, nil)
         return
     end
+    Enemy.detailGuid = record.guid
     local now = GetTime()
     local color = ClassColor(record.class)
     fields.icon:Show()
@@ -1816,7 +1913,8 @@ function Enemy.FillDetail(window, fields, record)
         .. "\nDistance: " .. (BAND_TEXT[record.band] or "unknown")
         .. "\nVia " .. (SOURCE_TEXT[record.source] or "unknown")
         .. "\nWatching this zone: " .. watchers)
-    local notes = SoundAlerter:StampWatched(record) and "|cffFF2929On your watchlist.|r" or ""
+    local hit = SoundAlerter:StampWatched(record)
+    local notes = hit == "global" and "|cffFF9926Wanted on the global Hit List.|r" or hit and "|cffFF2929On your Hit List.|r" or ""
     if M.STEALTH[record.class] then notes = notes ~= "" and (notes .. "\nCan stealth.") or "Can stealth." end
     local mine = UnitLevel and UnitLevel("player")
     local levelNote
@@ -1830,6 +1928,7 @@ function Enemy.FillDetail(window, fields, record)
     local line = Enemy.CopyLine(record)
     if fields.id:GetText() ~= line then fields.id:SetText(line) end
     window:SetButtons(true, false)
+    Enemy.Actions(window, record)
 end
 
 function Enemy.Status(count)
@@ -1851,8 +1950,34 @@ function Enemy.Refresh()
     Enemy.Search(window, window:Text(), selected and selected.guid)
 end
 
-function Enemy.ToggleWatch(record)
-    if record and record.name then SoundAlerter:ToggleWatchName(record.name) end
+function Enemy.Actions(window, record)
+    if not window.SetAction then return end
+    local hitList = SoundAlerter.HitList
+    local name = record and record.name
+    if not (hitList and name) then
+        window:SetAction(1, "Add to my list", false)
+        window:SetAction(2, "Upvote", false)
+        return
+    end
+    window:SetAction(1, hitList:OnMyList("p", name) and "Remove from my list" or "Add to my list", true)
+    window:SetAction(2, hitList:MyVote("p", name) > 0 and "Remove upvote" or (hitList:Entry("p", name) and "Upvote" or "Add / Upvote"), hitList:VoteNote() == nil)
+end
+
+function Enemy.DetailAction(window, index)
+    local store = Enemy.Store()
+    local record = store and Enemy.detailGuid and store.records[Enemy.detailGuid]
+    local hitList = SoundAlerter.HitList
+    if not (record and record.name and hitList) then return end
+    if index == 1 then
+        hitList:TogglePersonal("p", record.name, record, record.guid)
+    else
+        hitList:Toggle("p", record.name, record.class, 1)
+    end
+    Enemy.Actions(window, record)
+end
+
+function Enemy.RowMenu(record, owner)
+    if record and record.guid then MarkMenu.OpenFor(owner, record) end
 end
 
 function Enemy.Shown(window)
@@ -1888,7 +2013,9 @@ function Enemy.Host()
         detail = function(window, record) window:SetDetail(record) end,
         bindRow = Enemy.BindRow,
         rowTip = Enemy.RowTip,
-        rowModifiedClick = Enemy.ToggleWatch,
+        rowMenu = Enemy.RowMenu,
+        detailAction = Enemy.DetailAction,
+        detailLabels = { "Add to my list", "Upvote" },
         fillDetail = Enemy.FillDetail,
         set = function() end,
         setScope = function() end,
@@ -1971,10 +2098,6 @@ function MarkMenu.Channel()
     return M.ChatChannel(instance, inGroup and IsInRaid and IsInRaid() or false, inGroup)
 end
 
-function MarkMenu.watch(guid)
-    local record = MarkMenu.Live(guid)
-    if record and record.name then SoundAlerter:ToggleWatchName(record.name) end
-end
 
 function MarkMenu.waypoint(guid)
     local record = MarkMenu.Live(guid)
@@ -2058,13 +2181,16 @@ function MarkMenu.copy(guid)
     if active and active.HighlightText then active:HighlightText() end
 end
 
+local function RaiseMenu(menu)
+    if type(menu) == "table" and menu.SetFrameStrata then menu:SetFrameStrata("TOOLTIP") end
+end
+
 local function AddActions(root, record, channel)
     local guid = record.guid
-    root:CreateCheckbox("Watch", function()
-        local store = SoundAlerter:GlobalSightStore()
-        local live = store and store.records[guid]
-        return live and SoundAlerter:StampWatched(live) and true or false
-    end, function() MarkMenu.watch(guid) end)
+    if SoundAlerter.HitList then
+        SoundAlerter.HitList:AddMenu(root, record.name, record.class, record, "p", guid)
+        root:CreateDivider()
+    end
     root:CreateButton("Set waypoint", function() MarkMenu.waypoint(guid) end)
     local tell = root:CreateButton(channel and "Tell group" or "Tell group (not in a group)", function() MarkMenu.tell(guid) end)
     if not channel then tell:SetEnabled(false) end
@@ -2086,7 +2212,7 @@ function MarkMenu.Open(mark, lead)
     local channel = MarkMenu.Channel()
     local hidden = SoundAlerter:HushCount()
     GameTooltip:Hide()
-    MenuUtil.CreateContextMenu(mark, function(_, root)
+    local menu = MenuUtil.CreateContextMenu(mark, function(_, root)
         if count == 1 then
             root:CreateTitle(ColoredName(members[1]))
             AddActions(root, members[1], channel)
@@ -2099,12 +2225,26 @@ function MarkMenu.Open(mark, lead)
             root:CreateButton("Show hidden enemies (" .. hidden .. ")", function() SoundAlerter:ClearHushed() end)
         end
     end)
+    RaiseMenu(menu)
+end
+
+function MarkMenu.OpenFor(owner, record)
+    if not (MenuUtil and MenuUtil.CreateContextMenu) then
+        Say("The actions menu is not available on this client.")
+        return
+    end
+    local channel = MarkMenu.Channel()
+    GameTooltip:Hide()
+    RaiseMenu(MenuUtil.CreateContextMenu(owner, function(_, root)
+        root:CreateTitle(ColoredName(record))
+        AddActions(root, record, channel)
+    end))
 end
 
 function MarkMenu.Click(mark, button)
     local record = mark.record
     if not (record and record.guid) then return end
-    local action = M.ClickAction(button, IsShiftKeyDown(), IsControlKeyDown(), mark.onWorldMap)
+    local action = M.ClickAction(button, IsShiftKeyDown(), mark.onWorldMap)
     if action == "menu" then
         MarkMenu.Open(mark, record)
     elseif action then

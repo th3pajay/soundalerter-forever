@@ -776,6 +776,8 @@ local function MakeStepper(parent, row, onChange)
     return control
 end
 
+local PICKED = { 0.1, 0.07, 0.02 }
+
 local function MakeSelect(parent, row, onChange)
     local holder = CreateFrame("Frame", nil, parent)
     local buttons = {}
@@ -822,7 +824,7 @@ local function MakeSelect(parent, row, onChange)
             local selected = button.value == value
             local color = selected and COLOR.accent or COLOR.line
             button.fill:SetVertexColor(color[1], color[2], color[3], 1)
-            local textColor = selected and { 0.1, 0.07, 0.02 } or COLOR.text
+            local textColor = selected and PICKED or COLOR.text
             button.label:SetTextColor(textColor[1], textColor[2], textColor[3])
         end
     end
@@ -1311,7 +1313,7 @@ function Methods:AddRow(row, advanced)
     local function hover() page:SetInfo(row) end
     frame:SetScript("OnEnter", hover)
     control.frame:HookScript("OnEnter", hover)
-    SA_MenuFX.Hover(frame, tint, control.frame)
+    if row.kind ~= "custom" then SA_MenuFX.Hover(frame, tint, control.frame) end
     if row.onSelect then
         frame:SetScript("OnMouseUp", function()
             row.onSelect()
@@ -1637,6 +1639,13 @@ function Page.Get(spec)
     return page
 end
 
+function Page.RefreshShown(spec, tabs)
+    local page = cache[spec]
+    if not page or (tabs and not tabs[page.tab]) or not page.frame:IsVisible() then return false end
+    page:Refresh()
+    return true
+end
+
 local WidgetMethods = {}
 
 function WidgetMethods:OnAcquire()
@@ -1649,6 +1658,7 @@ function WidgetMethods:OnRelease()
     if page then
         page.frame:Hide()
         page.frame:SetParent(UIParent)
+        page.releasedAt = GetTime and GetTime() or false
     end
     self.page = nil
 end
@@ -1666,7 +1676,9 @@ function WidgetMethods:SetCustomData(spec)
     page.frame:Show()
     page:Refresh()
     page:UpdateScroll()
-    SA_MenuFX.SlideIn(page.frame, self.frame)
+    local again = page.releasedAt and GetTime and page.releasedAt == GetTime()
+    page.releasedAt = false
+    if not again then SA_MenuFX.SlideIn(page.frame, self.frame) end
     Page.Kit.FitWidget(self)
 end
 

@@ -112,7 +112,7 @@ function SoundAlerter:BuildGeneralOptions()
             Page.Toggle("p.welcomeLine", "Show the login line", "One chat line at login with the version and /sa. After an update you still get the what's-new line, even with this off.", false, "Updates"),
             Page.Toggle("p.updateNotice", "Tell me when a newer version is out", "Prints one chat line when another SoundAlerter user's copy proves a newer release exists. Your copy also shares that it knows of a release with your guild, group and, if Global sightings is on, its channel. Turning this off stops both.", false, "Updates"),
             Page.Toggle("p.flatWindow", "Dark flat options window", "Restyle the options window in the same dark flat look as the pages. Turning it off fully applies after /reload.", true, "Window"),
-            Page.Toggle("p.menuAnimations", "Animate the options window", "Page slide-in, hover tint, switch glide, change flash and press feedback. Off shows everything instantly.", true, "Window"),
+            Page.Toggle("p.menuAnimations", "Animate the options window", "Page slide-in, hover tint, switch glide, change flash, press feedback and the Hall of Fame grove. Off shows everything instantly.", true, "Window"),
             Page.When("p.debugmode", Page.Toggle("p.spelldebug", "Spell ID output debugging", "Print the spell ID of every spell the addon sees. Needs Debug Mode, set in Developer tools.", true, "Debug")),
             Page.When("p.debugmode", import),
             Page.When("p.debugmode", Page.Action("Export custom sound alerts", "Write your custom sound alerts into the export text below.", exportAlerts, true, "Import and export")),

@@ -106,9 +106,7 @@ function Model.HeaderText(current, count)
     return "Active: " .. current .. " \194\183 " .. count .. (count == 1 and " profile" or " profiles")
 end
 
-local CORE_MODULES = {
-    { "Watchlist", { { "watchlistEnabled" } } },
-}
+local CORE_MODULES = {}
 local modules
 
 function Model.Modules()

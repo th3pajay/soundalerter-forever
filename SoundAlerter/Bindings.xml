@@ -21,12 +21,15 @@
 	<Binding name="SOUNDALERTER_FINDER" category="SoundAlerter">SA_Actions.Run("finder")</Binding>
 	<Binding name="SOUNDALERTER_STATS" category="SoundAlerter">SA_Actions.Run("stats")</Binding>
 	<Binding name="SOUNDALERTER_SETUP" category="SoundAlerter">SA_Actions.Run("setup")</Binding>
+	<Binding name="SOUNDALERTER_HITLIST" category="SoundAlerter">SA_Actions.Run("hitlist")</Binding>
 	<Binding name="SOUNDALERTER_SNOOZE" header="SOUNDALERTER_ALERTS" category="SoundAlerter">SA_Actions.Run("snooze")</Binding>
 	<Binding name="SOUNDALERTER_PROXIMITY" category="SoundAlerter">SA_Actions.Run("proximity")</Binding>
 	<Binding name="SOUNDALERTER_BATTLEGROUND" category="SoundAlerter">SA_Actions.Run("battleground")</Binding>
 	<Binding name="SOUNDALERTER_CHAT" category="SoundAlerter">SA_Actions.Run("chat")</Binding>
 	<Binding name="SOUNDALERTER_NOTICES" category="SoundAlerter">SA_Actions.Run("notices")</Binding>
 	<Binding name="SOUNDALERTER_SIGHTINGS" category="SoundAlerter">SA_Actions.Run("sightings")</Binding>
+	<Binding name="SOUNDALERTER_HITTARGET" category="SoundAlerter">SA_Actions.Run("hittarget")</Binding>
+	<Binding name="SOUNDALERTER_HUNT" category="SoundAlerter">SA_Actions.Run("hunt")</Binding>
 	<Binding name="SOUNDALERTER_TEST" category="SoundAlerter">SA_Actions.Run("test")</Binding>
 	<Binding name="SOUNDALERTER_LOCKBARS" header="SOUNDALERTER_LAYOUT_AND_PROFILES" category="SoundAlerter">SA_Actions.Run("lockbars")</Binding>
 	<Binding name="SOUNDALERTER_PROFILE" category="SoundAlerter">SA_Actions.Run("profile")</Binding>

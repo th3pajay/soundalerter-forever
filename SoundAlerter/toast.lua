@@ -277,7 +277,11 @@ function Engine:BuildFrame(index, isSecure)
         secureButton:SetFrameStrata("HIGH")
         secureButton:SetFrameLevel(101)
         secureButton:Hide()
-        secureButton:RegisterForClicks("LeftButtonDown")
+        if config.onMenu then
+            secureButton:RegisterForClicks("LeftButtonDown", "RightButtonUp")
+        else
+            secureButton:RegisterForClicks("LeftButtonDown")
+        end
         secureButton:SetAttribute("type1", "macro")
 
         if config.onSecureCreated then
@@ -291,10 +295,14 @@ function Engine:BuildFrame(index, isSecure)
     end
 
     toast:EnableMouse(true)
-    toast:RegisterForClicks("LeftButtonDown")
-    toast:SetScript("OnClick", function(frame)
-        if not frame.isSecure and config.onModifiedClick and IsControlKeyDown() and not IsShiftKeyDown() then
-            config.onModifiedClick(frame)
+    if config.onMenu then
+        toast:RegisterForClicks("LeftButtonDown", "RightButtonUp")
+    else
+        toast:RegisterForClicks("LeftButtonDown")
+    end
+    toast:SetScript("OnClick", function(frame, button)
+        if button == "RightButton" then
+            if not frame.isSecure and config.onMenu then config.onMenu(frame) end
             return
         end
         if frame.isSecure or not config.canDismissOnClick() then

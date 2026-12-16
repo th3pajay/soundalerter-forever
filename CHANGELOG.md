@@ -1,5 +1,151 @@
 # Changelog
 
+## 0.4.13
+
+## The Italian Job
+
+![Hit List: the Global tab with six ranked wanted players, and the page of the top one with score, last spot, kills today and the Upvote, Downvote and Hunt buttons](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/hit-list.png)
+
+### New
+
+Combo points
+- **Sky bolt: lightning strikes every combo point you gain.** A new combo celebration.
+  - A bolt comes down on each new point and flickers like real lightning: one strike on Low, a restrike on Normal, two on High.
+  - At 5 a forked bolt hits all five at once, and small static crackles over the points while you hold.
+  - Spending earths the charge: bolts shoot down out of the points and they go dark. Losing the points makes them fizzle out.
+- **Weld chain: each new point is welded to the one before it.** A new combo celebration.
+  - A spark hops from the last lit point to the new one and leaves a glowing weld that cools from white to gold.
+  - At 5 the welds flare left to right, and a glint keeps running along the chain while you hold.
+  - Spending reels the chain into its first point. Losing the points rusts the welds and they drop away.
+- **Rain ripple: a raindrop lands on every combo point.** A new combo celebration.
+  - The point dips as the drop lands and ripples spread over the water beneath it: one ring on Low, two on Normal, three on High.
+  - At 5 all five ripple at once, and the odd raindrop keeps landing while you hold.
+  - Spending pulls the points into a whirlpool. Losing them sinks them, with a few bubbles escaping.
+
+![Sky bolt, Weld chain and Rain ripple, each at a new point, at the fifth point and when the points are spent](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/combo-celebrations.png)
+
+Hit List
+- **Hit List: your own list of enemies and your faction's wanted list, on one page under Alerts.**
+  - Personal: the players and guilds you watch, moved here from Proximity Alerts. Your names and your on or off choice are kept.
+  - Global: the players and guilds your faction voted onto the wanted list, ranked by votes. Pick one to see their level, race, class, last spot and who spotted them.
+  - Hunters: who took down wanted players this week, this month and in all, the latest takedowns, a page for each hunter, hunter ranks and a Hall of Fame.
+  - The dossier shows the continent from the game's own world map art, with the wanted player ringed and the other wanted players seen in the last day around them.
+  - Enemy Finder: the Enemy Finder moved here from Developer Tools, with an Open button and how many enemies were spotted.
+  - Settings: the global list Off, View or View and vote, alerts for wanted players, and switches for Hit List news in chat and Hit List lines in tooltips.
+  - An In game card beside the page shows what you get: the red HIT LIST and orange WANTED toasts, their chat lines and the map colours, following your settings.
+- **Vote players and guilds onto the wanted list.** It travels on Global sightings.
+  - 3 upvotes and 3 downvotes a day. Votes last 7 days after you were last online and renew while you play. Your characters share those votes, and each vote counts once: it renews only on the character that cast it.
+  - The top 50 with a score above 0 alert you like your own list: a sound and a "Wanted #3" line when they come near or are reported in your zone. A switch turns these alerts off, and Wanted alerts from: Everywhere adds a chat line for reports in other zones.
+  - Your own list is never shared, and in View nothing is sent.
+- **One Hit List menu everywhere: right-click any enemy.** On proximity toasts, world map and minimap icons, Enemy Finder rows and both Hit List tabs.
+  - Every action is named and works both ways: Add to my Hit List / Remove from my Hit List, Add / Upvote on the global list / Remove my upvote, Downvote / Remove my downvote. Downvote shows once a name is on the global list.
+  - The Global tab and the Enemy Finder details have the same actions as buttons.
+  - Ctrl-click and Alt-click no longer add or vote, so nothing changes by accident. Toast menus open out of combat; in combat, use the key binding.
+  - Wanted players show WANTED in orange on toasts, map icons and finder rows; your own show HIT LIST in red. Your own rows show their global rank on hover.
+- **Hunt a player: a strip on screen and a waypoint follow them.** Right-click an enemy and pick Hunt, or use the Hunt button on the Global tab or the Hunt key binding.
+  - The strip shows their name, where they were last reported, how far that is from you and how long ago. Every new report from your faction moves the waypoint.
+  - Click the strip to set the waypoint again, right-click it for the Hit List menu, or click x to stop. Hunting someone on no list adds them to yours.
+  - Move it from Settings -> Hunting, or with the lock bars key binding. Reset strip position puts it back.
+  - Move my waypoint while hunting can be turned off, so your own waypoint stays where you put it.
+- **Wanted players have their own icons.** A gold frame around the class crest for wanted players, a crown for the highest-ranked one, and a red frame that pulses for the player you hunt.
+  - World map and minimap: wanted icons are larger, sit on top, never fade out early, and come first when enemies share a spot or the icon limit is reached. The world map adds their rank.
+  - The world map corner card gets one line for the player you hunt, or else the highest-ranked wanted player seen: rank, name, zone and how long ago. Right-click it for the same menu as the icon.
+  - The same frames show on proximity toasts, the hunt strip, Enemy Finder rows and the Hit List.
+  - They show even when the other enemy icons are off. Needs Global sightings. Turn them off under Hit List -> Settings -> Global list -> Wanted players on the maps.
+
+![A zone map where wanted players wear a gold frame with their rank, the top one a crown and the hunted player a pulsing red frame, with the corner card, the hunt strip and a Most wanted toast](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/hit-list-hunt.png)
+
+- **Kill reports and a heat trail.** When a wanted player kills you in the open world, your faction hears about it (View and vote only).
+  - The Global tab shows how many of your faction a wanted player killed today and where, and how often they killed you this week.
+  - The dossier map draws their trail: every spot they were seen or reported in the last two days, fading with age.
+  - A switch under Settings -> Hunting turns kill reports off both ways.
+- **Nemesis and revenge.** The Personal tab names whoever killed you most in the open world this week, with a button to hunt them.
+  - When the same player kills you twice in a day, a card offers to add them to your list, upvote them or hunt them. Never in combat, once per player a day, and it can be turned off.
+  - The killer comes from the death recap. When the recap names no one, the enemy player targeting you when you died counts, marked "likely", and is never reported to your faction.
+- **Takedowns and the Hunters ranking.** When a player on your Hit List dies in the open world within 3 seconds of your honorable kill count going up, it is your takedown. A corpse that was already there does not count.
+  - Takedowns of wanted players and of members of wanted guilds are claimed for your faction (View and vote only); a second claim on the same death marks it confirmed. Group members who run SoundAlerter claim it too. A claim that cannot go out at once is tried again for 9 minutes.
+  - The Hunters tab ranks hunters by takedowns for the week, the month and all time, with a Latest list of takedowns. Long lists scroll. Up to 20 takedowns a day count for each hunter; takedowns of players only on your own list show under Latest as not ranked.
+  - Taking down the player you hunt ends the hunt. The Global tab adds how often a wanted player was taken down this week and by whom, and a wanted guild lists its wanted members.
+- **Weekly and monthly champions.** The week starts again with the weekly reset and the month with the calendar month. Winners are named ten minutes later, so late takedowns still count.
+  - Last week's top hunter becomes Hunter of the week and the top wanted player Most wanted; last month's top hunter becomes Champion of the month. One chat line marks each.
+  - Winners are kept even if you skip whole weeks or months: they are added the next time you play.
+  - The titles show in unit tooltips and on each hunter's page, which keeps every Champion of the month and the last 80 Hunters of the week. Most wanted shows on toasts, and other wanted players show their rank in your tooltip.
+- **A page for each hunter.** Click a hunter on the Hunters tab for who they are (class, race, level, guild), their titles, their stats (confirmed, best day, favourite zone, most taken-down target) and their latest takedowns.
+  - Hunters who share their takedowns share these details with them. Sharing is on; the Share my takedowns switch under Settings -> Hunting turns it off and sends nothing.
+- **Hunter ranks and a Hall of Fame.** Takedowns in all raise a hunter through six ranks: Tracker (1), Stalker (5), Bounty Hunter (15), Manhunter (40), Headhunter (100) and Legend of the Hunt (250).
+  - The rank shows in its colour in unit tooltips, as a crest on the Hunters lists, and on each hunter's page with a bar to the next rank.
+  - The Hall of Fame button on the Hunters tab keeps the records (best day, week and month, most weeks won, most hunted player), every Champion of the month, the Hunters of the week, and the Legends and Headhunters with the day they got there.
+  - The Hall of Fame is a moonlit druid grove: three rune stones around a moonwell name the Hunter of the week, the Champion of the month and the Most wanted. Click a hunter's stone to open their page. Until the first takedown the grove sleeps in grey.
+  - Players keep the Hall of Fame for each other. When a week or month ends, SoundAlerter players compare winners: once 3 characters agree, that winner is marked agreed in everyone's hall. A larger group that recorded someone else can still correct it. New players receive the past champions from others.
+  - Records, ranks and totals stay your own count. Your own result is kept when the others agreed on someone else. Off with Share my takedowns; in View you only receive.
+  - The hall and the wanted list stay with you when the game changes your realm's name.
+  - Every rank and title has its own crest, from the Tracker's paw to the golden World Tree of a Legend of the Hunt. They show on the Hunters lists, on each hunter's page, in unit tooltips and in the weekly and monthly chat lines.
+  - On a hunter's page the bar to the next rank is a vine that grows leaves.
+  - Fireflies, falling leaves and the glow on the stones move only while the Hall of Fame is open, and stand still with Animate the options window off.
+
+![The Hall of Fame: three rune stones around a moonwell for the Hunter of the week, Champion of the month and Most wanted, and the six hunter ranks with their crests](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/hit-list-hall.png)
+
+- **Three new key bindings:** add or remove your target on your Hit List (or the player under your mouse), hunt your target (or the top wanted player), and open the Hit List.
+  - /sa hit opens the page, /sa hit Name adds, /sa hit up, down or clear Name votes. /sa watch still works.
+
+### Improved
+
+Combo points
+- **Combo celebrations do less work.**
+  - The three new styles run entirely on the game's own animation engine: no addon code runs while they play, even while you hold 5.
+  - The Shockwave burst shake and the Lightning arcs and Merge into star flashes now run on the engine too.
+  - Every style does less on each combo point change.
+
+Hit List
+- **Players on your Hit List now show who they are and where they were last seen.** Each row lists the second name, level, race, class, zone and map coordinates.
+  - Add an enemy from the map, the Enemy Finder or a toast, and the row fills in at once from that sighting.
+  - Nameplates you pass add the second name, and later reports keep the details current.
+  - Details are saved, so they are still there after a reload or the next day.
+  - Hover a row for the exact spot.
+
+Global sightings
+- **Enemy icons on the world map and minimap are redrawn.** Solid class-coloured discs with a dark symbol, and a thicker time ring, easier to read at their small size.
+  - The stealth eye is larger and brighter.
+  - They use about a third of the memory.
+
+![Enemy icons for all nine classes, before and now](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/enemy-icons.png)
+
+PvP Kit
+- **The PvP Kit catalog has 18 more items and better sources.** New rows include Tidal Charm, Horned Viking Helmet, Ramstein's Lightning Bolts, Emblem of Slamming, Counterattack Lodestone, Escape Plan and the stun, silence and disarm weapons.
+  - 25 items now say exactly where they or their schematic come from, with drop chances. M73 Frag Grenade, Slumber Sand, Cold Basilisk Eye and Riverglades Marsh Gas no longer say unknown.
+  - The map also shows vendors, such as the two Merchant's Favor camps that sell the SAF-T, EZ-Thro and Poultryizer schematics.
+  - Works on players no longer hides items for humanoids, such as the Gnomish Mind Control Cap. Scented Runewood Brooch is gone from the list, because it only charms furbolgs.
+
+Proximity Alerts
+- **The same enemy can now stay quiet for up to 60 minutes after an alert.** The old limit was 2 minutes.
+  - Pick the time under Proximity Alerts -> Detection -> Same enemy alerts again after, in steps from 5 seconds to 60 minutes. Your saved time is kept.
+  - Other enemies still alert at once, and Hit List alerts keep their own timing.
+  - Alerts for an enemy targeting you go up to 60 minutes too, instead of 30 seconds: Alerts -> Enemy awareness -> Targeting alerts again after.
+
+### Fixed
+
+Options
+- **Options pages slid in again every time they refreshed**, for example after each vote or list change. They now only slide in when you open them, and large panels no longer light up under the mouse.
+
+Combo points
+- **Turning combo points off and on again with the bars unlocked lost the 5-point effect.** It now comes back while you still hold 5.
+
+Energy bar
+- **The "on shift" energy estimate counted every Furor talent as one point.** With two points or more it stopped at 20%; it now reads your points from the talent tree and grows to 20% per point.
+- **Pounce Bleed on the Spell Tracker sometimes did not show, and Faerie Fire could hide it.** Openers such as Pounce or Rake now start their timer at the cast, and a debuff read before combat stays until it runs out instead of vanishing when the target's debuffs change. Rip and Rake get the same fix.
+
+Spell Tracker
+- **Stun and other crowd control timers ignored diminishing returns.** Pounce after a rogue's Cheap Shot now shows half its length, the next stun a quarter, and an immune one starts no timer. The full length is back 18 seconds after the last one ends.
+  - It counts your own crowd control, and anyone's on your target until you enter combat. The game hides other players' debuffs during combat and in battlegrounds, so a friend's stun there cannot be counted.
+  - A shortened stun is no longer remembered as the spell's normal length.
+
+![Four stuns in a row on one enemy: full length, half, a quarter, then immune with no timer](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/stun-timers.png)
+
+Diminishing Returns
+- **The Diminishing Returns rows went wrong in combat.** A crowd control effect that was still running could switch to its reset countdown early, and new ones did not show. Running effects now finish on time, and your own stuns, roots and fears on your target show as you cast them.
+  - Crowd control on you now shows in combat too, and the reset starts at once when you trinket out of it.
+  - The game hides other players' crowd control on enemies during combat, so only yours is counted there.
+
 ## 0.4.06
 
 ## Alert Recipes

@@ -28,7 +28,7 @@ Format.CATEGORIES = {
     { key = "interruptAlerts", label = "Interrupts", color = { 255, 107, 107 } },
     { key = "awarenessAlerts", label = "Awareness", color = { 255, 120, 120 } },
     { key = "lossOfControlAlerts", label = "Loss of control", color = { 120, 190, 255 } },
-    { key = "watchlistAlerts", label = "Watchlist", color = { 255, 214, 102 } },
+    { key = "watchlistAlerts", label = "Hit List", color = { 255, 214, 102 } },
     { key = "chatAlerts", label = "Chat", color = { 160, 160, 190 } },
     { key = "noticeAlerts", label = "Notices", color = { 140, 220, 200 } },
 }

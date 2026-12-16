@@ -531,7 +531,7 @@ local function NewRow(state, parent)
         state.page:Refresh()
         if farmView then state.page:Reveal(farmView, 30) end
     end)
-    mapButton:SetScript("OnEnter", function(self) K.ShowTip(self, "Farm map", "Show where this item drops, with a Set waypoint button for each spot.") end)
+    mapButton:SetScript("OnEnter", function(self) K.ShowTip(self, "Farm map", "Show where to get this item, with a Set waypoint button for each spot.") end)
     mapButton:SetScript("OnLeave", K.HideTip)
     SA_MenuFX.Hover(mapButton, underline)
     row.mapButton = mapButton
@@ -726,7 +726,7 @@ function Farm.build(parent, page)
     state.zoneName:SetPoint("TOPLEFT", map, "TOPLEFT", 6, -4)
     state.map = map
     state.note = K.Text(parent, 10.5, K.COLOR.muted)
-    state.note:SetText("Spots are rough estimates from classic. Set waypoint places the game's own pin and replaces any waypoint you had.")
+    state.note:SetText("Spots are rough estimates, except vendors. Set waypoint places the game's own pin and replaces any waypoint you had.")
     return state
 end
 
@@ -1040,9 +1040,9 @@ function SoundAlerter:BuildPvPKitOptions()
         Page.Select("filters.effect", "Effect", "Show one kind of control, or all of them.", EffectOptions(), false, "Filter"),
         Page.Text("search", "Search", "Part of an item name.", false, "Filter"),
         Page.Toggle("filters.anyone", "Anyone can use", "Hide items that need Engineering to use.", false, "Filter"),
-        Page.Toggle("filters.players", "Works on players", "Hide items that only work on beasts or humanoids.", false, "Filter"),
+        Page.Toggle("filters.players", "Works on players", "Hide items that only work on beasts or other creatures.", false, "Filter"),
         Page.Toggle("filters.known", "Known source", "Hide items whose source is unknown or gone.", false, "Filter"),
-        Page.Toggle("filters.maps", "Has a map", "Only items that drop from mobs, with a farm map.", false, "Filter"),
+        Page.Toggle("filters.maps", "Has a map", "Only items with a map of where to get them.", false, "Filter"),
         Page.Toggle("filters.bags", "In my bags", "Only items you carry or wear.", false, "Filter"),
         Page.Toggle("tooltip", "Tooltip lines", "Adds the shared cooldown, DR and source to these items' game tooltips.", false, "Filter"),
         Page.Custom(HEADER_HEIGHT + 60, Table.build, Table.update, false, "Items"),

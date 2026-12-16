@@ -13,6 +13,11 @@ local SHAKE_TIME = 0.05
 local SHAKE_OFFSETS = { 7, -13, 9, -5, 2 }
 local PRESS_ALPHA = 0.75
 local PULSE_TIME = 0.45
+local BREATHE_TIME = 2.2
+local FLY_TIME = 1.8
+local FLY_STEPS = { { 8, 11, 0.9 }, { 8, 11, 0.25 }, { -13, 6, 0.85 }, { -3, -28, 0 } }
+local FALL_STEPS = { { 1.2, 0.08, 0.95 }, { 11, 0.8, 0.9 }, { 1.6, 0.12, 0 } }
+local FALL_TURN = 420
 
 local function registry()
     return setmetatable({}, { __mode = "k" })
@@ -267,4 +272,56 @@ function FX.Shake(frame)
     group:Stop()
     group:Play()
     return true
+end
+
+local function drift(group, order, x, y, duration)
+    local move = group:CreateAnimation("Translation")
+    move:SetOrder(order)
+    move:SetDuration(duration)
+    move:SetOffset(x, y)
+    return move
+end
+
+function FX.Breathe(region, low, high)
+    local group = region:CreateAnimationGroup()
+    group:SetLooping("BOUNCE")
+    alpha(group, 1, low, high, BREATHE_TIME):SetSmoothing("IN_OUT")
+    return group
+end
+
+function FX.Firefly(region, seed)
+    local group = region:CreateAnimationGroup()
+    group:SetLooping("REPEAT")
+    local pace = FLY_TIME + seed % 4 * 0.35
+    local side = seed % 2 == 0 and 1 or -1
+    local level = 0
+    for order, step in ipairs(FLY_STEPS) do
+        drift(group, order, step[1] * side, step[2], pace)
+        alpha(group, order, level, step[3], pace):SetSmoothing("IN_OUT")
+        level = step[3]
+    end
+    return group
+end
+
+function FX.Fall(region, seed)
+    local group = region:CreateAnimationGroup()
+    group:SetLooping("REPEAT")
+    local moves = {}
+    local level = 0
+    for order, step in ipairs(FALL_STEPS) do
+        local duration = step[1] * (1 + seed * 0.18)
+        moves[order] = drift(group, order, 0, 0, duration)
+        local turn = group:CreateAnimation("Rotation")
+        turn:SetOrder(order)
+        turn:SetDuration(duration)
+        turn:SetDegrees(-FALL_TURN * step[2])
+        alpha(group, order, level, step[3], duration)
+        level = step[3]
+    end
+    return {
+        group = group,
+        Aim = function(x, y)
+            for order, move in ipairs(moves) do move:SetOffset(x * FALL_STEPS[order][2], y * FALL_STEPS[order][2]) end
+        end,
+    }
 end

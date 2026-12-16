@@ -4,6 +4,7 @@ local Panel = SA_GlobalPanel
 
 local WIDTH, STRIP_WIDTH, STRIP_HEIGHT = 232, 22, 150
 local HEAD, TILES, BAR, LEGEND, ROW, MORE, PAD = 24, 40, 10, 16, 18, 14, 6
+local WANTED, WANTED_GAP = 20, 3
 local COMPACT_ROWS, MAX_ROWS = 3, 8
 local CLOSE_DELAY, EASE_TIME = 0.25, 0.12
 local BAR_SEGMENTS, LEGEND_CLASSES = 10, 3
@@ -36,12 +37,17 @@ function Panel.MoreText(total, rows, expanded)
     return nil
 end
 
-function Panel.Layout(rows, hasMix, hasMore)
+function Panel.Layout(rows, hasMix, hasMore, hasWanted)
     local y = HEAD + TILES
     local barTop, legendTop = y, nil
     if hasMix then
         legendTop = y + BAR
         y = y + BAR + LEGEND
+    end
+    local wantedTop = nil
+    if hasWanted then
+        wantedTop = y
+        y = y + WANTED + WANTED_GAP
     end
     local rowsTop = y
     y = y + rows * ROW
@@ -50,7 +56,7 @@ function Panel.Layout(rows, hasMix, hasMore)
         moreTop = y
         y = y + MORE
     end
-    return y + PAD, barTop, legendTop, rowsTop, moreTop
+    return y + PAD, barTop, legendTop, rowsTop, moreTop, wantedTop
 end
 
 function Panel.Ease(elapsed, duration)
@@ -237,7 +243,26 @@ local function wake(p)
     p:SetScript("OnUpdate", step)
 end
 
+local function fillWanted(p, wanted, y)
+    local row = p.wanted
+    if not wanted then
+        row.record = nil
+        reveal(row, false)
+        return
+    end
+    place(row, p.full, 2, -y)
+    row.record = wanted.record
+    SA_WantedMark.Set(row.mark, wanted.kind, wanted.class, true)
+    put(row.name, wanted.name)
+    ink(row.name, wanted.r, wanted.g, wanted.b)
+    put(row.zone, wanted.zone)
+    put(row.ago, wanted.ago)
+    reveal(row, true)
+end
+
 local function fillStrip(p, d)
+    local wanted = d.wanted
+    SA_WantedMark.Set(p.stripMark, wanted and wanted.kind or false, wanted and wanted.class, true)
     tint(p.edge, d.vr, d.vg, d.vb)
     tint(p.letterBack, d.vr, d.vg, d.vb)
     put(p.letter, d.verdict:sub(1, 1))
@@ -312,7 +337,8 @@ local function fillFull(p, d)
     end
     local n = d.total > 0 and sortClasses(d.mix) or 0
     local hasMore = d.more ~= nil
-    local height, barTop, legendTop, rowsTop, moreTop = Panel.Layout(d.rowCount, n > 0, hasMore)
+    local height, barTop, legendTop, rowsTop, moreTop, wantedTop = Panel.Layout(d.rowCount, n > 0, hasMore, d.wanted ~= nil)
+    fillWanted(p, d.wanted, wantedTop)
     p.layoutH = height
     resize(p.full, WIDTH, height)
     if n > 0 then
@@ -448,6 +474,39 @@ local function newRow(p, hooks)
     return row
 end
 
+local function newWanted(p, hooks)
+    local row = CreateFrame("Button", nil, p.full)
+    row:SetSize(WIDTH - 2, WANTED)
+    row.back = newFlat(row, "BACKGROUND")
+    row.back:SetVertexColor(0.23, 0.15, 0.03, 0.95)
+    row.back:SetAllPoints(row)
+    row.mark = SA_WantedMark.New(row, 18)
+    row.mark.frame:SetPoint("LEFT", row, "LEFT", 3, 0)
+    row.ago = newText(row, "GameFontDisableSmall", "RIGHT")
+    row.ago:SetWidth(28)
+    row.ago:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+    row.zone = newText(row, "GameFontDisableSmall", "RIGHT")
+    row.zone:SetWidth(72)
+    row.zone:SetPoint("RIGHT", row.ago, "LEFT", -2, 0)
+    row.name = newText(row, "GameFontHighlightSmall")
+    row.name:SetPoint("LEFT", row.mark.frame, "RIGHT", 4, 0)
+    row.name:SetPoint("RIGHT", row.zone, "LEFT", -4, 0)
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    row:SetScript("OnClick", function(self, button)
+        if self.record and hooks.wantedClick then hooks.wantedClick(self, button) end
+    end)
+    row:SetScript("OnEnter", function(self)
+        enter(p)
+        if self.record and hooks.wantedTip then hooks.wantedTip(self) end
+    end)
+    row:SetScript("OnLeave", function()
+        leave(p)
+        if hooks.hideTip then hooks.hideTip() end
+    end)
+    row:Hide()
+    return row
+end
+
 function Panel.Create(parent, hooks)
     hooks = hooks or {}
     local p = CreateFrame("Frame", nil, parent)
@@ -480,6 +539,8 @@ function Panel.Create(parent, hooks)
     p.stripTrend = newText(strip, "GameFontHighlightSmall", "CENTER")
     p.stripTrend:SetWidth(STRIP_WIDTH)
     p.stripTrend:SetPoint("TOP", p.stripCount, "BOTTOM", 0, -1)
+    p.stripMark = SA_WantedMark.New(strip, 16)
+    p.stripMark.frame:SetPoint("TOPLEFT", strip, "TOPLEFT", 4, -55)
     p.stripBar = {}
     for i = 1, BAR_SEGMENTS do
         p.stripBar[i] = newFlat(strip, "ARTWORK")
@@ -555,6 +616,7 @@ function Panel.Create(parent, hooks)
         p.legend[i] = item
     end
 
+    p.wanted = newWanted(p, hooks)
     p.rows = {}
     for i = 1, MAX_ROWS do
         p.rows[i] = newRow(p, hooks)

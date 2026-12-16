@@ -6,6 +6,7 @@ Model.RESET = 18
 Model.STEPS = { 1, 0.5, 0.25 }
 Model.MAX = #Model.STEPS
 Model.MAX_AGE = 60
+Model.SAME_CAST = 1
 Model.ORDER = { "stun", "kidney", "incap", "fear", "silence", "root", "charm", "procstun", "procroot", "horror" }
 
 Model.CATEGORIES = {
@@ -121,9 +122,11 @@ function Model.Apply(record, now, icon, expires, duration)
 end
 
 function Model.Hold(record, expires, duration)
+    if expires and record.fadeAt == nil and record.expires == expires and record.duration == duration then return false end
     record.fadeAt, record.resetAt, record.estimate = nil, nil, false
     if expires then record.expires, record.duration = expires, duration end
     record.version = record.version + 1
+    return true
 end
 
 function Model.Fade(record, now, reset)
@@ -158,6 +161,46 @@ function Model.Cap(record, now, reset, base)
     return true
 end
 
+local BACK = { "count", "appliedAt", "fadeAt", "resetAt", "icon", "expires", "duration", "estimate", "unit", "instance" }
+
+function Model.Cast(record, now, id, icon, length, reset)
+    if record.landID == id and now - record.landAt <= Model.SAME_CAST then
+        record.landID = nil
+        return nil
+    end
+    if Model.Expired(record, now) then record.count = 0 end
+    if record.count >= Model.MAX then return nil end
+    local back = record.back or {}
+    record.back = back
+    for index = 1, #BACK do back[BACK[index]] = record[BACK[index]] end
+    local before = Model.Up(record, now) and (record.fadeAt or record.expires) or now
+    local duration = length * Model.STEPS[record.count + 1]
+    local count, immune = Model.Apply(record, now, icon, now + duration, duration)
+    record.fadeAt = math.max(before, now + duration)
+    record.resetAt = record.fadeAt + reset
+    record.castID, record.castAt = id, now
+    record.unit, record.instance = nil, nil
+    return count, immune
+end
+
+function Model.Pending(record, now)
+    return record.castID ~= nil and now - record.castAt <= Model.SAME_CAST
+end
+
+function Model.Claim(record, now, id)
+    if not id or record.castID ~= id or not Model.Pending(record, now) then return false end
+    record.castID = nil
+    return true
+end
+
+function Model.Uncast(record, at)
+    if not record.castID or record.castAt ~= at then return false end
+    for index = 1, #BACK do record[BACK[index]] = record.back[BACK[index]] end
+    record.castID = nil
+    record.version = record.version + 1
+    return true
+end
+
 function Model.Level(count)
     return Model.LEVELS[math.max(1, math.min(count, Model.MAX))]
 end
@@ -166,4 +209,199 @@ function Model.NextChange(record, now)
     if record.count == 0 then return nil end
     if record.fadeAt and now < record.fadeAt then return record.fadeAt end
     return record.resetAt
+end
+
+local byID, notCC = {}, {}
+local byName
+
+local function AddNames(names, source)
+    local getInfo = SA_COMPAT.GetSpellInfo
+    for category, ids in pairs(source) do
+        for index = 1, #ids do
+            local name = getInfo(ids[index])
+            if name then
+                local known = names[name]
+                if known == nil then
+                    names[name] = category
+                elseif known ~= category then
+                    names[name] = false
+                end
+            end
+        end
+    end
+end
+
+function Model.Ready()
+    return byName ~= nil
+end
+
+function Model.Names()
+    if not byName then
+        byName = {}
+        AddNames(byName, Model.SEEDS)
+        AddNames(byName, Model.UNTABLED)
+    end
+    return byName
+end
+
+for _, source in ipairs({ Model.SEEDS, Model.UNTABLED }) do
+    for category, ids in pairs(source) do
+        for index = 1, #ids do byID[ids[index]] = category end
+    end
+end
+
+function Model.Known(id)
+    if not id then return nil end
+    if notCC[id] then return false end
+    return byID[id]
+end
+
+function Model.CategoryOf(id, name)
+    local category = id and byID[id]
+    if category then return category end
+    if not name or (id and notCC[id]) then return nil end
+    category = Model.Names()[name] or nil
+    if id then
+        if category then byID[id] = category else notCC[id] = true end
+    end
+    return category
+end
+
+Model.ON_NPCS = { stun = true, kidney = true, procstun = true }
+
+function Model.Applies(category, isPlayer)
+    return isPlayer or Model.ON_NPCS[category] == true
+end
+
+function Model.FullLength(seen, known)
+    if known and known > 0 then
+        local ratio = seen / known
+        for step = 2, Model.MAX do
+            if math.abs(ratio - Model.STEPS[step]) < 0.04 then return known end
+        end
+    end
+    return seen
+end
+
+local Ledger = {}
+Ledger.__index = Ledger
+SA_DRLedger = Ledger
+
+Ledger.LATER = 0.5
+
+function Ledger.New()
+    return setmetatable({ enemies = {} }, Ledger)
+end
+
+local function Clear(record)
+    record.count, record.ends = 0, 0
+    record.castName, record.castAt, record.castEnds = nil, nil, nil
+    record.seenName, record.seenAt = nil, nil
+    record.backCount, record.backEnds = nil, nil
+    for instance in pairs(record.seen) do record.seen[instance] = nil end
+end
+
+local function Over(record, now)
+    return record.count == 0 or now >= record.ends + Model.RESET
+end
+
+function Ledger:Prune(now)
+    for key, list in pairs(self.enemies) do
+        local live = false
+        for _, record in pairs(list) do
+            if not Over(record, now) then live = true break end
+        end
+        if not live then self.enemies[key] = nil end
+    end
+end
+
+function Ledger:Record(key, category, now)
+    local list = self.enemies[key]
+    if not list then
+        self:Prune(now)
+        list = {}
+        self.enemies[key] = list
+    end
+    local record = list[category]
+    if not record then
+        record = { count = 0, ends = 0, seen = {} }
+        list[category] = record
+    elseif Over(record, now) then
+        Clear(record)
+    end
+    return record
+end
+
+function Ledger:Cast(key, category, name, length, now)
+    local record = self:Record(key, category, now)
+    if record.seenName == name and now - record.seenAt <= Model.SAME_CAST then
+        record.seenName, record.seenAt = nil, nil
+        return Model.STEPS[record.count]
+    end
+    record.backCount, record.backEnds = nil, nil
+    if record.count >= Model.MAX then return 0 end
+    record.backCount, record.backEnds = record.count, record.ends
+    record.count = record.count + 1
+    local factor = Model.STEPS[record.count]
+    record.castName, record.castAt = name, now
+    record.castEnds = now + (length or Model.CATEGORIES[category].base) * factor
+    record.ends = math.max(record.ends, record.castEnds)
+    return factor
+end
+
+function Ledger:See(key, category, instance, name, expires, now)
+    local record = self:Record(key, category, now)
+    local known = record.seen[instance]
+    if known and (not expires or expires <= known + Ledger.LATER) then return end
+    local before = record.ends
+    if record.castName == name and now - record.castAt <= Model.SAME_CAST then
+        before = record.backEnds or 0
+        record.castName, record.castAt, record.castEnds = nil, nil, nil
+        record.backCount, record.backEnds = nil, nil
+    else
+        record.count = math.min(record.count + 1, Model.MAX)
+        record.seenName, record.seenAt = name, now
+    end
+    expires = expires or now + Model.CATEGORIES[category].base * Model.STEPS[record.count]
+    record.seen[instance] = expires
+    record.ends = math.max(before, expires)
+end
+
+function Ledger:Sweep(key, present, now)
+    local list = self.enemies[key]
+    if not list then return end
+    for _, record in pairs(list) do
+        local broke = false
+        for instance, expires in pairs(record.seen) do
+            if not present[instance] then
+                record.seen[instance] = nil
+                if expires > now then broke = true end
+            end
+        end
+        if broke then
+            local ends = math.max(now, record.castEnds or 0)
+            for _, expires in pairs(record.seen) do ends = math.max(ends, expires) end
+            record.ends = ends
+        end
+    end
+end
+
+function Ledger:Undo(key, category)
+    local list = self.enemies[key]
+    local record = list and list[category]
+    if not record or not record.backCount then return end
+    record.count, record.ends = record.backCount, record.backEnds
+    record.castName, record.castAt, record.castEnds = nil, nil, nil
+    record.backCount, record.backEnds = nil, nil
+end
+
+function Ledger:Factor(key, category, now)
+    local list = self.enemies[key]
+    local record = list and list[category]
+    if not record or Over(record, now) then return 1 end
+    return Model.STEPS[record.count]
+end
+
+function Ledger:Forget(key)
+    self.enemies[key] = nil
 end

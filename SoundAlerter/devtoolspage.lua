@@ -18,11 +18,6 @@ local TILE_TEXT = {
     open = { "Close Spell Finder", "Click again to close the window" },
 }
 local TILE_ICON = "Interface\\Icons\\INV_Misc_Book_09"
-local ENEMY_TILE_TEXT = {
-    closed = { "Open Enemy Finder", "Search recently spotted enemies" },
-    open = { "Close Enemy Finder", "Click again to close the window" },
-}
-local ENEMY_TILE_ICON = "Interface\\Icons\\Ability_Hunter_SniperShot"
 local ROW_KV = 20
 local ROW_TIMING = 24
 local ROW_LEGEND = 22
@@ -315,29 +310,6 @@ function Dev:BuildFinderCard(parent)
     return card
 end
 
-function Dev:BuildEnemyFinderCard(parent)
-    local spec = self.spec
-    local card = NewCard(parent, "Enemy Finder")
-    card.action = NewFinderTile(card.frame, function()
-        if spec.toggleEnemyFinder then spec.toggleEnemyFinder() end
-        card.action:Set(spec.enemyFinderOpen and spec.enemyFinderOpen())
-    end, ENEMY_TILE_TEXT, ENEMY_TILE_ICON)
-    card.rows[#card.rows + 1] = card.action
-    self.enemyStatus = self:AddKv(card)
-    return card
-end
-
-function Dev:ApplyEnemyFinder()
-    local spec = self.spec
-    self.enemyCard.action:Set(spec.enemyFinderOpen and spec.enemyFinderOpen())
-    local count = spec.enemyCount and spec.enemyCount()
-    if count == nil then
-        self.enemyStatus:Set({ "Global sightings", "off", "warn" })
-    else
-        self.enemyStatus:Set({ "Spotted, last " .. spec.enemySpan(), count .. (count == 1 and " enemy" or " enemies") })
-    end
-end
-
 function Dev:BuildDebugCard(parent)
     local spec = self.spec
     local card = NewCard(parent, "Debug")
@@ -396,7 +368,6 @@ function Dev:BuildView()
     local child = view.child
     self.heading = NewHeading(child, "TOOLS")
     self.finderCard = self:BuildFinderCard(child)
-    self.enemyCard = self:BuildEnemyFinderCard(child)
     self.debugCard = self:BuildDebugCard(child)
     self.databaseCard = self:BuildDatabaseCard(child)
     self.performanceCard = self:BuildPerformanceCard(child)
@@ -418,7 +389,6 @@ function Dev:Layout()
     self.heading:SetPoint("TOPLEFT", child, "TOPLEFT", 4, 0)
     local y = 22
     local left = PlaceCard(self.finderCard, child, 0, y, half)
-    left = left + GAP + PlaceCard(self.enemyCard, child, 0, y + left + GAP, half)
     left = left + GAP + PlaceCard(self.debugCard, child, 0, y + left + GAP, half)
     local right = PlaceCard(self.databaseCard, child, half + GAP, y, half)
     self.performanceTop = y + right + GAP
@@ -642,7 +612,6 @@ function Dev:Tick(force, memory)
         self:ApplyInfo(info)
     end
     self.finderCard.action:Set(self.spec.finderOpen())
-    self:ApplyEnemyFinder()
     local description = self.spec.description()
     local descriptionSignature = description.built and (description.indexed .. "|" .. description.empty .. "|" .. tostring(description.running) .. "|" .. math.floor(description.kb)) or "none"
     if force or descriptionSignature ~= self.descriptionSignature then
@@ -778,10 +747,6 @@ function SoundAlerter:BuildSpellFinderOptions()
         setDebug = function(value) tools:SetDebug(value) end,
         toggleFinder = function() SoundAlerter:ToggleSpellFinder() end,
         finderOpen = function() return SoundAlerter:IsFinderOpen() end,
-        toggleEnemyFinder = function() SoundAlerter:ToggleEnemyFinder() end,
-        enemyFinderOpen = function() return SoundAlerter:IsEnemyFinderOpen() end,
-        enemyCount = function() return SoundAlerter:EnemyFinderCount() end,
-        enemySpan = function() return SA_GlobalMap.SPAN end,
         clearDescriptions = function() SoundAlerter:ClearDescriptionIndex() end,
         rebuildInfo = function() return tools:RebuildInfo() end,
         rebuild = function() tools:Rebuild() end,
@@ -795,7 +760,7 @@ function SoundAlerter:BuildSpellFinderOptions()
         type = 'group',
         name = "Developer Tools",
         icon = "Interface\\Icons\\INV_Misc_Spyglass_02",
-        desc = "Spell Finder, Enemy Finder, spell database and debug tools.",
+        desc = "Spell Finder, spell database and debug tools.",
         order = 5,
         args = {
             page = {

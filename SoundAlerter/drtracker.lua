@@ -10,6 +10,8 @@ local UNITS = { "player", "target", "focus" }
 local SPOT_DEFAULTS = { player = { 0, -150 }, target = { 0, -200 }, focus = { 0, -250 } }
 local SPOT_NAMES = { player = "Player DR", target = "Target DR", focus = "Focus DR" }
 local MAX_AURAS = 40
+local LAND_WAIT = 0.5
+local RENEWED = 0.5
 local TEST_TIME = 8
 local EDGE_SIZE = 16
 local INSET = 4
@@ -28,63 +30,17 @@ local GREY = { 0.75, 0.78, 0.84 }
 
 local IMMUNE_VOICE = "immune.mp3"
 
-local byID, notCC = {}, {}
-local byName
 local records = {}
 local watch = { player = { auras = {} }, target = { auras = {} }, focus = { auras = {} } }
 local playerKey
 local present = {}
 
-local function AddIDs(source)
-    for category, ids in pairs(source) do
-        for index = 1, #ids do byID[ids[index]] = category end
-    end
-end
-
-local function BuildLookup()
-    AddIDs(Model.SEEDS)
-    AddIDs(Model.UNTABLED)
-end
-
-local function AddNames(names, source)
-    local getInfo = SA_COMPAT.GetSpellInfo
-    for category, ids in pairs(source) do
-        for index = 1, #ids do
-            local name = getInfo(ids[index])
-            if name then
-                local known = names[name]
-                if known == nil then
-                    names[name] = category
-                elseif known ~= category then
-                    names[name] = false
-                end
-            end
-        end
-    end
-end
-
-local function Names()
-    if not byName then
-        byName = {}
-        AddNames(byName, Model.SEEDS)
-        AddNames(byName, Model.UNTABLED)
-    end
-    return byName
-end
-
 function DRTracker:Category(aura)
     if type(aura) ~= "table" or issecretvalue(aura) then return nil end
     if Plain(aura.isHarmful) == false then return nil end
     local id = Plain(aura.spellId)
-    local category = id and byID[id]
-    if not category then
-        if id and notCC[id] then return nil end
-        local name = Plain(aura.name)
-        category = name and Names()[name] or nil
-        if id then
-            if category then byID[id] = category else notCC[id] = true end
-        end
-    end
+    local category = Model.Known(id)
+    if category == nil then category = Model.CategoryOf(id, Plain(aura.name)) end
     if not category then return nil end
     return category, id
 end
@@ -145,40 +101,95 @@ function DRTracker:KeyFor(unit)
     return "unit:" .. unit
 end
 
+local function Hidden()
+    if InCombatLockdown() then return true end
+    if not (C_Secrets and C_Secrets.ShouldAurasBeSecret) then return false end
+    local ok, hidden = pcall(C_Secrets.ShouldAurasBeSecret)
+    return ok and Plain(hidden) ~= false
+end
+
+function DRTracker:Learn(record, id, duration)
+    if not id or not duration or record.count ~= 1 then return end
+    local lengths = self.db.lengths
+    lengths[id] = Model.FullLength(duration, lengths[id])
+end
+
+function DRTracker:Length(id, category)
+    local tracker = SoundAlerter.SpellTracker
+    return self.db.lengths[id] or (tracker and tracker.state and tracker.state:Length(id)) or Model.CATEGORIES[category].base
+end
+
+function DRTracker:Count(record, unit, aura, category, id, now)
+    local expires, duration = Timing(aura)
+    local _, immune = Model.Apply(record, now, IconOf(aura, id), expires, duration)
+    record.landID, record.landAt, record.castID, record.control = id, now, nil, nil
+    self:Learn(record, id, duration)
+    if immune then self:SayImmune(category, unit) end
+end
+
 function DRTracker:Land(unit, aura, category, id)
     local state = watch[unit]
     local record = Record(state.key, category)
     local now = GetTime()
     local instance = Plain(aura.auraInstanceID)
+    local expires, duration = Timing(aura)
+    local up = Model.Up(record, now)
+    local same = up and instance ~= nil and record.instance == instance and not (expires and record.expires and expires > record.expires + RENEWED)
     if instance then state.auras[instance] = category end
     record.unit, record.instance = unit, instance
-    if record.appliedAt == now and Model.Up(record, now) then return end
-    local expires, duration = Timing(aura)
-    local _, immune = Model.Apply(record, now, IconOf(aura, id), expires, duration)
-    if immune then self:SayImmune(category, unit) end
+    if Model.Claim(record, now, id) then
+        Model.Hold(record, expires, duration)
+        self:Learn(record, id, duration)
+        return
+    end
+    if same or (up and record.appliedAt == now and record.castID == nil) then return end
+    self:Count(record, unit, aura, category, id, now)
 end
 
 function DRTracker:Rescan(unit)
     local state = watch[unit]
     wipe(state.auras)
-    if not state.key then return end
+    if not state.key then return false end
     for category in pairs(present) do present[category] = nil end
     local getAura = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
-    if getAura then pcall(self.Scan, self, unit, state, getAura) end
+    local whole = false
+    state.changed = false
+    if getAura and not (state.blind and Hidden()) then
+        state.readable = false
+        local ok, done = pcall(self.Scan, self, unit, state, getAura)
+        local hidden = Hidden()
+        whole = ok and done and not hidden
+        state.blind = hidden and not (ok and done) and not state.readable
+    end
     local list = records[state.key]
-    if not list then return end
+    if not list then return state.changed end
     local now = GetTime()
     for category, record in pairs(list) do
-        if not present[category] and Model.Up(record, now) then Model.Fade(record, now, Model.RESET) end
+        if not present[category] and Model.Up(record, now) and not Model.Pending(record, now) then
+            local ended
+            if whole then
+                ended = Model.Fade(record, now, Model.RESET)
+            else
+                ended = Model.Lose(record, now, Model.RESET, Model.CATEGORIES[category].base)
+            end
+            if ended then state.changed = true end
+        end
     end
+    return state.changed
 end
 
 function DRTracker:Scan(unit, state, getAura)
-    local now = GetTime()
+    local now, whole = GetTime(), true
     for index = 1, MAX_AURAS do
         local aura = getAura(unit, index, "HARMFUL")
-        if aura == nil or issecretvalue(aura) then break end
+        if aura == nil then break end
+        if issecretvalue(aura) then return false end
         local category, id = self:Category(aura)
+        if category or Plain(aura.spellId) ~= nil then
+            state.readable = true
+        else
+            whole = false
+        end
         if category and self:Wants(unit, category) then
             present[category] = aura
             local instance = Plain(aura.auraInstanceID)
@@ -187,13 +198,97 @@ function DRTracker:Scan(unit, state, getAura)
             record.unit, record.instance = unit, instance
             local expires, duration = Timing(aura)
             if Model.Expired(record, now) or (record.fadeAt and now >= record.fadeAt) then
-                local _, immune = Model.Apply(record, now, IconOf(aura, id), expires, duration)
-                if immune then self:SayImmune(category, unit) end
+                self:Count(record, unit, aura, category, id, now)
+                state.changed = true
             else
-                Model.Hold(record, expires, duration)
+                Model.Claim(record, now, id)
+                if Model.Hold(record, expires, duration) then state.changed = true end
             end
         end
     end
+    return whole
+end
+
+function DRTracker:OnCast(spellID)
+    local id, key = Plain(spellID), watch.target.key
+    local category = key and Model.Known(id)
+    if not category or not self:Wants("target", category) then return end
+    if not Model.Applies(category, Plain(UnitIsPlayer("target")) == true) then return end
+    local now = GetTime()
+    local record = Record(key, category)
+    local count, immune = Model.Cast(record, now, id, C_Spell.GetSpellTexture(id), self:Length(id, category), Model.RESET)
+    if not count then return end
+    self:Refresh(key, "target")
+    local name = SA_COMPAT.GetSpellInfo(id)
+    if not name or SA_CooldownView.State(name) ~= false then
+        if immune then self:SayImmune(category, "target") end
+        return
+    end
+    C_Timer.After(LAND_WAIT, function()
+        if SA_CooldownView.State(name) == false then
+            if Model.Uncast(record, now) then self:Refresh(key, "target") end
+        elseif immune then
+            self:SayImmune(category, "target")
+        end
+    end)
+end
+
+local controlAura = {}
+
+local function ControlEntry(index)
+    if not C_LossOfControl then return nil end
+    local ok, data = pcall(C_LossOfControl.GetActiveLossOfControlData, index)
+    if not ok or type(data) ~= "table" or issecretvalue(data) then return nil end
+    return data, Plain(data.spellID)
+end
+
+local function ControlCategory(id)
+    local category = Model.Known(id)
+    if category == nil then category = Model.CategoryOf(id, SA_COMPAT.GetSpellInfo(id)) end
+    return category or nil
+end
+
+function DRTracker:OnControl(first, second)
+    local key = watch.player.key
+    local index = key and SA_LossOfControl.PlayerIndex(Plain(first), Plain(second))
+    if not index then return end
+    local data, id = ControlEntry(index)
+    local category = id and ControlCategory(id)
+    if not category or not self:Wants("player", category) then return end
+    local start, duration = Plain(data.startTime), Plain(data.duration)
+    controlAura.auraInstanceID, controlAura.icon = data.auraInstanceID, data.iconTexture
+    controlAura.duration, controlAura.expirationTime = duration, start and duration and start + duration or nil
+    self:Land("player", controlAura, category, id)
+    records[key][category].control = true
+    self:Refresh(key, "player")
+end
+
+local function Controlled(list, now)
+    for _, record in pairs(list) do
+        if record.control and Model.Up(record, now) then return true end
+    end
+    return false
+end
+
+function DRTracker:OnControlUpdate()
+    local key = watch.player.key
+    local list = key and records[key]
+    if not list or not C_LossOfControl or not Controlled(list, GetTime()) then return end
+    local ok, count = pcall(C_LossOfControl.GetActiveLossOfControlDataCount)
+    count = ok and Plain(count) or nil
+    if type(count) ~= "number" then return end
+    for category in pairs(present) do present[category] = nil end
+    for index = 1, count do
+        local _, id = ControlEntry(index)
+        if not id then return end
+        local category = ControlCategory(id)
+        if category then present[category] = true end
+    end
+    local now, changed = GetTime(), false
+    for category, record in pairs(list) do
+        if record.control and not present[category] and Model.Up(record, now) and Model.Fade(record, now, Model.RESET) then changed = true end
+    end
+    if changed then self:Refresh(key, "player") end
 end
 
 function DRTracker:Lose(unit)
@@ -214,8 +309,7 @@ end
 local rescanQueue = SA_Coalesce.New(function(flush) C_Timer.After(0, flush) end, function(unit)
     local state = watch[unit]
     if not state or not state.key then return end
-    DRTracker:Rescan(unit)
-    DRTracker:Refresh(state.key, unit)
+    if DRTracker:Rescan(unit) then DRTracker:Refresh(state.key, unit) end
 end)
 
 function DRTracker:Switch(unit)
@@ -224,6 +318,7 @@ function DRTracker:Switch(unit)
     local state = watch[unit]
     wipe(state.auras)
     state.key = self.db[unit] and self:KeyFor(unit) or nil
+    state.blind = false
     self:Rescan(unit)
     self:Refresh(state.key, unit)
 end
@@ -266,13 +361,19 @@ function DRTracker:OnAura(unit, info)
     if changed then self:Refresh(state.key, unit) end
 end
 
-local function OnEvent(_, event, unit, info)
+local function OnEvent(_, event, unit, info, spellID)
     if event == "UNIT_AURA" then
         DRTracker:OnAura(unit, info)
     elseif event == "PLAYER_TARGET_CHANGED" then
         DRTracker:Switch("target")
     elseif event == "PLAYER_FOCUS_CHANGED" then
         DRTracker:Switch("focus")
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+        DRTracker:OnCast(spellID)
+    elseif event == "LOSS_OF_CONTROL_ADDED" then
+        DRTracker:OnControl(unit, info)
+    elseif event == "LOSS_OF_CONTROL_UPDATE" then
+        DRTracker:OnControlUpdate()
     end
 end
 
@@ -572,7 +673,11 @@ function DRTracker:Listen(target, focus, player)
     self.listening = mode
     local selfEvents = self.selfEvents
     selfEvents:UnregisterAllEvents()
-    if player then selfEvents:RegisterUnitEvent("UNIT_AURA", "player") end
+    if player then
+        selfEvents:RegisterUnitEvent("UNIT_AURA", "player")
+        pcall(selfEvents.RegisterUnitEvent, selfEvents, "LOSS_OF_CONTROL_ADDED", "player")
+        pcall(selfEvents.RegisterUnitEvent, selfEvents, "LOSS_OF_CONTROL_UPDATE", "player")
+    end
     local events = self.events
     events:UnregisterAllEvents()
     if target and focus then
@@ -580,7 +685,10 @@ function DRTracker:Listen(target, focus, player)
     elseif target or focus then
         events:RegisterUnitEvent("UNIT_AURA", target and "target" or "focus")
     end
-    if target then events:RegisterEvent("PLAYER_TARGET_CHANGED") end
+    if target then
+        events:RegisterEvent("PLAYER_TARGET_CHANGED")
+        events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+    end
     if focus then events:RegisterEvent("PLAYER_FOCUS_CHANGED") end
 end
 
@@ -630,6 +738,7 @@ function DRTracker:Apply()
     if not db or not self.rows then return end
     Migrate(db)
     db.spots = db.spots or {}
+    db.lengths = db.lengths or {}
     self:Listen(db.enabled and db.target, db.enabled and db.focus, db.enabled and db.player)
     if not db.enabled then
         wipe(records)
@@ -647,6 +756,7 @@ function DRTracker:Apply()
                 self:Lose(unit)
                 wipe(watch[unit].auras)
                 watch[unit].key = key
+                watch[unit].blind = false
                 self:Rescan(unit)
             end
         end
@@ -662,7 +772,6 @@ end
 
 function DRTracker:Initialize()
     if self.initialized then return end
-    BuildLookup()
     self.events = CreateFrame("Frame")
     self.events:SetScript("OnEvent", OnEvent)
     self.selfEvents = CreateFrame("Frame")

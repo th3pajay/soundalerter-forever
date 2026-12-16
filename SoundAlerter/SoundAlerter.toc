@@ -3,7 +3,7 @@
 ## Title: SoundAlerter
 ## Notes: Voice alerts and chat announcements for critical PvP spells (CC, interrupts, cooldowns).
 ## Author: th3pajay
-## Version: 0.4.06
+## Version: 0.4.13
 ## IconTexture: Interface\AddOns\SoundAlerter\Textures\addon_icon.tga
 ## AddonCompartmentFunc: SoundAlerter_OnAddonCompartmentClick
 ## AddonCompartmentFuncOnEnter: SoundAlerter_OnAddonCompartmentEnter
@@ -37,10 +37,18 @@ watchlist.lua
 messaging.lua
 partyshare.lua
 globalsight.lua
+wantedmark.lua
 globalpanel.lua
 globalmap.lua
 globalstatsmodel.lua
 globalstats.lua
+hitlistmodel.lua
+hitlisthuntersmodel.lua
+hitlisthistorymodel.lua
+hitlist.lua
+hitlisthunt.lua
+hitlisttakedown.lua
+hitlisthistory.lua
 spellist.lua
 voicealertmodel.lua
 toast.lua
@@ -57,6 +65,7 @@ castingbarfx.lua
 castbarmodel.lua
 castingbars.lua
 fxstats.lua
+drmodel.lua
 spelltrackerstate.lua
 spelltrackergame.lua
 spelltrackerfx.lua
@@ -72,7 +81,6 @@ trinketmenu.lua
 pvpkitdata.lua
 pvpkitmodel.lua
 pvpkit.lua
-drmodel.lua
 drtracker.lua
 minimaptracking.lua
 footstepsmodel.lua
@@ -95,6 +103,10 @@ castfeedoptions.lua
 resourcebaroptions.lua
 castingbaroptions.lua
 watchlistview.lua
+mapart.lua
+hitlistgrove.lua
+hitlisthunters.lua
+hitlistpage.lua
 proximityoptions.lua
 flagoptions.lua
 footsteps.lua

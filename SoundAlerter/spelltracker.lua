@@ -66,6 +66,13 @@ local priors = {}
 local descInfo = {}
 local descStamp = 0
 local targetPlayer = false
+local DRModel = SA_DRModel
+local ledger = SA_DRLedger.New()
+local ccSpells = {}
+local presentCC = {}
+local ccStale = true
+local MAX_DEBUFFS = 40
+local NO_KEY = "target"
 
 local function OnDriverUpdate(_, elapsed)
     SpellTracker:OnUpdate(elapsed)
@@ -534,6 +541,29 @@ function SpellTracker:SetLethalEvents(needed)
     end
 end
 
+local function TouchesCC(instances)
+    if issecretvalue(instances) then return true end
+    for index = 1, instances and #instances or 0 do
+        local instance = instances[index]
+        if issecretvalue(instance) or presentCC[instance] then return true end
+    end
+    return false
+end
+
+local function ChangesCC(info)
+    local readable, added, removed = Game.AuraDelta(info)
+    if not readable or info.isFullUpdate or TouchesCC(removed) or TouchesCC(info.updatedAuraInstanceIDs) then return true end
+    for index = 1, added and #added or 0 do
+        local aura = added[index]
+        if issecretvalue(aura) then return true end
+        if Game.Readable(aura.isHarmful) ~= false then
+            local id = Game.Readable(aura.spellId)
+            if not id or DRModel.CategoryOf(id, Game.Readable(aura.name)) then return true end
+        end
+    end
+    return false
+end
+
 function SpellTracker:OnEvent(event, ...)
     if event == "UNIT_HEALTH" then
         self:RefreshSkullMax()
@@ -544,6 +574,7 @@ function SpellTracker:OnEvent(event, ...)
             self:ReadAuraChanges(info)
             QueueScan(unit)
         elseif unit == "target" then
+            if self.ccTracked and not ccStale then ccStale = InCombatLockdown() or ChangesCC(info) end
             QueueScan(unit)
         end
     elseif event == "UNIT_POWER_FREQUENT" then
@@ -576,6 +607,8 @@ function SpellTracker:OnTargetChanged()
     local state = self.state
     local oldKey, newKey = self.targetKey, TargetKey()
     self.targetKey = newKey
+    ledger:Forget(NO_KEY)
+    ccStale = true
     self.retargetAt = GetTime()
     if self.lethalEvents then
         targetPlayer = TargetIsPlayer()
@@ -636,7 +669,7 @@ function SpellTracker:OnViewChange(name, on)
             elseif on then
                 landDeadline[index] = nil
                 if not self.state:IsActive(index) then
-                    local decision = self.state:Predict(index, config.spellID, icon.auraDuration, now) or self.state:Hold(index)
+                    local decision = self.state:Predict(index, config.spellID, icon.auraDuration, now, config.category and ledger:Factor(self:EnemyKey(), config.category, now)) or self.state:Hold(index)
                     if decision and decision.action == "show" then self:UpdateTracker(index, config.spellID, decision, unit) end
                 end
             elseif not (unit == "target" and self.retargetAt and now - self.retargetAt < RETARGET_GRACE) and self.state:IsActive(index) then
@@ -661,7 +694,7 @@ function SpellTracker:SpentPoints(now)
     return self.comboPoints
 end
 
-function SpellTracker:CheckFinisher(trackerIndex, spellID, castTime)
+function SpellTracker:CheckFinisher(trackerIndex, spellID, castTime, key)
     local frame = iconFrames[trackerIndex]
     if not frame or frame.spellID ~= spellID or not self.state:IsActive(trackerIndex) then return end
     if self.comboDropTime and self.comboDropTime >= castTime - FINISHER_DROP_LEEWAY then
@@ -669,7 +702,13 @@ function SpellTracker:CheckFinisher(trackerIndex, spellID, castTime)
         return
     end
     self.addon:Debug("SpellTracker", "finisher %d kept its combo points, timer cancelled", spellID)
+    self:TakeBackCC(trackerIndex, key)
     self:HideTracker(trackerIndex)
+end
+
+function SpellTracker:TakeBackCC(trackerIndex, key)
+    local entry = entryByIndex[trackerIndex]
+    if entry and entry.category then ledger:Undo(key, entry.category) end
 end
 
 local CAST_UNITS = { "player", "target" }
@@ -740,35 +779,91 @@ local function AuraOwner(spellID)
     return owner or nil
 end
 
+function SpellTracker:EnemyKey()
+    return self.targetKey or NO_KEY
+end
+
+function SpellTracker:CountCC(spellID, resolved, now)
+    local name = CastName(spellID)
+    local category = DRModel.CategoryOf(spellID, name)
+    if not category or not DRModel.Applies(category, TargetIsPlayer()) then return nil end
+    local state, icons = self.state, self.db.icons
+    local length = state:Length(spellID)
+    for r = 1, resolved and #resolved or 0 do
+        local config = resolved[r]
+        if config.category == category then
+            length = state:Length(config.spellID, icons[config.trackerIndex].auraDuration) or length
+        end
+    end
+    local factor = ledger:Cast(self:EnemyKey(), category, name, length, now)
+    if factor < 1 then
+        self.addon:Debug("SpellTracker", "%s diminished to %d%%", name or "CC", factor * 100)
+    end
+    return factor
+end
+
+function SpellTracker:ReadTargetCC(now)
+    local getAura = C_UnitAuras.GetAuraDataByIndex
+    if not getAura then return end
+    local key, isPlayer = self:EnemyKey(), TargetIsPlayer()
+    for instance in pairs(presentCC) do presentCC[instance] = nil end
+    for index = 1, MAX_DEBUFFS do
+        local ok, aura = pcall(getAura, "target", index, "HARMFUL")
+        if not ok or issecretvalue(aura) then return end
+        if aura == nil then break end
+        local id, instance = Game.Readable(aura.spellId), Game.Readable(aura.auraInstanceID)
+        if not id or not instance then return end
+        local category = DRModel.Known(id)
+        if category ~= false then
+            local name = Game.Readable(aura.name) or CastName(id)
+            category = category or DRModel.CategoryOf(id, name)
+            if category and DRModel.Applies(category, isPlayer) then
+                local expires = Game.Readable(aura.expirationTime)
+                presentCC[instance] = true
+                ledger:See(key, category, instance, name, expires and expires > 0 and expires or nil, now)
+            end
+        end
+    end
+    ledger:Sweep(key, presentCC, now)
+    ccStale = false
+end
+
 function SpellTracker:OnTrackedCast(spellID)
-    if not InCombatLockdown() then return end
     local resolved = ResolveCast(spellID)
+    local now = GetTime()
+    local factor = self.ccTracked and self:CountCC(spellID, resolved, now) or nil
     if not resolved then return end
 
-    local state, icons, now = self.state, self.db.icons, GetTime()
+    local fighting = InCombatLockdown()
+    local state, icons = self.state, self.db.icons
     for r = 1, #resolved do
         local config = resolved[r]
-        local trackerIndex, trackedID = config.trackerIndex, config.spellID
-        local iconConfig = icons[trackerIndex]
-        local manual = iconConfig and iconConfig.auraDuration
-        local decision = state:Predict(trackerIndex, trackedID, manual, now)
-        if not decision and spellID ~= trackedID and CastName(spellID) == config.name then
-            decision = state:Predict(trackerIndex, spellID, manual, now)
+        if fighting or config.unit == "target" then self:PredictCast(config, spellID, state, icons, now, config.category and factor) end
+    end
+end
+
+function SpellTracker:PredictCast(config, spellID, state, icons, now, factor)
+    local trackerIndex, trackedID = config.trackerIndex, config.spellID
+    local iconConfig = icons[trackerIndex]
+    local manual = iconConfig and iconConfig.auraDuration
+    local decision = state:Predict(trackerIndex, trackedID, manual, now, factor)
+    if not decision and spellID ~= trackedID and CastName(spellID) == config.name then
+        decision = state:Predict(trackerIndex, spellID, manual, now, factor)
+    end
+    if decision then
+        if config.unit == "target" and View.State(config.name) == false then
+            landDeadline[trackerIndex] = now + LAND_WINDOW
         end
-        if decision then
-            if config.unit == "target" and View.State(config.name) == false then
-                landDeadline[trackerIndex] = now + LAND_WINDOW
-            end
-            if config.unit == "target" and self.lethalEvents then
-                if lethalStart[trackerIndex] then self:EndLethal(trackerIndex, now) end
-                castPoints[trackerIndex] = Game.IsFinisher(spellID) and self:SpentPoints(now) or nil
-            end
-            self:UpdateTracker(trackerIndex, trackedID, decision)
-            if config.unit == "target" and self.comboPoints ~= nil and Game.IsFinisher(spellID) then
-                C_Timer.After(FINISHER_CHECK_DELAY, function()
-                    self:CheckFinisher(trackerIndex, trackedID, now)
-                end)
-            end
+        if config.unit == "target" and self.lethalEvents then
+            if lethalStart[trackerIndex] then self:EndLethal(trackerIndex, now) end
+            castPoints[trackerIndex] = Game.IsFinisher(spellID) and self:SpentPoints(now) or nil
+        end
+        self:UpdateTracker(trackerIndex, trackedID, decision)
+        if config.unit == "target" and self.comboPoints ~= nil and Game.IsFinisher(spellID) then
+            local key = self:EnemyKey()
+            C_Timer.After(FINISHER_CHECK_DELAY, function()
+                self:CheckFinisher(trackerIndex, trackedID, now, key)
+            end)
         end
     end
 end
@@ -812,6 +907,7 @@ function SpellTracker:ScanAuras(unit)
 
     local lookup, byName, state, now = Game.LookupAura, Game.LookupAuraByName, self.state, GetTime()
     local nameFallback = unit == "player" or not InCombatLockdown()
+    if unit == "target" and nameFallback and self.ccTracked and ccStale then self:ReadTargetCC(now) end
     Plate:Begin()
     for spellID, config in pairs(trackedSpells) do
         local auraType = config.auraType
@@ -834,7 +930,7 @@ function SpellTracker:ScanAuras(unit)
                 self.addon:Debug("SpellTracker", "aura lookup failed for %s (reported once per unit)", unit)
             end
         else
-            local decision = state:Observe(config.trackerIndex, observation, now)
+            local decision = state:Observe(config.trackerIndex, observation, now, not nameFallback)
             if decision.action == "show" then
                 self:UpdateTracker(config.trackerIndex, spellID, decision, unit, auraInstanceID)
             elseif decision.action == "hide" then
@@ -1029,6 +1125,7 @@ function SpellTracker:OnUpdate(elapsed)
                 local entry = entryByIndex[trackerIndex]
                 if entry and View.State(entry.name) == false then
                     self.addon:Debug("SpellTracker", "%s never landed, timer dropped", entry.name)
+                    self:TakeBackCC(trackerIndex, self:EnemyKey())
                     remaining = 0
                 end
             end
@@ -1358,6 +1455,9 @@ function SpellTracker:RebuildTrackingLookups()
         cooldownEnabledTrackers[k] = nil
     end
 
+    for id in pairs(ccSpells) do ccSpells[id] = nil end
+    self.ccTracked, ccStale = false, true
+
     local needsCombo = false
     for i = 1, #self.db.icons do
         local config = self.db.icons[i]
@@ -1375,7 +1475,12 @@ function SpellTracker:RebuildTrackingLookups()
                 auraType = config.auraType,
                 aliases = aliases,
                 name = name,
+                category = config.unit == "target" and DRModel.CategoryOf(config.spellID, name) or nil,
             }
+            if entry.category then
+                self.ccTracked = true
+                ccSpells[config.spellID] = true
+            end
             trackedSpellsByUnit[config.unit][config.spellID] = entry
             entryByIndex[i] = entry
             local named = trackedByName[config.unit]
@@ -1404,6 +1509,8 @@ function SpellTracker:RebuildTrackingLookups()
             end
         end
     end
+    if self.ccTracked then DRModel.Names() end
+    if self.state then self.state:SetCrowdControl(ccSpells) end
     self:SetComboEvents(needsCombo)
     self:UpdateDriver()
     self:ApplyViewLinks()

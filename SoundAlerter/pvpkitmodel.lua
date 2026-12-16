@@ -10,7 +10,7 @@ Kit.EFFECTS = { "stun", "incap", "root", "fear", "silence", "charm", "disarm", "
 Kit.EFFECT_LABEL = { stun = "Stun", incap = "Incap", root = "Root", fear = "Fear", silence = "Silence", charm = "Charm", disarm = "Disarm", slow = "Slow" }
 Kit.KINDS = { "drop", "schem", "vendor", "quest", "pvp", "craft", "none", "gone" }
 Kit.KIND_LABEL = { drop = "Drop", schem = "Drop schematic", vendor = "Vendor", quest = "Quest", pvp = "Honor", craft = "Crafted", none = "Unknown", gone = "Not obtainable" }
-Kit.CONF_LABEL = { db2 = "game data", wiki = "wiki", list = "your list", classic = "classic", none = "unknown" }
+Kit.CONF_LABEL = { db2 = "game data", site = "foreverchanges.pro", wiki = "wiki", list = "your list", classic = "classic", none = "unknown" }
 Kit.DR_LABEL = { stun = "Stun", incap = "Incap", charm = "Charm", silence = "Silence", fear = "Fear", procstun = "Proc stun", kidney = "Kidney Shot", root = "Root", procroot = "Proc root" }
 Kit.COLUMNS = { "name", "effect", "dur", "radius", "cd", "use", "src" }
 Kit.FIRST_DESC = { dur = true, radius = true }
@@ -118,7 +118,7 @@ end
 local function Matches(item, query, text, counts)
     if query.effect ~= "all" and item.effect ~= query.effect then return false end
     if query.anyone and item.useRank > 0 then return false end
-    if query.players and item.only ~= "" then return false end
+    if query.players and item.only ~= "" and item.only ~= "Humanoids" then return false end
     if query.known and (item.kind == "none" or item.kind == "gone") then return false end
     if query.maps and not item.spots then return false end
     if query.bags and not (counts and (counts[item.id] or 0) > 0) then return false end

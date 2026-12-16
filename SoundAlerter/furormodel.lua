@@ -1,11 +1,25 @@
 local Furor = {}
 
 Furor.SPELLS = { 17056, 17058, 17059, 17060, 17061 }
+Furor.NODES = { 104775, 104939 }
 Furor.SHARE = 0.2
 Furor.REGEN = 2
 Furor.CAP = 20
 
-function Furor.Rank(known)
+function Furor.NodeRank(read)
+    if not read then return 0 end
+    local best = 0
+    for _, node in ipairs(Furor.NODES) do
+        local rank = read(node)
+        if type(rank) == "number" and rank > best then best = rank end
+    end
+    if best > #Furor.SPELLS then return #Furor.SPELLS end
+    return best
+end
+
+function Furor.Rank(known, read)
+    local fromNode = Furor.NodeRank(read)
+    if fromNode > 0 then return fromNode end
     for rank = #Furor.SPELLS, 1, -1 do
         if known(Furor.SPELLS[rank]) then return rank end
     end

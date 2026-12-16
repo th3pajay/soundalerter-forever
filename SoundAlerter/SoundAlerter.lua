@@ -95,7 +95,7 @@ local CORE_SETTINGS = {
 	"stealthAnyEnemy", "stealthOnSight", "stealthKeepWatch", "stealthWatchBand", "stealthWatchGap",
 	"enemyTargetsYou", "enemyTargetsYouCooldown", "enemyCastingAtYou",
 	"quietOnTaxi", "quietWhenDead", "quietOutsidePvPFlag", "snoozeMinutes",
-	"watchlistEnabled", "watchNamesText", "watchGuildsText", "stealthenemy",
+	"stealthenemy",
 }
 
 local CORE_APPLY = {
@@ -406,7 +406,7 @@ function SoundAlerter:SweepCaches()
     local now = GetTime()
     self:PruneWatchlist(now)
     self:SweepPartyShare(now)
-    SA_Spacing.Sweep(self.enemyOnYouAt, now, ENEMY_ON_YOU_KEEP)
+    SA_Spacing.Sweep(self.enemyOnYouAt, now, math.max(ENEMY_ON_YOU_KEEP, sadb.enemyTargetsYouCooldown or 0))
 end
 
 function SoundAlerter:PlayTrinket(sourceGUID, sourceName)
@@ -779,7 +779,7 @@ function SoundAlerter:HandleCommand(input)
         self:Print("  |cffFFFFFF/sa updates|r - Show what the update notice knows")
         self:Print("  |cffFFFFFF/sa global|r - Global sightings status: channel, messages, tracked enemies, ignored senders; |cffFFFFFF/sa global mute <name>|r or |cffFFFFFFunmute <name>|r (saved for all your characters)")
         self:Print("  |cffFFFFFF/sa snooze [minutes]|r / |cffFFFFFF/sa unsnooze|r - Silence proximity and enemy awareness alerts for a while")
-        self:Print("  |cffFFFFFF/sa watch [guild] <name>|r / |cffFFFFFF/sa unwatch [guild] <name>|r / |cffFFFFFF/sa watchlist|r - Manage the watchlist; Ctrl-click a toast or Enemy Finder row to watch or unwatch")
+        self:Print("  |cffFFFFFF/sa hit|r opens the Hit List; |cffFFFFFF/sa hit [guild] <name>|r / |cffFFFFFF/sa unwatch [guild] <name>|r / |cffFFFFFF/sa watchlist|r manage your own list; |cffFFFFFF/sa hit up||down||clear <name>|r votes on the global list. Right-click a toast, map icon or Enemy Finder row for the Hit List menu")
         self:Print("  |cffFFFFFF/sa secrets|r - Show whether the hidden-spell display routes work on this client")
         self:Print("  |cffFFFFFF/sa aurasound|r - Test engine aura sounds; |cffFFFFFF/sa aurasound play <spellID> [unit]|r listens for 30 s")
         self:Print("  |cffFFFFFF/sa help|r - Show this command list")
@@ -848,6 +848,8 @@ function SoundAlerter:HandleCommand(input)
         if self.UpdateCheck then self.UpdateCheck:Status() end
     elseif command == "watch" or command == "unwatch" or command == "watchlist" then
         self:HandleWatchCommand(command, rest)
+    elseif command == "hit" or command == "hitlist" then
+        if self.HitList then self.HitList:Command(rest) end
     elseif command == "aurasound" then
         self:AuraSoundCommand(rest)
     elseif command == "global" then

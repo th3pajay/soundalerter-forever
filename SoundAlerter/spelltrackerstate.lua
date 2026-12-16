@@ -151,6 +151,8 @@ local function clearPredicted(record)
     record.predictedExpiration = nil
     record.predictedDuration = nil
     record.held = nil
+    record.seenExpiration = nil
+    record.seenDuration = nil
 end
 
 local function show(record, expiration, duration, secret, predicted)
@@ -221,7 +223,8 @@ end
 function TrackerState:Park(key, index, now)
     if key == nil then return false end
     local record = self.records[index]
-    local expiration = record and record.predictedExpiration
+    local predicted = record and record.predictedExpiration
+    local expiration = predicted or (record and record.seenExpiration)
     if not expiration or expiration <= now then return false end
     local bucket = self.parked[key]
     if not bucket then
@@ -234,7 +237,7 @@ function TrackerState:Park(key, index, now)
         entry = takeTable(self.spareBuckets)
         bucket[index] = entry
     end
-    entry.expiration, entry.duration = expiration, record.predictedDuration
+    entry.expiration, entry.duration = expiration, predicted and record.predictedDuration or record.seenDuration
     self:PruneParked(now)
     return true
 end
@@ -272,6 +275,10 @@ function TrackerState:SetKnownDurations(knownDurations)
     self.knownDurations = knownDurations
 end
 
+function TrackerState:SetCrowdControl(spells)
+    self.crowdControl = spells
+end
+
 function TrackerState:Get(index)
     local record = self.records[index]
     if not record then
@@ -304,7 +311,7 @@ function TrackerState:CooldownReadout(index)
     return record and record.cooldown
 end
 
-function TrackerState:Observe(index, observation, now)
+function TrackerState:Observe(index, observation, now, blind)
     local record = self:Get(index)
 
     if observation and observation.kind == "real" then
@@ -312,8 +319,11 @@ function TrackerState:Observe(index, observation, now)
         local duration, expiration = observation.duration, observation.expiration
         if duration and expiration and duration > 0 and expiration > 0 then
             if self.knownDurations and observation.spellID then
-                self.knownDurations[observation.spellID] = duration
+                local known, spellID = self.knownDurations, observation.spellID
+                local full = self.crowdControl and self.crowdControl[spellID]
+                known[spellID] = full and SA_DRModel.FullLength(duration, known[spellID]) or duration
             end
+            record.seenExpiration, record.seenDuration = expiration, duration
             return show(record, expiration, duration, false, false)
         end
         return show(record, nil, nil, false, false)
@@ -328,20 +338,24 @@ function TrackerState:Observe(index, observation, now)
         return HOLD
     end
 
+    if blind and record.seenExpiration and record.seenExpiration > now then
+        return HOLD
+    end
+
     self:Hide(index)
     return HIDE
 end
 
-function TrackerState:Predict(index, spellID, manualDuration, now)
-    local duration
-    if manualDuration and manualDuration > 0 then
-        duration = manualDuration
-    elseif self.knownDurations then
-        duration = self.knownDurations[spellID]
-    end
-    if not duration or duration <= 0 then
-        return nil
-    end
+function TrackerState:Length(spellID, manualDuration)
+    if manualDuration and manualDuration > 0 then return manualDuration end
+    local known = self.knownDurations and self.knownDurations[spellID]
+    return known and known > 0 and known or nil
+end
+
+function TrackerState:Predict(index, spellID, manualDuration, now, factor)
+    local duration = self:Length(spellID, manualDuration)
+    if not duration or factor == 0 then return nil end
+    duration = duration * (factor or 1)
 
     local record = self:Get(index)
     record.predictedExpiration = now + duration

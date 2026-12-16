@@ -375,6 +375,19 @@ local function KnownSpell(id)
 	return ok and Plain(known) == true
 end
 
+local function NodeRank(node)
+	local talents, traits = C_ClassTalents, C_Traits
+	if not (talents and traits and talents.GetActiveConfigID and traits.GetNodeInfo) then return nil end
+	local ok, config = pcall(talents.GetActiveConfigID)
+	config = ok and Plain(config)
+	if type(config) ~= "number" then return nil end
+	local okInfo, info = pcall(traits.GetNodeInfo, config, node)
+	if not (okInfo and type(info) == "table") then return nil end
+	local rank = Plain(info.activeRank)
+	if type(rank) ~= "number" or rank <= 0 then rank = Plain(info.currentRank) end
+	return rank
+end
+
 function ResourceBar:BuildEstimate(barKey)
 	local bar = self[barKey .. "Bar"]
 	local clip = CreateFrame("Frame", nil, bar)
@@ -408,7 +421,7 @@ function ResourceBar:ShowEstimate(barKey)
 		clock = Furor.NewClock()
 		self.furorClock = clock
 	end
-	if clock.form == nil or clock.form == "cat" then self.furorRank = Furor.Rank(KnownSpell) end
+	if clock.form == nil or clock.form == "cat" then self.furorRank = Furor.Rank(KnownSpell, NodeRank) end
 	Furor.Note(clock, UnitPowerType("player") == POWER_TYPE_RAGE and "bear" or "other", now)
 	local rank = self.furorRank or 0
 	local bar = self[barKey .. "Bar"]
@@ -649,6 +662,8 @@ function ResourceBar:ApplyCPStyle()
 			cp.texture:SetTexCoord(0, 1, 0, 1)
 		end
 	end
+
+	if self.celebration then SoundAlerter.CPCelebration:Restyle(self.celebration) end
 end
 
 function ResourceBar:CreateCPTextFrame()
@@ -1450,7 +1465,6 @@ function ResourceBar:ApplyComboLayout()
 	local inset = BarUtils:Snap(10, frame)
 
 	frame:SetSize(BarUtils:Snap(CP_CONTAINER_WIDTH + 20, frame), BarUtils:Snap(CP_HEIGHT + 20, frame))
-	SoundAlerter.CPCelebration:SetInset(self.celebration, inset)
 
 	for i = 1, 5 do
 		local cp = self.comboPoints[i]
@@ -1462,6 +1476,8 @@ function ResourceBar:ApplyComboLayout()
 			cp:SetPoint("LEFT", self.comboPoints[i - 1], "RIGHT", spacing, 0)
 		end
 	end
+
+	SoundAlerter.CPCelebration:Relayout(self.celebration, spacing)
 end
 
 function ResourceBar:StopBarUpdates(barKey)
@@ -1470,13 +1486,18 @@ function ResourceBar:StopBarUpdates(barKey)
 end
 
 function ResourceBar:StartComboUpdates()
-	if not self.comboFrame then return end
+	if not self.comboFrame or not self.comboStopped then return end
 
+	self.comboStopped = false
+	if self.celebration then
+		SoundAlerter.CPCelebration:Settle(self.celebration, self.lastComboPoints or 0)
+	end
 end
 
 function ResourceBar:StopComboUpdates()
 	if not self.comboFrame then return end
 
+	self.comboStopped = true
 	self:CancelAllCPAnimations()
 
 	self.lastBarUpdate.combo = nil

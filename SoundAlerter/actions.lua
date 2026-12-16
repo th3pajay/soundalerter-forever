@@ -1,7 +1,7 @@
 local SoundAlerter = SoundAlerter
 local Actions = {}
 
-local LOCKABLE = { "ResourceBar", "CastingBars", "SpellTracker", "CastFeed" }
+local LOCKABLE = { "ResourceBar", "CastingBars", "SpellTracker", "CastFeed", "HitList" }
 
 local function profile()
     return SoundAlerter.db1.profile
@@ -41,7 +41,11 @@ function Actions.Lockable()
         local module = SoundAlerter[name]
         if module and module.db and module.SetLocked then
             modules[#modules + 1] = module
-            states[#states + 1] = module.db.locked
+            if module.IsLocked then
+                states[#states + 1] = module:IsLocked()
+            else
+                states[#states + 1] = module.db.locked
+            end
         end
     end
     return modules, states
@@ -140,12 +144,15 @@ local LIST = {
     { id = "finder", group = "Windows", name = "Open Spell Finder", run = function() openPage("FindSpell") end },
     { id = "stats", group = "Windows", name = "Open Statistics", run = function() openPage("Statistics") end },
     { id = "setup", group = "Windows", name = "Run the setup wizard", run = function() SoundAlerter:ShowQuickStartSetup() end },
+    { id = "hitlist", group = "Windows", name = "Open the Hit List", run = function() openPage("HitList") end },
     { id = "snooze", group = "Alerts", name = "Snooze or resume proximity alerts", run = toggleSnooze },
     { id = "proximity", group = "Alerts", name = "Proximity alerts on or off", run = toggleProximity },
     { id = "battleground", group = "Alerts", name = "Battleground alerts on or off", run = toggleBattleground },
     { id = "chat", group = "Alerts", name = "Chat alerts on or off", run = toggleChat },
     { id = "notices", group = "Alerts", name = "Notices on or off", run = toggleNotices },
     { id = "sightings", group = "Alerts", name = "Global sightings on or off", run = toggleSightings },
+    { id = "hittarget", group = "Alerts", name = "Add or remove your target on your Hit List", run = function() if SoundAlerter.HitList then SoundAlerter.HitList:ToggleUnit() end end },
+    { id = "hunt", group = "Alerts", name = "Hunt your target (or the top wanted player)", run = function() if SoundAlerter.HitList then SoundAlerter.HitList:HuntUnit() end end },
     { id = "test", group = "Alerts", name = "Play a test voice", run = testVoice },
     { id = "lockbars", group = "Layout and profiles", name = "Lock or unlock bars and trackers", run = lockBars, outOfCombat = true },
     { id = "profile", group = "Layout and profiles", name = "Switch to the next profile", run = nextProfile, outOfCombat = true },

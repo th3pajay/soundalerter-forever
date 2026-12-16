@@ -577,6 +577,7 @@ function SoundAlerter:UpdateGlobalSight()
     precise = SA_QuickStart.PreciseSpot(self.db1 and self.db1.global)
     if wasHeld and not held then nextPresence = GetTime() + math.random(5, 15) end
     if profile and profile.globalSightings and Messaging.Supported() then Start() else Stop() end
+    if self.HitList and self.HitList.db then self.HitList:Sync() end
     if self.UpdateGlobalMap then self:UpdateGlobalMap() end
     if self.UpdateGlobalStats then self:UpdateGlobalStats() end
 end

@@ -13,11 +13,11 @@ local NEVER = { 0.353, 0.38, 0.439 }
 local NEVER_NAME = { 0.706, 0.729, 0.776 }
 local WARN = { 1, 0.42, 0.369 }
 local FIELD = { [false] = "watchNamesText", [true] = "watchGuildsText" }
-local TITLE = { [false] = "Watched players", [true] = "Watched guilds" }
-local EMPTY = { [false] = "No players watched yet.", [true] = "No guilds watched yet." }
+local TITLE = { [false] = "Players on your list", [true] = "Guilds on your list" }
+local EMPTY = { [false] = "No players on your list yet.", [true] = "No guilds on your list yet." }
 local HINT = { [false] = "Add a player: Main Second", [true] = "Add a guild" }
 local NOTE = {
-    [false] = "Ctrl-click an enemy icon on the map, or /sa watch Name, adds here too.",
+    [false] = "Right-click an enemy on the map, a toast or the Enemy Finder, or /sa hit Name, adds here too.",
     [true] = "Guild rows show the last member seen this session.",
 }
 local sortMode = { [false] = "seen", [true] = "seen" }
@@ -33,6 +33,45 @@ end
 
 local function Known(class)
     return type(class) == "string" and class ~= "" and class ~= "UNKNOWN" and class or nil
+end
+
+local raceNames = {}
+
+function View.RaceName(race)
+    if type(race) == "string" then return race ~= "" and race or nil end
+    if type(race) ~= "number" then return nil end
+    local cached = raceNames[race]
+    if cached == nil then
+        local info = C_CreatureInfo and C_CreatureInfo.GetRaceInfo and C_CreatureInfo.GetRaceInfo(race)
+        cached = info and info.raceName ~= "" and info.raceName or false
+        raceNames[race] = cached
+    end
+    return cached or nil
+end
+
+function View.ClassName(class)
+    if not class then return nil end
+    local names = LOCALIZED_CLASS_NAMES_MALE
+    return names and names[class] or (class:sub(1, 1) .. class:sub(2):lower())
+end
+
+function View.Who(item)
+    local level = item.level and (item.level < 0 and "??" or tostring(item.level)) or nil
+    local race, class = View.RaceName(item.race), View.ClassName(item.class)
+    if not (level or race or class) then return nil end
+    local text = level and ("Level " .. level) or ""
+    if race then text = text ~= "" and (text .. " " .. race) or race end
+    if class then text = text ~= "" and (text .. " " .. class) or class end
+    return text
+end
+
+function View.Where(item, precise)
+    if not item.zone then return nil end
+    if type(item.x) ~= "number" or type(item.y) ~= "number" then return item.zone end
+    local pattern = precise and "%s (%.1f, %.1f)" or "%s %d, %d"
+    local x, y = item.x * 100, item.y * 100
+    if not precise then x, y = math.floor(x + 0.5), math.floor(y + 0.5) end
+    return string.format(pattern, item.zone, x, y)
 end
 
 function View.Items(text, isGuild, statsFor, seenFor)
@@ -51,7 +90,13 @@ function View.Items(text, isGuild, statsFor, seenFor)
                 if (seen.at or 0) >= item.at then item.at = seen.at or 0 end
                 item.class = Known(seen.class) or item.class
                 item.zone, item.spotter = seen.zone, seen.spotter
-                if isGuild then item.who = seen.name end
+                if isGuild then
+                    item.who = seen.name
+                else
+                    if item.second == "" and type(seen.second) == "string" then item.second = seen.second end
+                    item.level, item.race = seen.level, seen.race
+                    item.x, item.y = seen.x, seen.y
+                end
             end
             items[#items + 1] = item
         end
@@ -84,10 +129,10 @@ function View.Preview(text, value, isGuild, known)
     if not main then return nil end
     local key = SA_Watchlist.Normalize(value, isGuild)
     if known then
-        if known[key] then return "Already watched as " .. known[key] .. ".", true end
+        if known[key] then return "Already on your list as " .. known[key] .. ".", true end
     else
         for _, entry in ipairs(SA_Watchlist.Entries(text)) do
-            if SA_Watchlist.Normalize(entry, isGuild) == key then return "Already watched as " .. entry .. ".", true end
+            if SA_Watchlist.Normalize(entry, isGuild) == key then return "Already on your list as " .. entry .. ".", true end
         end
     end
     if isGuild then return "Adds guild " .. main .. "." end
@@ -134,6 +179,11 @@ local function ShowTooltip(row)
     local title = state.isGuild and item.main or (item.main .. (item.second ~= "" and (" " .. item.second) or ""))
     GameTooltip:SetText(Safe(title), r or 1, g or 1, b or 1)
     local dim, any = 0.6, false
+    local who = not state.isGuild and View.Who(item)
+    if who then
+        GameTooltip:AddLine(Safe(who), 0.9, 0.92, 0.94)
+        any = true
+    end
     if state.statsOn and item.at > 0 then
         GameTooltip:AddLine("Last seen " .. View.Ago(math.max(0, time() - item.at)), 0.9, 0.92, 0.94)
         any = true
@@ -143,7 +193,7 @@ local function ShowTooltip(row)
         any = true
     end
     if item.zone then
-        GameTooltip:AddLine("Where: " .. Safe(item.zone), dim, 0.65, 0.7)
+        GameTooltip:AddLine("Where: " .. Safe(View.Where(item, true)), dim, 0.65, 0.7)
         any = true
     end
     if item.spotter then
@@ -155,6 +205,13 @@ local function ShowTooltip(row)
         any = true
     end
     if not any then GameTooltip:AddLine("Not seen yet.", dim, 0.65, 0.7) end
+    local hitList = SoundAlerter.HitList
+    if hitList and hitList.Entry then
+        local kind = state.isGuild and "g" or "p"
+        local entry = hitList:Entry(kind, item.main)
+        if entry then GameTooltip:AddLine(string.format("Wanted #%d on the global list, score %+d", entry.rank or 0, entry.score or 0), 1, 0.69, 0.23) end
+        GameTooltip:AddLine("Right-click: your list and votes", dim, 0.65, 0.7)
+    end
     GameTooltip:Show()
 end
 
@@ -216,6 +273,12 @@ local function NewRow(state, index)
         K.Tint(cross, K.COLOR.muted)
         leave()
     end)
+    frame:SetScript("OnMouseUp", function(_, button)
+        local item = row.item
+        local hitList = SoundAlerter.HitList
+        if button ~= "RightButton" or not item or not (hitList and hitList.OpenMenu) then return end
+        hitList:OpenMenu(frame, Safe(item.main), item.main, item.class, { class = item.class }, state.isGuild and "g" or "p")
+    end)
     remove:SetScript("OnClick", function()
         local item = row.item
         if not item then return end
@@ -245,7 +308,9 @@ local function FillRow(row, item, statsOn, flashKey, now)
     local n = 0
     if item.second and item.second ~= "" then n = n + 1 parts[n] = Safe(item.second) end
     if item.who then n = n + 1 parts[n] = Safe(item.who) end
-    if item.zone then n = n + 1 parts[n] = Safe(item.zone) end
+    local who = not row.state.isGuild and View.Who(item)
+    if who then n = n + 1 parts[n] = Safe(who) end
+    if item.zone then n = n + 1 parts[n] = Safe(View.Where(item, false)) end
     row.second:SetText(table.concat(parts, " · ", 1, n))
     if statsOn then
         local age = now - item.at

@@ -166,7 +166,7 @@ function SoundAlerter:BuildDRTrackerOptions()
         title = "Diminishing Returns",
         icon = ICON,
         desc = "Crowd control diminishing returns on you, your target and focus.",
-        blurb = "Experimental. Each crowd control category on you, your target and focus: the border shows how long the next one lasts (green half, yellow a quarter, red immune) and the countdown shows when it resets. Open a row below to choose its categories and whether it says \"immune\".",
+        blurb = "Experimental. Each crowd control category on you, your target and focus: the border shows how long the next one lasts (green half, yellow a quarter, red immune) and the countdown shows when it resets. Open a row below to choose its categories and whether it says \"immune\". In combat the game hides other players' crowd control on enemies, so only yours is counted there.",
         order = 2.94,
         module = tracker,
         defaults = function() return dbDefaults.profile.drTracker end,

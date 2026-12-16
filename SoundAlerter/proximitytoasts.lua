@@ -132,18 +132,39 @@ local CELL_X = {10, 70, 190}
 local CELL_LABELS = {"Level", "Distance", "Group"}
 local PLAIN_TAG = {0.85, 0.87, 0.92}
 local WATCH_RED = {1, 0.16, 0.16}
-local WATCH_TAG = "WATCHED"
+local WANTED_ORANGE = {1, 0.6, 0.15}
+local WATCH_TAG = "HIT LIST"
+local WANTED_TAG = "WANTED"
+local MOST_WANTED_TAG = "MOST WANTED"
 local BORDER_RED = {0.8, 0.2, 0.2}
+local MARK_SCALE = 1.25
 
 local function PaintWatch(toast, view)
-    local tint = view.watched and WATCH_RED or (view.style == "threat" and (THREAT_COLORS[view.threatLevel] or THREAT_COLORS.LOW)) or PLAIN_TAG
-    toast.tagText:SetText(view.watched and WATCH_TAG or view.tag or "")
+    local wanted = view.watched == "global"
+    local tint = view.watched and (wanted and WANTED_ORANGE or WATCH_RED) or (view.style == "threat" and (THREAT_COLORS[view.threatLevel] or THREAT_COLORS.LOW)) or PLAIN_TAG
+    local hitList = wanted and SoundAlerter.HitList
+    local most = hitList and hitList.Title and hitList:Title(view.unitName) == "wanted"
+    toast.tagText:SetText(view.watched and (wanted and (most and MOST_WANTED_TAG or WANTED_TAG) or WATCH_TAG) or view.tag or "")
     toast.tagText:SetTextColor(tint[1], tint[2], tint[3])
+end
+
+local function PaintMark(toast, view)
+    local hitList = view.watched and SoundAlerter.HitList
+    local kind = hitList and hitList.MarkOf and hitList:MarkOf(view.unitName, view.watched) or false
+    if kind and not toast.mark then
+        toast.mark = SA_WantedMark.New(toast, 36 * MARK_SCALE)
+        toast.mark.frame:SetPoint("CENTER", toast.icon, "CENTER", 0, 0)
+    end
+    if toast.mark then
+        if kind then SA_WantedMark.Resize(toast.mark, (SA_ToastStyle.IsStripe(view.style) and STRIPE.ICON or 36) * MARK_SCALE) end
+        SA_WantedMark.Set(toast.mark, kind, view.className)
+        toast.icon:SetShown(not kind)
+    end
 end
 
 local function PaintBorder(toast, view)
     if ProximityToasts.db.rainbowBorder then return end
-    local tint = view.watched and WATCH_RED or BORDER_RED
+    local tint = view.watched and (view.watched == "global" and WANTED_ORANGE or WATCH_RED) or BORDER_RED
     toast:SetBackdropBorderColor(tint[1], tint[2], tint[3], 1)
 end
 
@@ -323,6 +344,7 @@ local function ApplyView(toast, view)
         end
     end
     PaintWatch(toast, view)
+    PaintMark(toast, view)
 
     local auras = (not stripeStyle and view.auras) or NO_AURAS
     for i = 1, MAX_AURA_ICONS do
@@ -468,16 +490,22 @@ local function Motion(toast, progress, phase)
     return true
 end
 
-local function ToggleWatch(toast)
-    local unitName = toast.userData and toast.userData.unitName
-    if unitName then SoundAlerter:ToggleWatchName(unitName) end
+local function OpenMenu(toast)
+    local data = toast.userData
+    local unitName = data and data.unitName
+    local hitList = SoundAlerter.HitList
+    if not (unitName and hitList and MenuUtil and MenuUtil.CreateContextMenu) then return end
+    if InCombatLockdown() then
+        SoundAlerter:Print("|cffFF7D0ASoundAlerter|r: right-click a toast out of combat for the Hit List. In combat, use the key binding to add your target.")
+        return
+    end
+    hitList:OpenMenu(toast, tostring(unitName), unitName, data.className, { class = data.className, near = true }, "p", data.guid)
 end
 
 local function HookSecureButton(secureButton, toast)
-    secureButton:SetAttribute("ctrl-type1", "sawatch")
-    secureButton:SetScript("PreClick", function(self)
-        if IsControlKeyDown() then
-            if not IsShiftKeyDown() then ToggleWatch(toast) end
+    secureButton:SetScript("PreClick", function(self, button)
+        if button == "RightButton" then
+            OpenMenu(toast)
             return
         end
         if InCombatLockdown() or not IsShiftKeyDown() then return end
@@ -576,7 +604,7 @@ local engine = SA_Toast.New({
     tickBorder = TickBorder,
     buildContent = BuildContent,
     onSecureCreated = HookSecureButton,
-    onModifiedClick = ToggleWatch,
+    onMenu = OpenMenu,
     onRelease = ReleaseContent,
     copyContent = CopyContent,
     styleFrame = StyleFrame,
@@ -750,13 +778,14 @@ function ProximityToasts:RefreshWatched()
         local toast = active[i]
         local view, data = toast.view, toast.userData
         if view and data then
-            local watched = (SoundAlerter:IsWatchedGuid(data.guid) or SoundAlerter:IsWatchedName(data.unitName)) and true or false
+            local watched = SoundAlerter:WatchGuidKind(data.guid) or SoundAlerter:WatchKind(data.unitName) or false
             if watched ~= (view.watched or false) then
                 view.watched = watched
                 PaintWatch(toast, view)
                 PaintBorder(toast, view)
                 FitName(toast, view)
             end
+            PaintMark(toast, view)
         end
     end
 end
@@ -817,6 +846,7 @@ function ProximityToasts:ShowToast(sighting)
     local view = {
         style = style,
         className = className,
+        unitName = unitName,
         iconTexture = CLASS_ICONS[className] or "Interface\\Icons\\Ability_Rogue_Ambush",
         primary = (settings.showPlayerName and unitName) or classLabel,
         second = settings.showPlayerName and secondName ~= "" and secondName or nil,
@@ -827,7 +857,7 @@ function ProximityToasts:ShowToast(sighting)
         tag = "NEARBY",
         sideLabel = className and className:upper() or "ENEMY",
         auras = settings.showAuraIcons and CollectAuras(unitToken) or {},
-        watched = sighting.watched and true or false,
+        watched = sighting.watched or false,
     }
     if style == "threat" then
         local threatLevel, _, why = Style.Threat(className, distance, nearbyCount)
@@ -1053,7 +1083,7 @@ function SoundAlerter.ProximityToasts:PrintHelp()
     DEFAULT_CHAT_FRAME:AddMessage("  |cffFFFFFF/sa toast swapmetrics|r - Show frame swap performance data")
     DEFAULT_CHAT_FRAME:AddMessage("  |cffFFFFFF/sa toast enable|r - Enable toast notifications")
     DEFAULT_CHAT_FRAME:AddMessage("  |cffFFFFFF/sa toast enableclick|r - Enable click-to-target functionality")
-    DEFAULT_CHAT_FRAME:AddMessage("  |cffFFFFFFCtrl-click a toast|r - Watch or unwatch that player, also in combat")
+    DEFAULT_CHAT_FRAME:AddMessage("  |cffFFFFFFRight-click a toast|r - Hit List menu: add or remove on your list, upvote or downvote on the global list (out of combat)")
     DEFAULT_CHAT_FRAME:AddMessage("  |cffFFFFFF/sa toast init|r - Manually initialize toast system")
     if SoundAlerter.db1.profile.debugmode then
         DEFAULT_CHAT_FRAME:AddMessage("  |cffFFFFFF/sa toast test [duration]|r - [debug] Show test toast (optional duration in seconds)")
@@ -1200,7 +1230,7 @@ end
 
 local function fire(sighting)
     local guid, unitName, unitClass, shared = sighting.guid, sighting.name, sighting.class, sighting.shared
-    local watched = SoundAlerter:IsWatchedGuid(guid)
+    local watched = SoundAlerter:WatchGuidKind(guid)
     sighting.watched = watched
     local toastSettings = ProximityToasts:GetSettings()
     local silent = toastSettings.enabled and toastSettings.voice == false

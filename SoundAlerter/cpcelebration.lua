@@ -8,6 +8,7 @@ local math_max = math.max
 local math_min = math.min
 local math_abs = math.abs
 local math_exp = math.exp
+local math_sqrt = math.sqrt
 local FILL_RATE = 14
 local math_floor = math.floor
 local table_remove = table.remove
@@ -48,9 +49,9 @@ local REEL_FONT_SIZE = 34
 local REEL_GAP = 12
 
 local TIERS = {
-	low = { particles = 0.35, extras = false, sparks = 0, rings = false, patterns = 2, segments = 3, breathe = false, spin = false },
-	normal = { particles = 1, extras = true, sparks = 5, rings = true, patterns = 4, segments = 5, breathe = true, spin = true },
-	high = { particles = 1.8, extras = true, sparks = 12, rings = true, patterns = 6, segments = 6, breathe = true, spin = true },
+	low = { particles = 0.35, extras = false, sparks = 0, rings = false, patterns = 2, segments = 3, breathe = false, spin = false, flick = 1, hold = 0, bolt = 5, halo = false, ripples = 1, bubbles = 0, beat = 0, rainBeat = 0, rest = 0 },
+	normal = { particles = 1, extras = true, sparks = 5, rings = true, patterns = 4, segments = 5, breathe = true, spin = true, flick = 2, hold = 1, bolt = 7, halo = true, ripples = 2, bubbles = 2, beat = 0.9, rainBeat = 1.1, rest = 1.2 },
+	high = { particles = 1.8, extras = true, sparks = 12, rings = true, patterns = 6, segments = 6, breathe = true, spin = true, flick = 3, hold = 2, bolt = 9, halo = true, ripples = 3, bubbles = 3, beat = 0.5, rainBeat = 0.7, rest = 0.7 },
 }
 
 local QUALITIES = {
@@ -66,6 +67,9 @@ local ORDER = {
 	{ "filament", "Charge filament" },
 	{ "ember", "Ember aura" },
 	{ "lightning", "Lightning arcs" },
+	{ "strike", "Sky bolt" },
+	{ "weld", "Weld chain" },
+	{ "rain", "Rain ripple" },
 	{ "star", "Merge into star" },
 	{ "counter", "Slot reel" },
 	{ "none", "None" },
@@ -273,13 +277,6 @@ local function restPips(fx)
 	end
 end
 
-local function restoreShake(fx)
-	if fx.shaken then
-		fx.pips[1]:SetPoint("LEFT", fx.frame, "LEFT", fx.inset, 0)
-		fx.shaken = false
-	end
-end
-
 local stopEngine
 
 local function clearTransient(fx)
@@ -287,7 +284,6 @@ local function clearTransient(fx)
 	wipe(fx.anims)
 	releaseLive(fx)
 	restPips(fx)
-	restoreShake(fx)
 	if fx.maxText then fx.maxText:Hide() end
 end
 
@@ -392,6 +388,7 @@ end
 
 local function igniteGroup(fx, i)
 	return pipGroup(fx, i, "ignite", function(group)
+		group.gate = alphaAnimation(group, 1, IGNITE_DIM, IGNITE_DIM, GATE)
 		relativeScale(group, 1, IGNITE_FROM, GATE)
 		local size = IGNITE_FROM
 		for step = 1, #SPRING do
@@ -424,13 +421,22 @@ local function overlay(fx, i, c)
 		slot.fadeAlpha = alphaAnimation(fade, 2, 1, 0, DRAIN_FADE)
 		fade:SetScript("OnFinished", hide)
 		local slide = track(fx, newGroup(lit, "NONE"))
-		slot.slideMove = ease(translateAnimation(slide, 1, 0, 0, COLLAPSE_SPENT), "IN")
-		slot.slideAlpha = ease(alphaAnimation(slide, 1, 1, 0, COLLAPSE_SPENT), "IN")
+		slide.gate = translateAnimation(slide, 1, 0, 0, GATE)
+		slot.slideMove = ease(translateAnimation(slide, 2, 0, 0, COLLAPSE_SPENT), "IN")
+		slot.slideAlpha = ease(alphaAnimation(slide, 2, 1, 0, COLLAPSE_SPENT), "IN")
 		slide:SetScript("OnFinished", hide)
-		slot.lit, slot.fade, slot.slide = lit, fade, slide
+		slot.lit, slot.fade, slot.slide, slot.hide = lit, fade, slide, hide
 	end
-	local texture = fx.pips[i].texture
-	lit:SetTexture(texture.GetTexture and texture:GetTexture() or DOT)
+	local path = fx.pipPaths[i]
+	if not path then
+		local texture = fx.pips[i].texture
+		path = texture.GetTexture and texture:GetTexture() or DOT
+		fx.pipPaths[i] = path
+	end
+	if slot.litPath ~= path then
+		lit:SetTexture(path)
+		slot.litPath = path
+	end
 	color(lit, c)
 	lit:Show()
 	return slot
@@ -442,6 +448,7 @@ local function ringOf(fx, i)
 		local ring = fx.layer:CreateTexture(nil, "OVERLAY")
 		ring:SetTexture(RING)
 		ring:SetBlendMode("ADD")
+		ring:SetPoint("CENTER", fx.pips[i], "CENTER", 0, 0)
 		ring:Hide()
 		local group = track(fx, newGroup(ring, "NONE"))
 		group.gate = alphaAnimation(group, 1, 0, 0, GATE)
@@ -456,8 +463,6 @@ end
 local function bloom(fx, i, c, size, reach, duration, delay)
 	local slot = ringOf(fx, i)
 	local ring = slot.ring
-	ring:ClearAllPoints()
-	ring:SetPoint("CENTER", fx.pips[i], "CENTER", 0, 0)
 	ring:SetSize(size, size)
 	color(ring, c)
 	slot.ringScale:SetScale(reach, reach)
@@ -476,6 +481,7 @@ local function sparksOf(fx, i)
 			texture:SetTexture(GLOW)
 			texture:SetBlendMode("ADD")
 			texture:SetSize(SPARK_SIZE, SPARK_SIZE)
+			texture:SetPoint("CENTER", fx.pips[i], "CENTER", 0, 0)
 			texture:Hide()
 			local group = track(fx, newGroup(texture, "NONE"))
 			group.gate = alphaAnimation(group, 1, 0, 0, GATE)
@@ -493,8 +499,6 @@ local function burst(fx, i, count, c, delay)
 	local list = sparksOf(fx, i)
 	for k = 1, math_min(count, #list) do
 		local spark = list[k]
-		spark.texture:ClearAllPoints()
-		spark.texture:SetPoint("CENTER", fx.pips[i], "CENTER", 0, 0)
 		color(spark.texture, c)
 		spark.texture:Show()
 		restart(spark.group, delay)
@@ -505,11 +509,39 @@ local function isHigh(fx)
 	return fx.tier == TIERS.high
 end
 
-local function ignite(fx, i)
-	restart(igniteGroup(fx, i), 0)
+local function ignite(fx, i, delay)
+	delay = delay or 0
+	restart(igniteGroup(fx, i), delay)
 	local c = activeColor(fx)
-	if fx.tier.rings then bloom(fx, i, c, fx.size, RING_REACH, RING_TIME, 0) end
-	if isHigh(fx) then burst(fx, i, SPARKS_PER_PIP, c, 0.05) end
+	if fx.tier.rings then bloom(fx, i, c, fx.size, RING_REACH, RING_TIME, delay) end
+	if isHigh(fx) then burst(fx, i, SPARKS_PER_PIP, c, delay + 0.05) end
+end
+
+local function flashPip(fx, i, delay, peak, duration)
+	local slot = overlay(fx, i, WHITE)
+	local group = slot.flash
+	if not group then
+		group = track(fx, newGroup(slot.lit, "NONE"))
+		group.gate = alphaAnimation(group, 1, 0, 0, GATE)
+		slot.flashAlpha = ease(alphaAnimation(group, 2, 1, 0, duration), "OUT")
+		group:SetScript("OnFinished", slot.hide)
+		slot.flash = group
+	end
+	slot.lit:SetVertexColor(1, 1, 1, peak)
+	slot.flashAlpha:SetDuration(duration)
+	restart(group, delay)
+end
+
+local function overlayGroup(fx, i, key, c, build)
+	local slot = overlay(fx, i, c)
+	local group = slot[key]
+	if not group then
+		group = track(fx, newGroup(slot.lit, "NONE"))
+		build(group, slot)
+		group:SetScript("OnFinished", slot.hide)
+		slot[key] = group
+	end
+	return group, slot
 end
 
 local function drain(fx, i, delay, c)
@@ -539,6 +571,8 @@ stopEngine = function(fx)
 			for k = 1, #slot.sparks do slot.sparks[k].texture:Hide() end
 		end
 	end
+	local regions = fx.fxRegions
+	for k = 1, #regions do regions[k]:Hide() end
 end
 
 local function sweepOut(fx, next)
@@ -620,13 +654,49 @@ local function barWidth(fx)
 	return (MAX - 1) * fx.step + fx.size
 end
 
-local function flash(fx, c, peak, duration, padX, padY)
-	local texture = take(fx, FLAT, "ADD")
-	color(texture, c)
-	place(fx, texture, 0, 0, barWidth(fx) + padX, fx.size + padY)
-	run(fx, 0, duration, function(p)
-		texture:SetAlpha(peak * (1 - p))
-	end, function() give(fx, texture) end)
+local function fxRegion(fx, region)
+	fx.fxRegions[#fx.fxRegions + 1] = region
+	region:Hide()
+	return region
+end
+
+local function fxTexture(fx, path, blend, size, x, y, height, parent, layer)
+	local texture = (parent or fx.layer):CreateTexture(nil, layer or "OVERLAY")
+	texture:SetTexture(path)
+	texture:SetBlendMode(blend or "ADD")
+	place(fx, texture, x or 0, y or 0, size, height)
+	return fxRegion(fx, texture)
+end
+
+local function oneShot(fx, region)
+	local group = track(fx, newGroup(region, "NONE"))
+	group:SetScript("OnFinished", function() region:Hide() end)
+	return group
+end
+
+local function fire(region, group, delay)
+	region:Show()
+	restart(group, delay)
+end
+
+local function flash(fx, c, peak, duration, padX, padY, delay)
+	local band = fx.band
+	if not band then
+		local texture = fxTexture(fx, FLAT, "ADD", 1)
+		local group = oneShot(fx, texture)
+		group.gate = alphaAnimation(group, 1, 0, 0, GATE)
+		band = { texture = texture, group = group, fade = alphaAnimation(group, 2, 1, 0, duration) }
+		fx.band = band
+	end
+	local width, height = barWidth(fx) + padX, fx.size + padY
+	if band.width ~= width or band.height ~= height then
+		place(fx, band.texture, 0, 0, width, height)
+		band.width, band.height = width, height
+	end
+	color(band.texture, c)
+	band.fade:SetFromAlpha(peak)
+	band.fade:SetDuration(duration)
+	fire(band.texture, band.group, delay)
 end
 
 local function spark(fx, x, y, drift, life, size, c, rise)
@@ -657,16 +727,29 @@ local function maxText(fx)
 	end, function() text:Hide() end)
 end
 
-local function shake(fx, duration, power)
-	local first = fx.pips[1]
-	fx.shaken = true
-	run(fx, 0, duration, function(p)
-		local k = (1 - p) * power
-		first:SetPoint("LEFT", fx.frame, "LEFT", fx.inset + (math_random() * 2 - 1) * k, (math_random() * 2 - 1) * k)
-	end, function()
-		first:SetPoint("LEFT", fx.frame, "LEFT", fx.inset, 0)
-		fx.shaken = false
-	end)
+local SHAKE_PATH = { { 1, -0.5 }, { -0.7, 0.42 }, { 0.24, -0.16 }, { 0, 0 } }
+
+local function shake(fx, duration, power, delay)
+	local group = fx.shakeGroup
+	if not group then
+		group = track(fx, newGroup(fx.frame, "NONE"))
+		group.gate = translateAnimation(group, 1, 0, 0, GATE)
+		group.steps = {}
+		for k = 1, #SHAKE_PATH do
+			group.steps[k] = translateAnimation(group, k + 1, 0, 0, GATE)
+		end
+		fx.shakeGroup = group
+	end
+	local steps = group.steps
+	local count = #SHAKE_PATH
+	local px, py = 0, 0
+	for k = 1, count do
+		local x, y = SHAKE_PATH[k][1] * power, SHAKE_PATH[k][2] * power
+		steps[k]:SetOffset(x - px, y - py)
+		steps[k]:SetDuration(duration / count)
+		px, py = x, y
+	end
+	restart(group, delay)
 end
 
 local function shatter(fx, index, c)
@@ -1171,19 +1254,38 @@ local function patternGroup(frame, index, count)
 	return group
 end
 
-local function buildBolt(fx, frame, x1, x2, segments, thickness, c, jitter)
-	local px, py = x1, 0
+local function boltPoints(x1, y1, x2, y2, segments, jitter, taper)
+	local dx, dy = x2 - x1, y2 - y1
+	local length = math_sqrt(dx * dx + dy * dy)
+	if length == 0 then length = 1 end
+	local nx, ny = -dy / length, dx / length
+	local points = { x1, y1 }
 	for s = 1, segments do
-		local nx = x1 + (x2 - x1) * s / segments
-		local ny = s == segments and 0 or (math_random() * 2 - 1) * jitter
+		local t = s / segments
+		local offset = 0
+		if s < segments then
+			offset = (math_random() * 2 - 1) * jitter
+			if taper then offset = offset * math_sqrt(math_sin(t * math_pi)) end
+		end
+		points[#points + 1] = x1 + dx * t + nx * offset
+		points[#points + 1] = y1 + dy * t + ny * offset
+	end
+	return points
+end
+
+local function strokeBolt(fx, frame, points, thickness, c, alpha)
+	for k = 1, #points - 2, 2 do
 		local line = frame:CreateLine(nil, "OVERLAY")
 		line:SetTexture(FLAT)
 		line:SetThickness(thickness)
-		line:SetVertexColor(c.r, c.g, c.b, 1)
-		line:SetStartPoint("CENTER", fx.origin, px, py)
-		line:SetEndPoint("CENTER", fx.origin, nx, ny)
-		px, py = nx, ny
+		line:SetVertexColor(c.r, c.g, c.b, alpha or 1)
+		line:SetStartPoint("CENTER", fx.origin, points[k], points[k + 1])
+		line:SetEndPoint("CENTER", fx.origin, points[k + 2], points[k + 3])
 	end
+end
+
+local function buildBolt(fx, frame, x1, x2, segments, thickness, c, jitter)
+	strokeBolt(fx, frame, boltPoints(x1, 0, x2, 0, segments, jitter), thickness, c)
 end
 
 local function arcFrame(fx)
@@ -1274,6 +1376,658 @@ STYLES.lightning = {
 		end
 	end,
 }
+
+do
+local SWIRL = TEXTURE_DIR .. "cp_swirl"
+local AQUA = { r = 0.59, g = 0.84, b = 1 }
+local SLATE = { r = 0.55, g = 0.65, b = 0.8 }
+local RUST = { r = 0.47, g = 0.45, b = 0.44 }
+local FLICKERS = {
+	{ { 1, 1, 0.05 }, { 1, 0, 0.11 } },
+	{ { 1, 1, 0.04 }, { 1, 0.15, 0.005 }, { 0.15, 0.15, 0.025 }, { 0.15, 1, 0.005 }, { 1, 1, 0.025 }, { 1, 0, 0.1 } },
+	{ { 1, 1, 0.04 }, { 1, 0.15, 0.005 }, { 0.15, 0.15, 0.025 }, { 0.15, 1, 0.005 }, { 1, 1, 0.025 }, { 1, 0.2, 0.005 }, { 0.2, 0.2, 0.025 }, { 0.2, 0.9, 0.005 }, { 0.9, 0.9, 0.015 }, { 0.9, 0, 0.11 } },
+}
+local FIZZLE = { { 1, 0.2, 0.08 }, { 0.2, 0.9, 0.06 }, { 0.9, 0.1, 0.1 }, { 0.1, 0.6, 0.08 }, { 0.6, 0, 0.18 } }
+local HOLD_PHASE = { 2, 4, 1, 5, 3 }
+
+local function alphaSteps(group, steps, first)
+	local order = first - 1
+	for k = 1, #steps do
+		order = first + k - 1
+		alphaAnimation(group, order, steps[k][1], steps[k][2], steps[k][3])
+	end
+	return order
+end
+
+local function settleExit(fx)
+	local next = fx.exitNext or 0
+	Celebration:Reset(fx)
+	local definition = STYLES[fx.style]
+	if definition and definition.settle then definition.settle(fx, next) end
+end
+
+local function exitClock(fx, seconds, next)
+	local clock = fx.clock
+	if not clock then
+		local marker = fxTexture(fx, FLAT, "BLEND", 1)
+		marker:SetAlpha(0)
+		clock = track(fx, newGroup(marker, "NONE"))
+		clock.span = translateAnimation(clock, 1, 0, 0, seconds)
+		clock.marker = marker
+		clock:SetScript("OnFinished", function() settleExit(fx) end)
+		fx.clock = clock
+	end
+	fx.exitNext = next
+	clock.span:SetDuration(seconds)
+	fire(clock.marker, clock, 0)
+end
+
+local function engineBegin(fx, next)
+	stopGroups(fx)
+	clearTransient(fx)
+	fx.exiting = true
+	for i = 1, MAX do settlePip(fx, i, next) end
+end
+
+local function flickerGroup(fx, frame, n)
+	local cache = frame.flickers
+	if not cache then
+		cache = {}
+		frame.flickers = cache
+	end
+	local group = cache[n]
+	if not group then
+		group = oneShot(fx, frame)
+		group.gate = alphaAnimation(group, 1, 0, 0, GATE)
+		alphaSteps(group, FLICKERS[n], 2)
+		cache[n] = group
+	end
+	return group
+end
+
+local function beatGroup(frame, i, beat, steps)
+	local cache = frame.beats
+	if not cache then
+		cache = {}
+		frame.beats = cache
+	end
+	local group = cache[beat]
+	if group then return group end
+	group = newGroup(frame, "REPEAT")
+	local lead = HOLD_PHASE[i] * beat
+	alphaAnimation(group, 1, 0, 0, lead)
+	local used = 0
+	for k = 1, #steps do used = used + steps[k][3] end
+	local order = alphaSteps(group, steps, 2)
+	alphaAnimation(group, order + 1, 0, 0, math_max(GATE, (MAX + 1) * beat - lead - used))
+	cache[beat] = group
+	return group
+end
+
+do
+local HOP_TIME, HOP_RISE, WELD_STAGGER, WELD_COOL = 0.13, 12, 0.16, 0.5
+local REEL_TIME, REEL_STAGGER = 0.22, 0.05
+
+local Weld = {}
+
+function Weld.prepareWeld(fx)
+	local w = fx.weld
+	if not w then
+		w = { bars = {}, appear = {}, fade = {}, drop = {}, heat = {}, cool = {}, flare = {}, rust = {}, hops = {}, hopGroups = {} }
+		fx.weld = w
+		local width = fx.spacing + 4
+		for k = 1, MAX - 1 do
+			local x = pipX(fx, k) + fx.step / 2
+			local bar = own(fx, fx.frame:CreateTexture(nil, "BORDER"))
+			bar:SetTexture(FLAT)
+			place(fx, bar, x, 0, width, 4)
+			color(bar, GOLD)
+			bar:Hide()
+			local hide = function() bar:Hide() end
+			local appear = track(fx, newGroup(bar, "NONE"))
+			appear.gate = alphaAnimation(appear, 1, 0, 0, GATE)
+			local fade = track(fx, newGroup(bar, "NONE"))
+			fade.gate = translateAnimation(fade, 1, 0, 0, GATE)
+			alphaAnimation(fade, 2, 1, 0, 0.15)
+			fade:SetScript("OnFinished", hide)
+			local drop = track(fx, newGroup(bar, "NONE"))
+			translateAnimation(drop, 1, 0, 0, 0.2)
+			ease(translateAnimation(drop, 2, 0, -12, 0.35), "IN")
+			ease(alphaAnimation(drop, 2, 1, 0, 0.35), "IN")
+			drop:SetScript("OnFinished", hide)
+			local heat = fxTexture(fx, FLAT, "BLEND", width, x, 0, 4, fx.frame, "ARTWORK")
+			local cool = oneShot(fx, heat)
+			cool.gate = alphaAnimation(cool, 1, 0, 0, GATE)
+			ease(alphaAnimation(cool, 2, 1, 0, WELD_COOL), "OUT")
+			local flare = oneShot(fx, heat)
+			flare.gate = alphaAnimation(flare, 1, 0, 0, GATE)
+			ease(alphaAnimation(flare, 2, 0, 1, 0.08), "OUT")
+			ease(alphaAnimation(flare, 3, 1, 0, 0.22), "IN")
+			local rust = oneShot(fx, heat)
+			alphaAnimation(rust, 1, 0, 1, 0.2)
+			ease(translateAnimation(rust, 2, 0, -12, 0.35), "IN")
+			ease(alphaAnimation(rust, 2, 1, 0, 0.35), "IN")
+			w.bars[k], w.appear[k], w.fade[k], w.drop[k] = bar, appear, fade, drop
+			w.heat[k], w.cool[k], w.flare[k], w.rust[k] = heat, cool, flare, rust
+		end
+	end
+	if fx.tier.hold > 0 and not w.glint then
+		for k = 1, MAX - 1 do
+			local hop = fxTexture(fx, GLOW, "ADD", 8, pipX(fx, k), 0)
+			color(hop, GOLD)
+			local group = oneShot(fx, hop)
+			group.gate = alphaAnimation(group, 1, 0, 0, GATE)
+			ease(translateAnimation(group, 2, fx.step / 2, HOP_RISE, HOP_TIME / 2), "OUT")
+			alphaAnimation(group, 2, 1, 1, HOP_TIME / 2)
+			ease(translateAnimation(group, 3, fx.step / 2, -HOP_RISE, HOP_TIME / 2), "IN")
+			alphaAnimation(group, 3, 1, 0.4, HOP_TIME / 2)
+			w.hops[k], w.hopGroups[k] = hop, group
+		end
+		local glint = fxTexture(fx, GLOW, "ADD", 10, pipX(fx, 1), 0)
+		color(glint, PALE)
+		local group = newGroup(glint, "REPEAT")
+		local span = (MAX - 1) * fx.step
+		w.glintRest = alphaAnimation(group, 1, 0, 0, fx.tier.rest)
+		ease(translateAnimation(group, 2, span * 0.75, 0, 0.45), "IN")
+		ease(alphaAnimation(group, 2, 0, 1, 0.15), "OUT")
+		ease(translateAnimation(group, 3, span * 0.25, 0, 0.15), "OUT")
+		ease(alphaAnimation(group, 3, 1, 0, 0.15), "IN")
+		w.glint, w.glintGroup = glint, group
+	end
+	if w.glintRest and fx.tier.rest > 0 then w.glintRest:SetDuration(fx.tier.rest) end
+end
+
+function Weld.showWelds(fx, cp)
+	local bars = fx.weld.bars
+	for k = 1, MAX - 1 do
+		if k < cp then bars[k]:Show() else bars[k]:Hide() end
+	end
+end
+
+function Weld.holdWeld(fx)
+	local w = fx.weld
+	if fx.tier.hold == 0 or not w.glint then return end
+	w.glint:Show()
+	playGroup(fx, w.glintGroup)
+end
+
+function Weld.weldFlare(fx, delay)
+	local w = fx.weld
+	if fx.tier.extras then
+		for k = 1, MAX - 1 do
+			w.cool[k]:Stop()
+			color(w.heat[k], WHITE)
+			fire(w.heat[k], w.flare[k], delay + k * 0.05)
+		end
+		for i = 1, MAX do flashPip(fx, i, delay + (i - 1) * 0.05, 0.6, 0.3) end
+	end
+	Weld.holdWeld(fx)
+end
+
+function Weld.weldGain(fx, prev, next)
+	local w = fx.weld
+	local hop = fx.tier.hold > 0
+	local delay = 0
+	for i = prev + 1, next do
+		delay = (i - prev - 1) * WELD_STAGGER
+		if i > 1 then
+			local k = i - 1
+			if hop then
+				fire(w.hops[k], w.hopGroups[k], delay)
+				delay = delay + HOP_TIME
+			end
+			w.bars[k]:Show()
+			restart(w.appear[k], delay)
+			color(w.heat[k], WHITE)
+			fire(w.heat[k], w.cool[k], delay)
+		end
+		ignite(fx, i, delay)
+	end
+	if next == MAX then Weld.weldFlare(fx, delay + 0.1) end
+end
+
+STYLES.weld = {
+	prepare = Weld.prepareWeld,
+	settle = function(fx, cp)
+		Weld.showWelds(fx, cp)
+		if cp == MAX then Weld.holdWeld(fx) end
+	end,
+	change = function(fx, prev, next)
+		if next > prev then
+			Weld.showWelds(fx, prev)
+			Weld.weldGain(fx, prev, next)
+		else
+			Weld.showWelds(fx, next)
+			partialDrop(fx, prev, next)
+		end
+	end,
+	exit = function(fx, next, kind)
+		engineBegin(fx, next)
+		local w = fx.weld
+		local c = maxColor(fx)
+		if kind == "spent" then
+			local anchor = next + 1
+			local land = 0
+			for i = MAX, anchor + 1, -1 do
+				local delay = (MAX - i) * REEL_STAGGER
+				local slot = overlay(fx, i, c)
+				slot.slideMove:SetOffset((anchor - i) * fx.step, 0)
+				slot.slideMove:SetDuration(REEL_TIME)
+				slot.slideAlpha:SetDuration(REEL_TIME)
+				restart(slot.slide, delay)
+				restart(w.fade[i - 1], delay)
+				land = delay + REEL_TIME
+			end
+			if anchor > 1 then restart(w.fade[anchor - 1], land) end
+			local slot = overlay(fx, anchor, c)
+			slot.fadeAlpha:SetDuration(0.2)
+			ease(slot.fadeAlpha, "IN")
+			restart(slot.fade, land + 0.05)
+			if fx.tier.rings then bloom(fx, anchor, c, fx.size, RING_REACH * 1.2, RING_TIME, land) end
+			if isHigh(fx) then burst(fx, anchor, SPARKS_PER_PIP, c, land) end
+			exitClock(fx, land + 0.3, next)
+		else
+			for k = math_max(1, next), MAX - 1 do
+				restart(w.drop[k], 0)
+				color(w.heat[k], RUST)
+				fire(w.heat[k], w.rust[k], 0)
+			end
+			for i = next + 1, MAX do drain(fx, i, (i - next - 1) * 0.05, c) end
+			exitClock(fx, 0.6, next)
+		end
+	end,
+}
+end
+
+do
+local STRIKE_STAGGER, STRIKE_HIT, BOLT_RISE, BOLT_JITTER = 0.12, 0.02, 2.2, 8
+
+local Strike = {}
+
+function Strike.boltFrame(fx)
+	local frame = CreateFrame("Frame", nil, fx.layer)
+	frame:SetAllPoints(fx.layer)
+	return fxRegion(fx, frame)
+end
+
+function Strike.strokeLayers(fx, frame, points, thickness, halo)
+	if halo then strokeBolt(fx, frame, points, thickness * 2.6, CYAN, 0.4) end
+	strokeBolt(fx, frame, points, thickness, PALE)
+end
+
+function Strike.prepareStrike(fx)
+	local tier = fx.tier
+	local s = fx.strike
+	if not s then
+		s = { sets = {}, flip = 1 }
+		fx.strike = s
+	end
+	local set = s.sets[fx.quality]
+	if not set then
+		set = { bolts = {} }
+		local top, bottom = fx.size * BOLT_RISE, fx.size / 2
+		local high = isHigh(fx)
+		local variants = high and 2 or 1
+		for i = 1, MAX do
+			local x = pipX(fx, i)
+			local list = {}
+			for v = 1, variants do
+				local frame = Strike.boltFrame(fx)
+				local points = boltPoints(x + (math_random() * 2 - 1) * 12, top, x, bottom, tier.bolt, BOLT_JITTER, true)
+				Strike.strokeLayers(fx, frame, points, 1.6, tier.halo)
+				if high then
+					local mid = math_floor(tier.bolt / 2) * 2 + 1
+					local mx, my = points[mid], points[mid + 1]
+					local side = v == 1 and 1 or -1
+					Strike.strokeLayers(fx, frame, boltPoints(mx, my, mx + side * 18, my - 16, 3, 4), 1.1, false)
+				end
+				list[v] = frame
+			end
+			set.bolts[i] = list
+		end
+		s.sets[fx.quality] = set
+	end
+	s.set = set
+	if tier.extras and not s.fork then
+		local fork = Strike.boltFrame(fx)
+		local split = fx.size * 1.3
+		Strike.strokeLayers(fx, fork, boltPoints(0, fx.size * (BOLT_RISE + 0.4), 0, split, 3, 6, true), 2, true)
+		for i = 1, MAX do
+			Strike.strokeLayers(fx, fork, boltPoints(0, split, pipX(fx, i), fx.size / 2, 4, 5, true), 1.4, true)
+		end
+		s.fork = fork
+		s.statics = {}
+		for i = 1, MAX do
+			local frame = Strike.boltFrame(fx)
+			local x = pipX(fx, i)
+			strokeBolt(fx, frame, boltPoints(x - 11, fx.size * 0.45, x + 11, fx.size * 0.5, 4, 4), 1.2, PALE)
+			s.statics[i] = frame
+		end
+	end
+	if not s.grounds then
+		s.grounds = {}
+		for i = 1, MAX do
+			local frame = Strike.boltFrame(fx)
+			local x = pipX(fx, i)
+			Strike.strokeLayers(fx, frame, boltPoints(x, -fx.size / 2, x + (i - 3) * 6, -fx.size / 2 - 40, 5, 6, true), 1.6, true)
+			s.grounds[i] = frame
+		end
+	end
+end
+
+function Strike.holdStrike(fx)
+	local statics = fx.strike.statics
+	if fx.tier.hold == 0 or not statics then return end
+	for i = 1, MAX do
+		statics[i]:Show()
+		playGroup(fx, beatGroup(statics[i], i, fx.tier.beat, FLICKERS[1]))
+	end
+end
+
+function Strike.strikeGain(fx, prev, next)
+	local s = fx.strike
+	local n = fx.tier.flick
+	local hit = 0
+	for i = prev + 1, next do
+		local delay = (i - prev - 1) * STRIKE_STAGGER
+		local list = s.set.bolts[i]
+		s.flip = s.flip % #list + 1
+		local bolt = list[s.flip]
+		fire(bolt, flickerGroup(fx, bolt, n), delay)
+		hit = delay + STRIKE_HIT
+		ignite(fx, i, hit)
+		flashPip(fx, i, hit, 1, 0.22)
+	end
+	if next == MAX then
+		local at = hit + 0.18
+		if fx.tier.extras then
+			fire(s.fork, flickerGroup(fx, s.fork, n), at)
+			for i = 1, MAX do bloom(fx, i, CYAN, fx.size, RING_REACH * 0.9, 0.3, at + 0.02) end
+		end
+		Strike.holdStrike(fx)
+	end
+end
+
+STYLES.strike = {
+	prepare = Strike.prepareStrike,
+	settle = function(fx, cp)
+		if cp == MAX then Strike.holdStrike(fx) end
+	end,
+	change = function(fx, prev, next)
+		if next > prev then
+			Strike.strikeGain(fx, prev, next)
+		else
+			partialDrop(fx, prev, next)
+		end
+	end,
+	exit = function(fx, next, kind)
+		engineBegin(fx, next)
+		local s = fx.strike
+		if kind == "spent" then
+			local n = fx.tier.flick > 1 and 2 or 1
+			for i = next + 1, MAX do
+				local ground = s.grounds[i]
+				fire(ground, flickerGroup(fx, ground, n), 0)
+				bloom(fx, i, SLATE, fx.size * 1.1, 1.15, 0.4, 0.05)
+			end
+			exitClock(fx, 0.5, next)
+		else
+			local c = maxColor(fx)
+			for i = next + 1, MAX do
+				local delay = (i - next - 1) * 0.03
+				local group = overlayGroup(fx, i, "fizzle", c, function(g)
+					g.gate = alphaAnimation(g, 1, 1, 1, GATE)
+					alphaSteps(g, FIZZLE, 2)
+				end)
+				restart(group, delay)
+				if isHigh(fx) then burst(fx, i, 2, CYAN, delay + 0.1) end
+			end
+			exitClock(fx, 0.6, next)
+		end
+	end,
+}
+end
+
+do
+local DROP_FALL, DROP_TIME, RIPPLE_TIME, RIPPLE_REACH, RAIN_STAGGER = 26, 0.1, 0.5, 2.2, 0.12
+local WHIRL_TIME = 0.45
+
+local Rain = {}
+
+function Rain.rippleGroup(fx, texture, reach, duration)
+	local group = oneShot(fx, texture)
+	group.gate = alphaAnimation(group, 1, 0, 0, GATE)
+	ease(relativeScale(group, 2, reach, duration), "OUT")
+	ease(alphaAnimation(group, 2, 0.9, 0, duration), "IN")
+	return group
+end
+
+function Rain.rippleTexture(fx, i)
+	local width = fx.size * 0.9
+	local ripple = fxTexture(fx, RING, "ADD", width, pipX(fx, i), -fx.size * 0.4, width * 0.38, fx.frame, "BORDER")
+	color(ripple, AQUA)
+	return ripple
+end
+
+function Rain.dropTexture(fx, i)
+	local drop = fxTexture(fx, GLOW, "ADD", 3, pipX(fx, i), fx.size / 2 + DROP_FALL, 9)
+	color(drop, AQUA)
+	return drop
+end
+
+function Rain.prepareRain(fx)
+	local r = fx.rain
+	if not r then
+		r = { ripples = {}, rippleGroups = {}, drops = {}, dropGroups = {} }
+		fx.rain = r
+		for i = 1, MAX do
+			r.ripples[i], r.rippleGroups[i] = {}, {}
+			local drop = Rain.dropTexture(fx, i)
+			local group = oneShot(fx, drop)
+			group.gate = alphaAnimation(group, 1, 0, 0, GATE)
+			ease(translateAnimation(group, 2, 0, -DROP_FALL, DROP_TIME), "IN")
+			alphaAnimation(group, 2, 1, 0.7, DROP_TIME)
+			r.drops[i], r.dropGroups[i] = drop, group
+		end
+		local width = barWidth(fx) * 0.4
+		local wide = fxTexture(fx, RING, "ADD", width, 0, -fx.size * 0.4, width * 0.25, fx.frame, "BORDER")
+		color(wide, AQUA)
+		r.wide, r.wideGroup = wide, Rain.rippleGroup(fx, wide, 3.2, 0.7)
+	end
+	for i = 1, MAX do
+		local list, groups = r.ripples[i], r.rippleGroups[i]
+		for k = #list + 1, fx.tier.ripples do
+			list[k] = Rain.rippleTexture(fx, i)
+			groups[k] = Rain.rippleGroup(fx, list[k], RIPPLE_REACH, RIPPLE_TIME)
+		end
+	end
+	if fx.tier.hold > 0 and not r.holdDrops then
+		r.holdDrops, r.holdRipples = {}, {}
+		for i = 1, MAX do
+			r.holdDrops[i], r.holdRipples[i] = Rain.dropTexture(fx, i), Rain.rippleTexture(fx, i)
+		end
+	end
+end
+
+function Rain.rainBeat(r, i, beat)
+	local drop = r.holdDrops[i]
+	local cache = drop.beats
+	if not cache then
+		cache = {}
+		drop.beats = cache
+	end
+	local pair = cache[beat]
+	if pair then return pair end
+	local period = (MAX + 1) * beat
+	local lead = HOLD_PHASE[i] * beat
+	local fall = newGroup(drop, "REPEAT")
+	alphaAnimation(fall, 1, 0, 0, lead)
+	ease(translateAnimation(fall, 2, 0, -DROP_FALL, DROP_TIME), "IN")
+	alphaAnimation(fall, 2, 1, 0.7, DROP_TIME)
+	alphaAnimation(fall, 3, 0, 0, math_max(GATE, period - lead - DROP_TIME))
+	local spread = newGroup(r.holdRipples[i], "REPEAT")
+	alphaAnimation(spread, 1, 0, 0, lead + DROP_TIME)
+	ease(relativeScale(spread, 2, RIPPLE_REACH, RIPPLE_TIME), "OUT")
+	ease(alphaAnimation(spread, 2, 0.8, 0, RIPPLE_TIME), "IN")
+	alphaAnimation(spread, 3, 0, 0, math_max(GATE, period - lead - DROP_TIME - RIPPLE_TIME))
+	pair = { fall, spread }
+	cache[beat] = pair
+	return pair
+end
+
+function Rain.holdRain(fx)
+	local r = fx.rain
+	if fx.tier.hold == 0 or not r.holdDrops then return end
+	for i = 1, MAX do
+		local pair = Rain.rainBeat(r, i, fx.tier.rainBeat)
+		r.holdDrops[i]:Show()
+		r.holdRipples[i]:Show()
+		playGroup(fx, pair[1])
+		playGroup(fx, pair[2])
+	end
+end
+
+function Rain.ripplesAt(fx, i, delay, count)
+	local r = fx.rain
+	local list, groups = r.ripples[i], r.rippleGroups[i]
+	for k = 1, math_min(count, #list) do
+		fire(list[k], groups[k], delay + (k - 1) * 0.1)
+	end
+end
+
+function Rain.squashOf(fx, i)
+	return pipGroup(fx, i, "squash", function(group)
+		group.lead = ease(group:CreateAnimation("Scale"), "OUT")
+		group.lead:SetOrder(1)
+		group.lead:SetScale(1.12, 0.86)
+		group.lead:SetDuration(0.1)
+		local back = ease(group:CreateAnimation("Scale"), "IN_OUT")
+		back:SetOrder(2)
+		back:SetScale(1 / 1.12, 1 / 0.86)
+		back:SetDuration(0.24)
+	end)
+end
+
+function Rain.rainGain(fx, prev, next)
+	local r = fx.rain
+	local hit = 0
+	for i = prev + 1, next do
+		local delay = (i - prev - 1) * RAIN_STAGGER
+		fire(r.drops[i], r.dropGroups[i], delay)
+		hit = delay + DROP_TIME
+		ignite(fx, i, hit)
+		restart(Rain.squashOf(fx, i), hit)
+		Rain.ripplesAt(fx, i, hit, fx.tier.ripples)
+	end
+	if next == MAX then
+		local at = hit + 0.25
+		for i = 1, MAX do
+			Rain.ripplesAt(fx, i, at, math_min(2, fx.tier.ripples))
+			flashPip(fx, i, at, 0.35, 0.3)
+		end
+		fire(r.wide, r.wideGroup, at + 0.05)
+		Rain.holdRain(fx)
+	end
+end
+
+function Rain.bubblesAt(fx, i, delay)
+	local count = fx.tier.bubbles
+	if count == 0 then return end
+	local r = fx.rain
+	if not r.bubbles then r.bubbles = {} end
+	local list = r.bubbles[i]
+	if not list then
+		list = {}
+		r.bubbles[i] = list
+	end
+	for k = #list + 1, count do
+		local side = k % 2 == 0 and 1 or -1
+		local bubble = fxTexture(fx, RING, "ADD", 5 + k, pipX(fx, i) + (k - 2) * 5, 0)
+		color(bubble, AQUA)
+		local group = oneShot(fx, bubble)
+		group.gate = alphaAnimation(group, 1, 0, 0, GATE)
+		ease(translateAnimation(group, 2, 2 * side, 17, 0.25), "OUT")
+		ease(alphaAnimation(group, 2, 0, 1, 0.1), "OUT")
+		translateAnimation(group, 3, -2 * side, 18, 0.25)
+		ease(alphaAnimation(group, 3, 1, 0, 0.25), "IN")
+		list[k] = { texture = bubble, group = group }
+	end
+	for k = 1, count do
+		fire(list[k].texture, list[k].group, delay + (k - 1) * 0.12)
+	end
+end
+
+function Rain.whirlpool(fx, next)
+	local r = fx.rain
+	local c = maxColor(fx)
+	for i = next + 1, MAX do
+		local group, slot = overlayGroup(fx, i, "whirl", c, function(g, s)
+			s.whirlA = ease(translateAnimation(g, 1, 0, 0, WHIRL_TIME / 2), "IN")
+			s.whirlB = translateAnimation(g, 2, 0, 0, WHIRL_TIME / 2)
+			ease(relativeScale(g, 1, 0.55, WHIRL_TIME / 2), "IN")
+			relativeScale(g, 2, 0.3 / 0.55, WHIRL_TIME / 2)
+			alphaAnimation(g, 1, 1, 0.7, WHIRL_TIME / 2)
+			alphaAnimation(g, 2, 0.7, 0, WHIRL_TIME / 2)
+		end)
+		local ox = (3 - i) * fx.step
+		local lift = math_abs(ox) * 0.25 * (i < 3 and 1 or -1)
+		slot.whirlA:SetOffset(ox * 0.5, lift)
+		slot.whirlB:SetOffset(ox * 0.5, -lift)
+		restart(group, 0)
+	end
+	if not r.swirl then
+		local swirl = fxTexture(fx, SWIRL, "ADD", fx.size * 2.2, 0, 0)
+		local group = oneShot(fx, swirl)
+		group.gate = alphaAnimation(group, 1, 0, 0, GATE)
+		rotateAnimation(group, 2, -540, 0.55)
+		ease(relativeScale(group, 2, 0.3, 0.55), "IN")
+		ease(alphaAnimation(group, 2, 0.9, 0, 0.55), "IN")
+		color(swirl, AQUA)
+		r.swirl, r.swirlGroup = swirl, group
+	end
+	fire(r.swirl, r.swirlGroup, 0)
+	if fx.tier.rings then bloom(fx, 3, AQUA, fx.size * 0.4, 3.6, 0.25, WHIRL_TIME) end
+end
+
+function Rain.sink(fx, next)
+	local c = maxColor(fx)
+	for i = next + 1, MAX do
+		local delay = (i - next - 1) * 0.04
+		local group = overlayGroup(fx, i, "sink", c, function(g)
+			g.gate = translateAnimation(g, 1, 0, 0, GATE)
+			ease(translateAnimation(g, 2, 0, -12, 0.5), "IN")
+			ease(alphaAnimation(g, 2, 1, 0, 0.5), "IN")
+		end)
+		restart(group, delay)
+		Rain.bubblesAt(fx, i, delay)
+	end
+end
+
+STYLES.rain = {
+	prepare = Rain.prepareRain,
+	settle = function(fx, cp)
+		if cp == MAX then Rain.holdRain(fx) end
+	end,
+	change = function(fx, prev, next)
+		if next > prev then
+			Rain.rainGain(fx, prev, next)
+		else
+			partialDrop(fx, prev, next)
+		end
+	end,
+	exit = function(fx, next, kind)
+		engineBegin(fx, next)
+		if kind == "spent" then
+			Rain.whirlpool(fx, next)
+			exitClock(fx, 0.62, next)
+		else
+			Rain.sink(fx, next)
+			exitClock(fx, 0.65, next)
+		end
+	end,
+}
+end
+end
 
 local function prepareStar(fx)
 	if fx.starTexture then return end
@@ -1540,7 +2294,6 @@ function Celebration:Create(frame, pips, spacing, colors)
 		colors = colors,
 		size = pips[1]:GetWidth(),
 		step = pips[1]:GetWidth() + spacing,
-		inset = 10,
 		style = "classic",
 		quality = "normal",
 		tier = TIERS.normal,
@@ -1552,6 +2305,8 @@ function Celebration:Create(frame, pips, spacing, colors)
 		persistent = {},
 		engine = {},
 		engineGroups = {},
+		fxRegions = {},
+		pipPaths = {},
 		exitMode = "style",
 		exiting = false,
 	}
@@ -1559,8 +2314,13 @@ function Celebration:Create(frame, pips, spacing, colors)
 	return fx
 end
 
-function Celebration:SetInset(fx, inset)
-	fx.inset = inset
+function Celebration:Relayout(fx, spacing)
+	if spacing then fx.spacing = spacing end
+	metrics(fx)
+end
+
+function Celebration:Restyle(fx)
+	wipe(fx.pipPaths)
 end
 
 function Celebration:Styles()
@@ -1609,7 +2369,6 @@ function Celebration:Reset(fx)
 		fx.persistent[i]:Hide()
 	end
 	restPips(fx)
-	restoreShake(fx)
 	fx.exiting = false
 end
 
@@ -1618,7 +2377,7 @@ function Celebration:Apply(fx, style, cp, quality)
 	quality = self:NormalizeQuality(quality)
 	fx.quality = quality
 	fx.tier = TIERS[quality]
-	if style == "lightning" and not fx.layer.CreateLine then
+	if (style == "lightning" or style == "strike") and not fx.layer.CreateLine then
 		style = "shockwave"
 	end
 	fx.style = style
@@ -1641,7 +2400,6 @@ end
 function Celebration:Change(fx, prev, next, kind)
 	local definition = STYLES[fx.style]
 	if not definition then return end
-	metrics(fx)
 	if fx.exiting then self:Reset(fx) end
 	if next < prev and prev == MAX and fx.style ~= "none" and fx.exitMode ~= "style" then
 		self:Reset(fx)

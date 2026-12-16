@@ -13,6 +13,34 @@ local GLOBAL_QUALITIES = {
 }
 local GLOBAL_LIFETIMES = {}
 for _, minutes in ipairs(SA_GlobalSight.LIFETIMES) do GLOBAL_LIFETIMES[#GLOBAL_LIFETIMES + 1] = { minutes, minutes .. " min" } end
+local COOLDOWNS = { 5, 10, 15, 30, 45, 60, 90, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600 }
+local TARGETING_COOLDOWNS = { 2, 3, 5, 8, 10, 15, 30, 45, 60, 90, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600 }
+
+local function cooldownOption(seconds)
+    if seconds % 60 == 0 then return { seconds, seconds / 60 .. " min" } end
+    return { seconds, seconds .. " s" }
+end
+
+local function cooldownOptions(key, steps)
+    local plain = {}
+    for index, seconds in ipairs(steps) do plain[index] = cooldownOption(seconds) end
+    return function(settings)
+        local saved = settings.p and settings.p[key]
+        if type(saved) ~= "number" then return plain end
+        local options, placed = {}, false
+        for _, option in ipairs(plain) do
+            if option[1] == saved then return plain end
+            if not placed and option[1] > saved then
+                options[#options + 1] = cooldownOption(saved)
+                placed = true
+            end
+            options[#options + 1] = option
+        end
+        if not placed then options[#options + 1] = cooldownOption(saved) end
+        return options
+    end
+end
+
 local PANEL_MODES = {
     { "strip", "Strip (hover to open)" }, { "full", "Always open" }, { "off", "Off" },
 }
@@ -161,7 +189,7 @@ function SoundAlerter:BuildProximityOptions()
         preview = ProximityPreview,
         tabs = {
             { key = "detection", label = "Detection", groups = { "Where it works", "Detection", "Identification", "Stealth" } },
-            { key = "alerts", label = "Alerts", groups = { "How it alerts", "Enemy awareness", "Quiet rules", "Watchlist" } },
+            { key = "alerts", label = "Alerts", groups = { "How it alerts", "Enemy awareness", "Quiet rules" } },
             { key = "toasts", label = "Toasts", groups = { "Toast look", "Toast position", "Clicks" } },
             { key = "sharing", label = "Sharing", groups = { "Party sharing", "Global sightings" } },
         },
@@ -172,7 +200,7 @@ function SoundAlerter:BuildProximityOptions()
             Page.Toggle("p.proximityChat", "Send chat messages", "Announce proximity detections in chat (useful for alerting teammates).", false, "How it alerts"),
             Page.Playable(Page.Toggle("t.enabled", "Show toast notifications", "Show visual pop-up toasts when enemies are detected nearby. The toast options below apply when this is on. Play shows a test toast with the current settings.", false, "How it alerts"), testToast),
             Page.Toggle("p.proximitySanctuary", "Sanctuary", "Enable proximity alerts in sanctuary zones (e.g. Moonglade) where PvP-flagged enemies can still attack you despite guards.", true, "Where it works"),
-            Page.Range("p.proximityCooldown", "Cooldown duration", "Time before the same player can trigger another proximity alert. Prevents spam while still alerting to threats.", 5, 120, 5, true, "Detection", " s"),
+            Page.Stepper(Page.Select("p.proximityCooldown", "Same enemy alerts again after", "How long the same player stays quiet after a proximity alert, up to 60 minutes. Other enemies still alert at once, and Hit List alerts keep their own timing. Starts over after a reload or login.", cooldownOptions("proximityCooldown", COOLDOWNS), true, "Detection")),
             Page.Select("p.proximityMaxBand", "Alert only within", "Only alert for enemies inside this band. Enemies are rechecked every second so they alert when they come in.", BANDS, true, "Detection"),
             Page.Toggle("p.proximityAlertRiders", "Alert for enemies on flight paths", "Off: enemies flying over on a gryphon or wyvern stay silent until they land, then alert as usual. On: they alert like anyone else. They are never counted in global sightings while they fly.", false, "Detection"),
             Page.Toggle("p.overrideNameplateRange", "Increase nameplate distance", "Overrides your client's nameplate render distance to extend proximity detection range. Affects all nameplates (allies, NPCs, everything), not just enemies.", true, "Detection"),
@@ -184,7 +212,7 @@ function SoundAlerter:BuildProximityOptions()
             Page.When("p.stealthKeepWatch", Page.Select("p.stealthWatchBand", "Keep watch within", "Only keep watch while the stealthed enemy is inside this band.", BANDS, false, "Stealth")),
             Page.When("p.stealthKeepWatch", Page.Range("p.stealthWatchGap", "Time between alerts", "Shortest time between repeat alerts for the same enemy.", 2, 30, 1, false, "Stealth", " s")),
             Page.Visible(SA_Messaging.Supported, Page.Toggle("p.shareAlertsSend", "Share alerts with your group", "Tell group members who run SoundAlerter when you spot a stealthed or watched enemy, or a new enemy nearby. Off by default.", false, "Party sharing")),
-            Page.Visible(SA_Messaging.Supported, Page.Playable(Page.Toggle("p.shareAlertsReceive", "Hear alerts from your group", "Alert you for enemies your group members report, with a soft two-note tone instead of the class voice so you can tell them from your own sightings. Watched players only alert when they are on your own watchlist. Your own alert switches, zones and quiet rules still apply, and the distance limit treats them like enemies your group targets. Off by default.", false, "Party sharing"), voicePlayer("sharedintel.mp3"))),
+            Page.Visible(SA_Messaging.Supported, Page.Playable(Page.Toggle("p.shareAlertsReceive", "Hear alerts from your group", "Alert you for enemies your group members report, with a soft two-note tone instead of the class voice so you can tell them from your own sightings. Watched players only alert when they are on your own Hit List. Your own alert switches, zones and quiet rules still apply, and the distance limit treats them like enemies your group targets. Off by default.", false, "Party sharing"), voicePlayer("sharedintel.mp3"))),
             Page.Visible(SA_Messaging.Supported, Page.Toggle("p.globalSightings", "Global sightings", "Share the enemy players you see in the open world with every SoundAlerter user of your faction on your realm, and collect theirs. Shares your spot, rounded to a tenth of a map square (within a few yards). Also shares which alert spells you saw and in which zone type, without counts, for the Global tab under Statistics. No sounds or toasts. On by default. Turn it off to stop sharing and collecting.", false, "Global sightings")),
             Page.When("p.globalSightings", Page.Select("p.globalQuality", "World map detail", "How much the world map overlay draws. Low redraws every 3 s, shows at most 50 enemies, fades in steps and hides markers while you zoom or pan. Normal redraws every second with up to 150 enemies. High shows every enemy, pulses fresh sightings and adds detail to tooltips and zone badges.", GLOBAL_QUALITIES, true, "Global sightings")),
             Page.When("p.globalSightings", Page.Select("p.globalLifetime", "Icon lifetime", "How long an enemy stays on your world map, minimap and in the Enemy Finder after the last report. Every new report starts the time again. Markers are full strength for the first 2 minutes, then fade until the time runs out. Only changes what you see, not what you share.", GLOBAL_LIFETIMES, false, "Global sightings")),
@@ -205,8 +233,9 @@ function SoundAlerter:BuildProximityOptions()
             Page.When("t.enabled", Page.Toggle("t.rainbowBorder", "Rainbow border animation", "Smooth, slow rainbow color transitions on the toast border.", true, "Toast look")),
             Page.When("t.enabled", Page.Range("t.positionX", "Horizontal position", "0 is the center of the screen, negative is left, positive is right.", -500, 500, 10, true, "Toast position")),
             Page.When("t.enabled", Page.Range("t.positionY", "Vertical position", "0 is the center, negative is down from the top, positive is up from the bottom.", -500, 500, 10, true, "Toast position")),
+            Page.Action("Open the Hit List", "Watched players and guilds, and the global wanted list your faction votes on, have their own page under Alerts.", function() SA_Actions.OpenPage("HitList") end, false, "Enemy awareness"),
             Page.Playable(Page.Toggle("p.enemyTargetsYou", "Enemy targets you", "Alert when a nearby enemy starts targeting you.", true, "Enemy awareness"), voicePlayer("targetingyou.mp3")),
-            Page.When("p.enemyTargetsYou", Page.Range("p.enemyTargetsYouCooldown", "Targeting alert cooldown", "Delay before the same enemy can alert again.", 2, 30, 1, true, "Enemy awareness", " s")),
+            Page.When("p.enemyTargetsYou", Page.Stepper(Page.Select("p.enemyTargetsYouCooldown", "Targeting alerts again after", "How long the same enemy stays quiet after a targeting alert, up to 60 minutes. Other enemies still alert at once.", cooldownOptions("enemyTargetsYouCooldown", TARGETING_COOLDOWNS), true, "Enemy awareness"))),
             Page.Playable(Page.Toggle("p.enemyCastingAtYou", "Enemy casts while targeting you", "Alert when an enemy targeting you starts a cast or uses an instant.", true, "Enemy awareness"), voicePlayer("castingonyou.mp3")),
             Page.Toggle("p.quietOnTaxi", "Silent on flight paths", "Stay silent while on a flight path.", true, "Quiet rules"),
             Page.Toggle("p.quietWhenDead", "Silent while dead", "Stay silent while dead.", true, "Quiet rules"),
@@ -216,9 +245,6 @@ function SoundAlerter:BuildProximityOptions()
             Page.Action("Cancel snooze", "End the snooze early.", function() SoundAlerter:Unsnooze() end, true, "Quiet rules"),
             Page.Toggle("p.scoreboardClassFallback", "Use battleground scoreboard for class", "In battlegrounds, read a hidden class from the scoreboard.", true, "Identification"),
             Page.Toggle("p.showTotemPlates", "Show totem nameplates", "Show totems as nameplates. Your game settings are restored when off.", true, "Identification"),
-            Page.Playable(Page.Toggle("p.watchlistEnabled", "Enable watchlist", "Alert when a specific enemy player or guild shows up nearby. Also: /sa watch [guild] name.", true, "Watchlist"), voicePlayer("watchlist.mp3")),
-            Page.When("p.watchlistEnabled", SA_WatchlistView.Row(false, Page, true, "Watchlist")),
-            Page.When("p.watchlistEnabled", SA_WatchlistView.Row(true, Page, true, "Watchlist")),
             Page.When("t.enabled", Page.Toggle("t.clickEnabled", "Enable click interaction", "Allow clicking toast notifications to interact with enemies (world PvP only). Enable this to unlock the click options.", true, "Clicks")),
             Page.When("t.clickEnabled", Page.Toggle("t.enableClickToTarget", "Left-click: target enemy", "Left-click on a toast to target the detected enemy player.", true, "Clicks")),
             Page.When("t.clickEnabled", Page.Toggle("t.enableFocusTarget", "Shift+click: set focus target", "Hold Shift and click a toast to target the enemy and set it as your focus (useful for tracking stealthers).", true, "Clicks")),

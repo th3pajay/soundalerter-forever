@@ -131,9 +131,10 @@ function Window:AcquireRow(index)
     name:SetPoint("LEFT", icon, "RIGHT", 8, 0)
     name:SetPoint("RIGHT", tag, "LEFT", -6, 0)
     row = { frame = frame, selected = selected, bar = bar, icon = icon, name = name, rank = rank, id = id, tag = tag }
-    frame:SetScript("OnClick", function()
-        if self.host.rowModifiedClick and row.spell and IsControlKeyDown() then
-            self.host.rowModifiedClick(row.spell)
+    if self.host.rowMenu then frame:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+    frame:SetScript("OnClick", function(_, button)
+        if button == "RightButton" then
+            if self.host.rowMenu and row.spell then self.host.rowMenu(row.spell, frame) end
             return
         end
         self:Select(row.index)
@@ -305,6 +306,16 @@ function Window:SetButtons(canInsert, canDescribe)
     set(self.fields.insert, canInsert)
     set(self.fields.insertDescription, canDescribe)
     set(self.fields.copy, canInsert)
+end
+
+function Window:SetAction(index, label, enabled)
+    local button = index == 1 and self.fields.insert or self.fields.insertDescription
+    if button.label:GetText() ~= label then
+        button.label:SetText(label)
+        button.frame:SetWidth(math.max(90, button.label:GetStringWidth() + 24))
+    end
+    button.frame:SetAlpha(enabled and 1 or 0.4)
+    button.frame:EnableMouse(enabled)
 end
 
 function Window:Toast(text, r, g, b)
@@ -872,14 +883,20 @@ function Window:BuildBody()
     fields.copy = Kit.MakeButton(detail, "Copy ID", function() self:CopyId() end)
     fields.copy.frame:SetWidth(copyWidth)
     fields.copy.frame:SetPoint("BOTTOMRIGHT", detail, "BOTTOMRIGHT", -12, 44)
-    fields.insert = Kit.MakeButton(detail, "Insert in chat", function() self:Insert(false) end)
+    local action = self.host.detailAction
+    local labels = self.host.detailLabels or {}
+    fields.insert = Kit.MakeButton(detail, labels[1] or "Insert in chat", function()
+        if action then action(self, 1) else self:Insert(false) end
+    end)
     fields.insert.frame:SetWidth(112)
     fields.insert.frame:SetPoint("BOTTOMLEFT", detail, "BOTTOMLEFT", 12, 12)
-    fields.insertDescription = Kit.MakeButton(detail, "With description", function() self:Insert(true) end)
+    fields.insertDescription = Kit.MakeButton(detail, labels[2] or "With description", function()
+        if action then action(self, 2) else self:Insert(true) end
+    end)
     fields.insertDescription.frame:SetWidth(120)
     fields.insertDescription.frame:SetPoint("BOTTOMRIGHT", detail, "BOTTOMRIGHT", -12, 12)
     if self.host.copyLabel then fields.copy.label:SetText(self.host.copyLabel) end
-    if not self.host.insert then
+    if not self.host.insert and not action then
         fields.insert.frame:Hide()
         fields.insertDescription.frame:Hide()
     end
