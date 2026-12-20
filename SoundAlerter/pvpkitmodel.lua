@@ -215,17 +215,6 @@ function Rules.Low(counts, threshold, out)
     return out, n
 end
 
-function Rules.NewlyQueued(known, statuses)
-    local fresh = false
-    for index = 1, #statuses do
-        local status = statuses[index]
-        if status == "queued" and known[index] ~= "queued" then fresh = true end
-        known[index] = status
-    end
-    for index = #statuses + 1, #known do known[index] = nil end
-    return fresh
-end
-
 function Rules.RestockLine(low, n, counts, nameOf)
     local parts = {}
     for i = 1, n do

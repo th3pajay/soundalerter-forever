@@ -77,6 +77,12 @@ local function Seen()
     return hunt and SoundAlerter.WatchSeen and SoundAlerter:WatchSeen(hunt.key) or nil
 end
 
+local function Keep()
+    local char = SoundAlerter.db1.char
+    if not char then return end
+    char.hunt = hunt and { name = hunt.name, class = hunt.class, mapID = lastPoint.mapID, x = lastPoint.x, y = lastPoint.y } or nil
+end
+
 local function Waypoint(seen, quiet, again)
     local map = C_Map
     local create = UiMapPoint and UiMapPoint.CreateFromCoordinates
@@ -92,6 +98,7 @@ local function Waypoint(seen, quiet, again)
     if not ok or set == false then return false end
     if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true) end
     lastPoint.mapID, lastPoint.x, lastPoint.y = seen.mapID, seen.x, seen.y
+    Keep()
     if not quiet then Say("Hunt: waypoint moved to " .. hunt.name .. "'s last spot in " .. (Zone(seen.mapID) or "their zone") .. ".") end
     return true
 end
@@ -141,7 +148,7 @@ local function FillStrip()
     if not hunt then
         strip.name:SetText("Hunt strip")
         K.Tint(strip.name, K.COLOR.text)
-        strip.where:SetText("Drag to move, then lock the bars.")
+        strip.where:SetText("Drag to move, then click Lock all displays.")
         strip.bar:SetVertexColor(WANTED[1], WANTED[2], WANTED[3], 1)
         return
     end
@@ -239,7 +246,6 @@ local function Tick()
 end
 
 local function HuntChanged()
-    HitList.huntChanges = HitList.huntChanges + 1
     if SoundAlerter.RefreshGlobalMarks then SoundAlerter:RefreshGlobalMarks() end
     if SoundAlerter.RefreshWatched then SoundAlerter:RefreshWatched(true) end
 end
@@ -247,7 +253,7 @@ end
 function HitList:IsHunting(name)
     if not hunt then return false end
     if name == nil then return true end
-    return SA_Watchlist.Normalize(name, false) == hunt.key
+    return SA_Watchlist.Covers(hunt.key, SA_Watchlist.Normalize(name, false))
 end
 
 function HitList:Hunting()
@@ -261,6 +267,7 @@ function HitList:StopHunt(quiet)
     if huntTicker then huntTicker:Cancel() end
     huntTicker = nil
     ClearWaypoint()
+    Keep()
     SyncStrip()
     HuntChanged()
     if not quiet then Say("Stopped hunting " .. name .. ".") end
@@ -279,7 +286,7 @@ function HitList:Hunt(name, class)
         return nil
     end
     if self:IsHunting(display) then return self:StopHunt() end
-    if not self:Has(display) then
+    if not SA_HitMatch.Of(nil, display) then
         SoundAlerter:ToggleWatchName(display, Model.CLASSES[class] and { class = class } or nil)
     end
     local entry = self:Global(display)
@@ -287,6 +294,7 @@ function HitList:Hunt(name, class)
     local seen = Seen()
     if seen and Model.CLASSES[seen.class] then hunt.class = seen.class end
     ClearWaypoint()
+    Keep()
     if not huntTicker then huntTicker = C_Timer.NewTicker(HitList.HUNT_TICK, Tick) end
     SyncStrip()
     HuntChanged()
@@ -296,8 +304,26 @@ function HitList:Hunt(name, class)
     return "hunting"
 end
 
+local resumed = false
+
+local function Resume(on)
+    resumed = true
+    local char = SoundAlerter.db1.char
+    local saved = on and char and char.hunt
+    local display = type(saved) == "table" and type(saved.name) == "string" and Model.Display("p", saved.name)
+    if display and Model.Valid("p", display) then
+        hunt = { name = display, key = SA_Watchlist.Normalize(display, false), class = Model.CLASSES[saved.class] and saved.class or nil }
+        lastPoint.mapID, lastPoint.x, lastPoint.y = saved.mapID, saved.x, saved.y
+        if not (lastPoint.mapID and lastPoint.x and lastPoint.y and C_Map and OwnWaypoint()) then
+            lastPoint.mapID, lastPoint.x, lastPoint.y = nil, nil, nil
+        end
+        huntTicker = C_Timer.NewTicker(HitList.HUNT_TICK, Tick)
+    end
+    Keep()
+end
+
 function HitList:OnTrail(key)
-    if not hunt or key ~= hunt.key then return end
+    if not hunt or not SA_Watchlist.Covers(hunt.key, key) then return end
     FillStrip()
     if Guided() then Waypoint(Seen(), false) end
 end
@@ -313,16 +339,11 @@ local function UnitTargetsMe(unit)
     return ok and Plain(same) == true
 end
 
-local function EnemyPlayer(unit)
-    return UnitExists(unit) and Plain(UnitIsPlayer(unit)) == true and Plain(UnitIsEnemy("player", unit)) == true
-end
-
 local function Candidate(unit)
-    if not EnemyPlayer(unit) then return nil end
-    local name = SA_COMPAT.SafeUnitName(unit)
-    if not name then return nil end
-    local _, class = UnitClass(unit)
-    return name, Plain(class)
+    if not SA_EnemyUnit.IsEnemyPlayer(unit) then return nil end
+    local who = SA_EnemyUnit.Read(unit)
+    if not who.full then return nil end
+    return who.full, who.class
 end
 
 function HitList.Likely()
@@ -362,34 +383,47 @@ local function PlayerSource(event)
     return type(flags) == "number" and bit and bit.band(flags, PLAYER_FLAG) ~= 0 or false, nil
 end
 
+local function FullKiller(name, guid, likely)
+    local display = Model.Display("p", name)
+    if not display or Model.Main(display) then return display end
+    local key = display:lower()
+    local sights = guid and SoundAlerter.GlobalSightStore and SoundAlerter:GlobalSightStore()
+    local record = sights and sights.records[guid]
+    for _, full in ipairs({ record and record.name or display, likely or display }) do
+        if full ~= display and Model.Main(full:lower()) == key then return full end
+    end
+    return display
+end
+
+HitList.FullKiller = FullKiller
+
 function HitList.FromRecap(events)
     if type(events) ~= "table" then return nil end
-    local name, class, newest
-    local own = Plain(UnitName("player"))
+    local name, class, newest, from
+    local own, ownFull = Plain((UnitName("player"))), SA_EnemyUnit.Name("player")
     for index = 1, #events do
         local event = events[index]
         if type(event) == "table" then
             local source, at = Plain(event.sourceName), Plain(event.timestamp) or 0
-            if type(source) == "string" and source ~= "" and source ~= own and type(at) == "number" and (not newest or at > newest) then
+            if type(source) == "string" and source ~= "" and source ~= own and Model.Display("p", source) ~= ownFull and type(at) == "number" and (not newest or at > newest) then
                 local player, guid = PlayerSource(event)
-                if player then name, class, newest = source, guid and GuidClass(guid) or nil, at end
+                if player then name, class, newest, from = source, guid and GuidClass(guid) or nil, at, guid end
             end
         end
     end
-    return name, class
+    return name, class, from
 end
 
 local function Recap()
     local recap = C_DeathRecap
     if not (recap and recap.GetRecapEvents) then return nil end
-    local ok, name, class = pcall(function() return HitList.FromRecap(Plain(recap.GetRecapEvents())) end)
+    local ok, name, class, guid = pcall(function() return HitList.FromRecap(Plain(recap.GetRecapEvents())) end)
     if not ok then return nil end
-    return name, class
+    return name, class, guid
 end
 
 local function InInstance()
-    if not IsInInstance then return false end
-    return Plain((IsInInstance())) == true
+    return SA_ZoneKind.InInstance() == true
 end
 
 HitList.InInstance = InInstance
@@ -506,8 +540,8 @@ function HitList:Died(name, class, likely)
     local killer, today, week = Model.AddDeath(data, name, class, day, time(), mapID, x, y, likely)
     if not killer then return nil end
     self:Touch()
-    local listed = self:Has(killer.name)
-    if listed and mapID then self:Spotted(SA_Watchlist.Normalize(killer.name, false), killer.name, killer.class, mapID, x, y, time()) end
+    local listed = SA_HitMatch.Of(nil, killer.name)
+    if listed and mapID then SoundAlerter:NoteSpot(killer.name, killer.class, mapID, x, y, time()) end
     if listed then
         Say(string.format("%s %s killed you%s%s.", listed == "global" and "|cffFFB03BWanted|r" or "|cffFF7D0AHit List:|r", killer.name, likely and " (likely)" or "", today > 1 and (" (" .. Ordinal(today) .. " today)") or ""))
     end
@@ -525,9 +559,9 @@ local function OnEvent(_, event)
         local likelyName, likelyClass = HitList.Likely()
         C_Timer.After(HitList.DEATH_DELAY, function()
             if InInstance() then return end
-            local name, class = Recap()
+            local name, class, guid = Recap()
             if name then
-                HitList:Died(name, class, false)
+                HitList:Died(FullKiller(name, guid, likelyName), class, false)
             elseif likelyName then
                 HitList:Died(likelyName, likelyClass, true)
             end
@@ -553,13 +587,8 @@ function HitList:DeathsBy(name)
 end
 
 function HitList:HuntUnit()
-    if UnitExists("target") and Plain(UnitIsPlayer("target")) == true and Plain(UnitIsEnemy("player", "target")) == true then
-        local name = SA_COMPAT.SafeUnitName("target")
-        if name then
-            local _, class = UnitClass("target")
-            return self:Hunt(name, Plain(class))
-        end
-    end
+    local name, class = Candidate("target")
+    if name then return self:Hunt(name, class) end
     if hunt then return self:StopHunt() end
     for _, entry in ipairs(self:Ranked()) do
         if entry.kind == "p" and (entry.score or 0) > 0 then return self:Hunt(entry.name, entry.class) end
@@ -597,6 +626,7 @@ function HitList:ApplyHunt(changedKey)
         HideCard()
         if hunt then self:StopHunt(true) end
     end
+    if changedKey == nil and not resumed then Resume(on) end
     if changedKey == "hitListWaypoint" and hunt then
         if Guided() then Waypoint(Seen(), true) else ClearWaypoint() end
     end

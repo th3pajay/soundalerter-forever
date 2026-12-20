@@ -4,7 +4,7 @@ SA_PartyShare = {}
 local VERSION = "1"
 local KINDS = { S = true, P = true, W = true }
 local MAX_LENGTH = 240
-local MAX_NAME = 32
+local MAX_NAME = 80
 
 SA_PartyShare.PREFIX = "SoundAlerter"
 
@@ -80,7 +80,7 @@ local function RecordParty(direction, sender)
 end
 
 local function GroupChannel()
-    local inInstance = IsInInstance()
+    local inInstance = SA_ZoneKind.InInstance()
     for _, name in ipairs(SEND_CHANNELS) do
         local channel = SoundAlerter.ResolveChatChannel(name, inInstance)
         if channel then return channel end

@@ -15,17 +15,13 @@ local function view()
     if not current then return nil end
     local active = tracking()
     local volume = GetCVar and tonumber(GetCVar("Sound_MasterVolume")) or nil
-    return { enabled = current.all, p = current, m = active and active:GetSettings(), sound = { master = volume } }
+    return { p = current, m = active and active:GetSettings(), sound = { master = volume } }
 end
 
 local function write(key, value)
     local current = profile()
     if not current then return end
     local core = SoundAlerter.Core
-    if key == "enabled" then
-        core:SetSetting("all", value)
-        return
-    end
     local scope, name = key:match("^(%a+)%.(.+)$")
     if scope == "p" and name == "exportbox" then
         current.exportbox = value
@@ -76,6 +72,7 @@ local function summary(settings)
     local Page = SoundAlerter.Page
     local volume = settings.sound.master
     local text = Page.Summary(settings,
+        settings.p.all and "alerts in every zone" or "alerts in the zones you picked",
         volume and ("volume " .. math.floor(volume * 100 + 0.5) .. "%") or nil,
         settings.m and ("minimap tracking " .. (settings.m.enabled and "on" or "off")) or nil)
     if SoundAlerter.BlizzardAudioAlertsEnabled and SoundAlerter:BlizzardAudioAlertsEnabled() then
@@ -94,7 +91,8 @@ function SoundAlerter:BuildGeneralOptions()
     local spec = Page.Spec({
         title = "General",
         icon = "Interface\\Icons\\INV_Misc_Gear_01",
-        blurb = "Turn the addon on, set the volume and the minimap tracking. Zones are set on the Quick Start page.",
+        blurb = "Where alerts play, the volume and the minimap tracking.",
+        master = false,
         get = view,
         set = write,
         defaults = function()
@@ -102,6 +100,7 @@ function SoundAlerter:BuildGeneralOptions()
         end,
         summary = summary,
         rows = {
+            Page.Toggle("p.all", "Alert in every zone", "Overrides the zones picked on the Quick Start page. Off: alerts play only in those zones.", false, "Zones"),
             Page.Range("sound.master", "Master volume", "Sets the game's master volume so sound alerts can be louder or softer.", 0, 1, 0.1, false, "Volume"),
             Page.Action("Addon sounds only", "Sets the other game sounds to minimum so you only hear the addon.", addonSoundsOnly, false, "Volume"),
             Page.Action("Reset volume options", "Resets the game's sound volumes to full.", resetVolume, false, "Volume"),
@@ -109,7 +108,7 @@ function SoundAlerter:BuildGeneralOptions()
             Page.When("m.enabled", Page.Toggle("m.target", "Track target", "", true, "Minimap tracking")),
             Page.When("m.enabled", Page.Toggle("m.focus", "Track focus", "", true, "Minimap tracking")),
             Page.Visible(SA_Secret.Supported, Page.Toggle("p.hiddenSpells", "Show hidden enemy spells", "Draws the real name and icon of casts the client hides, in the cast feed, toasts and aura display. /sa secrets shows the state.", false, "Hidden spells")),
-            Page.Toggle("p.welcomeLine", "Show the login line", "One chat line at login with the version and /sa. After an update you still get the what's-new line, even with this off.", false, "Updates"),
+            Page.Toggle("p.welcomeLine", "Show the login line", "One chat line at login with the version and /sa. After an update you still get a short summary once, even with this off.", false, "Updates"),
             Page.Toggle("p.updateNotice", "Tell me when a newer version is out", "Prints one chat line when another SoundAlerter user's copy proves a newer release exists. Your copy also shares that it knows of a release with your guild, group and, if Global sightings is on, its channel. Turning this off stops both.", false, "Updates"),
             Page.Toggle("p.flatWindow", "Dark flat options window", "Restyle the options window in the same dark flat look as the pages. Turning it off fully applies after /reload.", true, "Window"),
             Page.Toggle("p.menuAnimations", "Animate the options window", "Page slide-in, hover tint, switch glide, change flash, press feedback and the Hall of Fame grove. Off shows everything instantly.", true, "Window"),

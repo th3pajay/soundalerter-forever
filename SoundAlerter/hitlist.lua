@@ -19,9 +19,9 @@ HitList.RECEIVE = 10
 HitList.SENDER_LIMIT = 12
 HitList.SENDER_SPAN = 60
 HitList.NOTIFY_GAP = 1
+HitList.NAMESAKES = 5
 HitList.MODES = { off = true, view = true, vote = true }
 HitList.REPORT_SPACING = 300
-HitList.huntChanges = 0
 
 local SETTINGS = { "watchlistEnabled", "watchNamesText", "watchGuildsText", "hitListGlobal", "hitListGlobalAlerts", "hitListMigrated", "hitListRevenge", "hitListKillReports", "hitListLocked", "hitListStripPositionX", "hitListStripPositionY", "hitListShareTakedowns", "hitListWantedRange", "hitListNews", "hitListWaypoint", "hitListTooltips", "hitListMapIcons" }
 
@@ -30,11 +30,13 @@ local active, ticker = false, nil
 local store
 local ranked, names, guilds = {}, {}, {}
 local topPlayer
+local others = false
 local builtVersion, version, setsVersion, shownSets = -1, 0, 0, -1
 local nextAnnounce = 0
 local senderKeys, senderKeyCount = {}, 0
+local earlyKeys = {}
 local decoded = {}
-local queue = { parts = {}, at = 1, takes = {}, claims = {}, waiting = false }
+local queue = { parts = {}, at = 1, again = {}, claims = {}, waiting = false }
 local notifyPending = false
 local counters = { merged = 0, rejected = 0, sent = 0, kills = 0, claims = 0 }
 local localData
@@ -93,6 +95,7 @@ function HitList:Local()
     localData = Model.CheckLocal(root[key])
     root[key] = localData
     Model.StampRealm(localData, guid)
+    Model.AdoptHunter(localData, SA_EnemyUnit.Name("player"), true)
     return localData
 end
 
@@ -118,11 +121,6 @@ function HitList:Trail(key, mapID, x, y, at)
     return true
 end
 
-function HitList:Spotted(key, name, class, mapID, x, y, at, spotter)
-    if SoundAlerter.NoteSpot then SoundAlerter:NoteSpot(name, class, mapID, x, y, at, spotter) end
-    if x and y then self:Trail(key, mapID, x, y, at) end
-end
-
 function HitList:Points(name, since, out)
     local data = self:Local()
     local key = SA_Watchlist.Normalize(name, false)
@@ -130,7 +128,7 @@ function HitList:Points(name, since, out)
         for index = #out, 1, -1 do out[index] = nil end
         return 0
     end
-    return Model.Points(data, key, since, out)
+    return Model.Points(data, SoundAlerter:WatchSeenKey(key), since, out)
 end
 
 local function OwnKey()
@@ -141,18 +139,34 @@ local function Char()
     return Plain(UnitGUID and UnitGUID("player"))
 end
 
+local function NameHash(name)
+    return string.sub(SA_UpdateCheck.Sha256("SAW1" .. name:lower()), 1, 12)
+end
+
 local function VoterKey(sender)
     local key = senderKeys[sender]
     if key then return key end
-    local main = Messaging.MainName(sender) or sender
-    if type(main) ~= "string" or main == "" then return nil end
-    key = string.sub(SA_UpdateCheck.Sha256("SAW1" .. main:lower()), 1, 12)
+    local full = Messaging.FullName(sender) or sender
+    if type(full) ~= "string" or full == "" then return nil end
+    key = NameHash(full)
     if senderKeyCount >= 2000 then
-        senderKeys, senderKeyCount = {}, 0
+        senderKeys, senderKeyCount, earlyKeys = {}, 0, {}
     end
     senderKeys[sender] = key
     senderKeyCount = senderKeyCount + 1
     return key
+end
+
+local function FullVoter(sender, voter, entry)
+    if not entry or entry.votes[voter] ~= nil then return end
+    local main = Messaging.MainName(sender)
+    if not main or main == Messaging.FullName(sender) then return end
+    local early = earlyKeys[sender]
+    if not early then
+        early = NameHash(main)
+        earlyKeys[sender] = early
+    end
+    Model.Rekey(entry, early, voter)
 end
 
 local function SameKeys(old, new)
@@ -166,13 +180,14 @@ local function Rebuild()
         if builtVersion ~= -1 then
             builtVersion = -1
             for index = #ranked, 1, -1 do ranked[index] = nil end
-            names, guilds, topPlayer = {}, {}, nil
+            names, guilds, topPlayer, others = {}, {}, nil, false
             version, setsVersion = version + 1, setsVersion + 1
         end
         return
     end
     if builtVersion == store.version then return end
     builtVersion = store.version
+    others = Model.Others(store)
     Model.Ranked(store, ranked)
     local newNames, newGuilds = {}, {}
     topPlayer = nil
@@ -238,16 +253,16 @@ function HitList:WantedMode()
 end
 
 function HitList:GlobalSets()
-    if not active then return EMPTY, EMPTY, 0, 0 end
+    if not active then return EMPTY, EMPTY, 0, 0, nil end
     Rebuild()
-    return names, guilds, setsVersion, version
+    return names, guilds, setsVersion, version, topPlayer
 end
 
 function HitList:Global(name)
     if not active or type(name) ~= "string" then return nil end
     Rebuild()
-    local main = Model.Display("p", name)
-    return main and names[main:lower()] or nil
+    local key = SA_Watchlist.NameKey(name)
+    return key and SA_Watchlist.Find(names, key) or nil
 end
 
 function HitList:Wanted(name, guild)
@@ -264,31 +279,10 @@ function HitList:HasMarks()
     return next(names) ~= nil or next(guilds) ~= nil
 end
 
-function HitList:MarkOf(name, watched)
-    if type(name) ~= "string" then return false end
-    local entry = self:Global(name)
-    local rank = entry and entry.rank or nil
-    if self.IsHunting and self:IsHunting(name) then return "hunted", rank end
-    if entry then return entry == topPlayer and "first" or "wanted", rank end
-    return watched == "global" and "wanted" or false
-end
-
-function HitList:StampMark(record)
-    if active then Rebuild() end
-    local watched = SoundAlerter:StampWatched(record)
-    local stamp = version + self.huntChanges
-    if record.markVer ~= stamp or record.markName ~= record.name or record.markWatched ~= watched then
-        record.markVer, record.markName, record.markWatched = stamp, record.name, watched
-        record.mark, record.rank = self:MarkOf(record.name, watched)
-    end
-    return record.mark
-end
-
-function HitList:Has(name)
-    if type(name) ~= "string" then return nil end
-    if SoundAlerter:IsWatchedName(name) then return "personal" end
-    if self:Global(name) then return "global" end
-    return nil
+function HitList:OnlyMine()
+    if not active then return false end
+    Rebuild()
+    return not others
 end
 
 function HitList:Ranked()
@@ -316,12 +310,22 @@ function HitList:Left()
 end
 
 local function ClearQueue()
-    queue.parts, queue.at, queue.takes, queue.claims = {}, 1, {}, {}
+    queue.parts, queue.at, queue.again, queue.claims = {}, 1, {}, {}
     if HitList.ClearHistory then HitList:ClearHistory() end
 end
 
+local function NextTake()
+    if not store then return nil end
+    return Model.NextTake(store.mine, Char())
+end
+
+local function NextAgain()
+    if not store then return nil end
+    return Model.NextAgain(store.mine, Char(), queue.again)
+end
+
 local function Queued()
-    return queue.claims[1] ~= nil or next(queue.takes) ~= nil or queue.parts[queue.at] ~= nil or (HitList.HistoryWaiting ~= nil and HitList:HistoryWaiting())
+    return queue.claims[1] ~= nil or queue.parts[queue.at] ~= nil or NextTake() ~= nil or NextAgain() ~= nil or (HitList.HistoryWaiting ~= nil and HitList:HistoryWaiting())
 end
 
 local function NextClaim()
@@ -347,13 +351,14 @@ function SendPart()
     queue.waiting = false
     if not active or HitList:Mode() ~= "vote" then return ClearQueue() end
     local waiting = NextClaim()
-    local id, text
+    local id, take, text
     local history = false
     if waiting then
         text = waiting.text
     else
-        id, text = next(queue.takes)
-        text = text or queue.parts[queue.at]
+        id, take = NextTake()
+        if not id and not queue.parts[queue.at] then id, take = NextAgain() end
+        text = id and Model.EncodeTake(id, take) or queue.parts[queue.at]
     end
     if not text and HitList.HistoryPart then
         if InCombatLockdown() then return Later(HitList.PART_RETRY) end
@@ -366,8 +371,7 @@ function SendPart()
     if waiting then
         table.remove(queue.claims, 1)
     elseif id then
-        queue.takes[id] = nil
-        Model.Paid(store.mine, Char(), id)
+        Model.TakeSent(store.mine, Char(), id, queue.again)
     elseif history then
         HitList:HistorySent()
     else
@@ -376,12 +380,11 @@ function SendPart()
     Later(HitList.PART_GAP)
 end
 
-local function Requeue(id, text, sent, take)
-    queue.takes[id] = take and not sent and text or nil
+local function Requeue(text)
     if queue.parts[queue.at] then
         Model.EncodeAll(store.mine, queue.parts, Char())
         queue.at = 1
-    elseif not sent and not take then
+    elseif text then
         queue.parts, queue.at = { text }, 1
     end
     Later(HitList.PART_RETRY)
@@ -391,12 +394,12 @@ local function Announce()
     if not store or InCombatLockdown() or not Messaging.RealmReady() or queue.waiting then return false end
     local day, own, char = Today(), OwnKey(), Char()
     Model.Renew(store.mine, char, day)
-    for id in pairs(Model.Owed(store.mine, char) or EMPTY) do queue.takes[id] = "W1|U|" .. id end
+    Model.TakesAgain(store.mine, char, queue.again)
     for _, vote in pairs(store.mine.votes) do
         if not char or vote.by == char then Model.Apply(store, own, vote.k, vote.n, vote.c, vote.s, day) end
     end
     local parts = {}
-    if Model.EncodeAll(store.mine, parts, char) == 0 and next(queue.takes) == nil then return true end
+    if Model.EncodeAll(store.mine, parts, char) == 0 and not NextTake() and not NextAgain() then return true end
     queue.parts, queue.at = parts, 1
     SendPart()
     return true
@@ -426,12 +429,12 @@ local function OnKill(text, sender)
     end
     if HitList.db and HitList.db.hitListKillReports == false then return true end
     local voter = VoterKey(sender)
-    local id = voter and Model.Id("p", kill.name)
-    local entry = id and store.entries[id]
+    local entry = voter and Model.Entry(store, "p", kill.name)
     if not entry or (entry.score or 0) <= 0 then return true end
+    local id = entry.id
     if not Model.ReportFresh(reportSeen, voter, id, GetTime()) then return true end
-    Model.AddReport(store, "p", kill.name, Today(), time(), kill.mapID, kill.x, kill.y)
-    HitList:Spotted(SA_Watchlist.Normalize(kill.name, false), entry.name, kill.class or entry.class, kill.mapID, kill.x, kill.y, time(), Messaging.MainName(sender))
+    Model.AddReport(store, "p", entry.name, Today(), time(), kill.mapID, kill.x, kill.y)
+    SoundAlerter:NoteSpot(kill.name, kill.class or entry.class, kill.mapID, kill.x, kill.y, time(), Messaging.FullName(sender))
     counters.kills = counters.kills + 1
     intel = intel + 1
     local now = GetTime()
@@ -440,7 +443,7 @@ local function OnKill(text, sender)
         reportSaid[id] = now
         Rebuild()
         local zone = Zone(kill.mapID)
-        Say(string.format("|cffFFB03BWanted #%d:|r %s killed a player of your faction%s.", entry.rank or 0, entry.name, zone and (" in " .. zone) or ""))
+        Say(string.format("|cffFFB03BWanted #%d:|r %s killed a player of your faction%s.", entry.rank or 0, kill.name, zone and (" in " .. zone) or ""))
     end
     return true
 end
@@ -461,9 +464,9 @@ end
 
 local function OnMessage(text, sender)
     if not store then return true end
-    local head = string.sub(text or "", 1, 5)
-    if head == "W1|K|" then return OnKill(text, sender) end
-    if head == "W1|T|" then
+    local letter = Model.Letter(text)
+    if letter == "K" then return OnKill(text, sender) end
+    if letter == "T" then
         local result = HitList.OnClaim and HitList:OnClaim(text, sender)
         if result == "rejected" then
             counters.rejected = counters.rejected + 1
@@ -472,16 +475,15 @@ local function OnMessage(text, sender)
         if result == "added" then counters.claims = counters.claims + 1 end
         return true
     end
-    if head == "W1|H|" or head == "W1|Q|" then
+    if letter == "H" or letter == "Q" then
         if not HitList.OnHistory then return true end
         local result
-        if head == "W1|H|" then result = HitList:OnHistory(text, VoterKey(sender)) else result = HitList:OnAsk(text, VoterKey(sender)) end
+        if letter == "H" then result = HitList:OnHistory(text, VoterKey(sender)) else result = HitList:OnAsk(text, VoterKey(sender)) end
         if result ~= "rejected" then return true end
         counters.rejected = counters.rejected + 1
         return false
     end
-    local wire, letter = string.match(text or "", "^W(%d+)|(%u)|")
-    if wire and (wire ~= "1" or not VOTES[letter]) then return true end
+    if not VOTES[letter] and string.find(text or "", "^W%d+|%u|") then return true end
     local kind, count = Model.Decode(text, decoded)
     if not kind then
         counters.rejected = counters.rejected + 1
@@ -494,6 +496,8 @@ local function OnMessage(text, sender)
     for index = 1, count do
         local item = decoded[index]
         local sign = item.sign
+        local id = Model.Id(item.kind, item.name)
+        FullVoter(sender, voter, id and store.entries[id])
         if Model.Admit(store, voter, item.kind, item.name, sign) then
             local _, changed = Model.Apply(store, voter, item.kind, item.name, item.class, sign, day)
             if changed then merged = true end
@@ -567,6 +571,7 @@ end
 function HitList:Apply(changedKey)
     if changedKey == nil then self:Migrate(self.db) end
     if changedKey == nil or changedKey == "watchlistEnabled" or changedKey == "hitListGlobal" then self:Sync() end
+    if changedKey == "hitListGlobal" and self:Mode() == "vote" then self:SendSoon() end
     if self.ApplyHunt then self:ApplyHunt(changedKey) end
     if SoundAlerter.UpdateGlobalMap and (changedKey == nil or changedKey == "watchlistEnabled" or changedKey == "hitListMapIcons") then SoundAlerter:UpdateGlobalMap() end
     if self.ApplyTakedowns then self:ApplyTakedowns(changedKey) end
@@ -608,13 +613,15 @@ function HitList:Vote(kind, name, class, sign)
     elseif result == "none" then
         Say("You have no vote on " .. display .. ".")
     elseif result == "removed" then
-        local text = Model.EncodeTake(kind, display)
-        Requeue((Model.Id(kind, display)), text, Send(text), true)
+        local char, id = Char(), Model.Id(kind, display)
+        local owed = Model.Owed(store.mine, char)
+        if owed and owed[id] and Send(Model.EncodeTake(id, owed[id])) then Model.TakeSent(store.mine, char, id, queue.again) end
+        Requeue()
         Say("Vote on " .. display .. " taken back.")
     elseif result == "added" or result == "switched" then
         local id = Model.Id(kind, display)
         local text = Model.EncodeOne(store.mine.votes[id])
-        Requeue(id, text, Send(text), false)
+        Requeue(not Send(text) and text or nil)
         local up, down = Model.Left(store, day)
         Say(string.format("%s %s on the global Hit List (%d up and %d down left today).", sign > 0 and "Upvoted" or "Downvoted", display, up, down))
     else
@@ -666,10 +673,19 @@ function HitList:AddMenu(root, name, class, record, kind, guid)
     local entry = self:Entry(kind, name)
     local mine = self:MyVote(kind, name)
     local note = self:VoteNote()
+    local broad = kind == "p" and SA_HitMatch.Broad(name)
     root:CreateTitle(note and ("Hit List: " .. note) or "Hit List")
     root:CreateButton(Personal(kind, name) and "Remove from my Hit List" or "Add to my Hit List", function()
         HitList:TogglePersonal(kind, name, record, guid)
     end)
+    if broad then
+        root:CreateButton("Keep only " .. name .. " on my Hit List", function() SoundAlerter:NarrowWatchName(name) end)
+    elseif kind == "p" and Personal(kind, name) then
+        for _, seen in ipairs(SoundAlerter:Namesakes(name, HitList.NAMESAKES)) do
+            local full = seen.name
+            root:CreateButton("Keep only " .. full .. " on my Hit List", function() SoundAlerter:NarrowWatchName(full) end)
+        end
+    end
     local upLabel = mine > 0 and "Remove my upvote" or (entry and ("Upvote on the global list" .. (entry.rank and (" (#" .. entry.rank .. ")") or ""))) or "Add / Upvote on the global list"
     local up = root:CreateButton(upLabel, function()
         HitList:Toggle(kind, name, class, 1)
@@ -703,6 +719,7 @@ function HitList:OpenMenu(owner, title, name, class, record, kind, guid)
     return HitList.Raise(MenuUtil.CreateContextMenu(owner, function(_, root)
         root:CreateTitle(title or name)
         HitList:AddMenu(root, name, class, record, kind, guid)
+        if kind ~= "g" then SoundAlerter:AddSightingActions(root, name, guid) end
     end))
 end
 
@@ -712,15 +729,15 @@ end
 
 function HitList:ToggleUnit()
     for _, unit in ipairs(POINTED) do
-        if UnitExists(unit) and Plain(UnitIsPlayer(unit)) then
-            local name = SA_COMPAT.SafeUnitName(unit)
+        if SA_EnemyUnit.IsEnemyPlayer(unit) then
+            local name = SA_EnemyUnit.Read(unit).full
             if name then
                 local guid = Plain(UnitGUID(unit))
                 return SoundAlerter:ToggleWatchName(name, unit, guid)
             end
         end
     end
-    Say("Target or point at a player to add them to your Hit List.")
+    Say("Target or point at an enemy player to add them to your Hit List.")
     return nil
 end
 
@@ -739,7 +756,7 @@ function HitList:Command(rest)
         end
         local kind, value = "p", target
         local guild = target:match("^[Gg][Uu][Ii][Ll][Dd]%s+(.+)$")
-        if guild then kind, value = "g", guild end
+        if guild then kind, value = "g", guild elseif store then value = Model.Resolve(store, target) end
         self:Vote(kind, value, nil, verb == "up" and 1 or verb == "down" and -1 or 0)
         return
     end

@@ -205,17 +205,6 @@ function Model.DurabilityCrossing(state, percent, threshold)
     return false
 end
 
-function Model.NewConfirmations(known, statuses)
-    local fresh = 0
-    for index = 1, #statuses do
-        local status = statuses[index]
-        if status == "confirm" and known[index] ~= "confirm" then fresh = fresh + 1 end
-        known[index] = status
-    end
-    for index = #statuses + 1, #known do known[index] = nil end
-    return fresh
-end
-
 function Model.BreathDelay(value, scale, paused, threshold)
     if type(value) ~= "number" or type(scale) ~= "number" or type(threshold) ~= "number" then return nil end
     if scale >= 0 or (paused and paused ~= 0) then return nil end

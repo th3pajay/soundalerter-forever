@@ -254,12 +254,16 @@ function Group:Remove(anchor)
 	showPlate(anchor, false)
 end
 
+local unlockedGroups = 0
+
 function Group:SetLocked(locked, shown)
 	local unlocked = not locked and shown ~= false
 	if self.unlocked == unlocked then return end
 	self.unlocked = unlocked
 	local list = self.list
 	for index = 1, #list do showPlate(list[index], unlocked) end
+	unlockedGroups = unlockedGroups + (unlocked and 1 or -1)
+	if SoundAlerter.Actions then SoundAlerter.Actions.ShowLockButton(unlockedGroups > 0) end
 end
 
 function Group:SetSnap(gap)

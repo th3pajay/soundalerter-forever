@@ -177,11 +177,6 @@ function Model.SetFilled(set)
     return type(set) == "table" and (set[13] ~= nil or set[14] ~= nil)
 end
 
-function Model.NextSet(index, delta)
-    local count = Model.SET_COUNT
-    return ((index or 1) - 1 + (delta or 1)) % count + 1
-end
-
 function Model.SetLabel(index)
     return "S" .. index
 end
@@ -197,6 +192,18 @@ function Model.GearTarget(main, alt, wearing, pending)
     local current = Model.Named(pending) or Model.Named(wearing)
     if current == main and alt and alt ~= main then return alt end
     return main
+end
+
+function Model.GearWorn(sets, main, alt)
+    local best, bestRank
+    for _, set in ipairs(sets) do
+        if set.equipped or set.worn * 2 > set.total then
+            local rank = (set.equipped and 1000 or 0) + set.worn * 4
+            if set.name == main then rank = rank + 2 elseif set.name == alt then rank = rank + 1 end
+            if not best or rank > bestRank then best, bestRank = set, rank end
+        end
+    end
+    return best
 end
 
 function Model.GearLabel(name)
@@ -283,15 +290,19 @@ function Model.WeaponState(weaponPairs, main, off, owned)
     return "ready", worn, nextIndex
 end
 
-function Model.WeaponFlyout(bagWeapons)
+function Model.WeaponFlyout(bagWeapons, weaponPairs)
     local mains, offs = {}, {}
     for _, item in ipairs(bagWeapons) do
         local list = item.equipSlot == 16 and mains or offs
         list[#list + 1] = item
     end
     mains, offs = Model.Flyout(mains), Model.Flyout(offs)
-    local entries, lanes = {}, 0
-    for _, list in ipairs({ mains, offs }) do
+    local entries, lanes, saved = {}, 0, {}
+    for index = 1, weaponPairs and 2 or 0 do
+        local pair = weaponPairs[index]
+        if Model.PairFilled(pair) then saved[#saved + 1] = { pair = index, id = pair[16] } end
+    end
+    for _, list in ipairs({ saved, mains, offs }) do
         if #list > 0 then
             lanes = lanes + 1
             for along, item in ipairs(list) do
@@ -300,7 +311,7 @@ function Model.WeaponFlyout(bagWeapons)
             end
         end
     end
-    return entries, lanes, math.max(#mains, #offs)
+    return entries, lanes, math.max(#saved, #mains, #offs)
 end
 
 function Model.IdleAlpha(enabled, idleFor, delay, target)

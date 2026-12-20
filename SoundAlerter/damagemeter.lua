@@ -7,6 +7,7 @@ DamageMeter.iconIds = {}
 
 local FOLD_DELAY = 1
 local RETRY_DELAY = 2
+local SETTLE = 6
 local CAST_WINDOW = 3
 local NAME_CACHE = 300
 local PARTY_UNITS = { "party1", "party2", "party3", "party4" }
@@ -15,15 +16,18 @@ local EVENTS = {
     "DAMAGE_METER_COMBAT_SESSION_UPDATED", "DAMAGE_METER_CURRENT_SESSION_UPDATED", "DAMAGE_METER_RESET",
     "PLAYER_DEAD", "ENCOUNTER_START", "INSTANCE_ENCOUNTER_ENGAGE_UNIT",
     "PLAYER_MONEY", "QUEST_TURNED_IN", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_LOGOUT",
+    "MERCHANT_SHOW", "MERCHANT_CLOSED",
 }
 local DEATH_ROW_MAX = 20
 
 local names, nameCount = {}, 0
 local dirty, listeners = {}, {}
-local ids, queue, byID = {}, {}, {}
+local queue = {}
 local KEYS = { own = {}, row = {} }
 local liveCache = {}
-local counts = { hits = Model.NewCounts(), avoid = Model.NewCounts(), casts = {}, kicks = {}, pvp = false, castAt = 0, deaths = 0 }
+local counts = { hits = Model.NewCounts(), avoid = Model.NewCounts(), casts = {}, kicks = {}, pvp = false, deaths = 0 }
+local early = { casts = {}, kicks = {}, at = -CAST_WINDOW }
+local quietAt = 0
 
 local function MeterType(name)
     return Enum and Enum.DamageMeterType and Enum.DamageMeterType[name]
@@ -92,6 +96,14 @@ local function ResetCounts()
     counts.deaths = 0
 end
 
+local function JoinEarly(key, joins)
+    local from, into = early[key], counts[key]
+    for name, n in pairs(from) do
+        if joins then into[name] = (into[name] or 0) + n end
+        from[name] = nil
+    end
+end
+
 local function TakeCounts(fight)
     local hits, avoid, casts = Model.NewCounts(), Model.NewCounts(), {}
     for i = 1, Model.SLOTS do hits[i], avoid[i] = counts.hits[i], counts.avoid[i] end
@@ -112,9 +124,7 @@ local function TakeCounts(fight)
     ResetCounts()
 end
 
-local function HostilePlayer(unit)
-    return Plain(UnitIsPlayer(unit)) == true and Plain(UnitCanAttack("player", unit)) == true
-end
+local HostilePlayer = SA_EnemyUnit.IsFoePlayer
 
 local function PartyBusy()
     for i = 1, #PARTY_UNITS do
@@ -449,28 +459,10 @@ function DamageMeter:MemberSpells(member, field, session)
     local stored = Model.MemberBreakdown(member, field, session)
     if stored then return stored, "session" end
     if self.inCombat or not member or not member.lastId or not member.guid then return nil end
-    if session and session.epoch ~= (self:Store().epoch or 1) then return nil end
+    if not Model.Live(self:Store(), session) then return nil end
     local live = self:SourceSpells(member.lastId, field, member.guid)
     if live and next(live) then return live, "fight" end
     return nil
-end
-
-function DamageMeter:PostTop(field, label, viewed)
-    if InCombatLockdown() or self.inCombat then return "combat" end
-    local session = viewed or self:CurrentSession()
-    if not session then return "empty" end
-    Model.Complete(session)
-    local list, total = Model.RankMembers(session.members, field, 5, {})
-    local line = Model.ChatLine(label, session.name, list, field, total)
-    if not line then return "empty" end
-    local addon = self.addon
-    if InGroup() then
-        local sent = addon:SendChat(line, { "BATTLEGROUND", "RAID", "PARTY" })
-        if sent then return "sent" end
-        if sent == nil then return "busy" end
-    end
-    addon:Print(line)
-    return "solo"
 end
 
 function DamageMeter:Store()
@@ -489,15 +481,6 @@ function DamageMeter:SessionList()
     list = ok and Plain(list)
     if type(list) ~= "table" then return nil end
     return list
-end
-
-local function Newest(list)
-    local newest = 0
-    for i = 1, #list do
-        local id = Number(list[i].sessionID)
-        if id and id > newest then newest = id end
-    end
-    return newest
 end
 
 function DamageMeter:Notify(reason, data)
@@ -537,20 +520,23 @@ function DamageMeter:Fold()
         self:CheckLeave()
         return
     end
-    local store = self:Store()
-    local busy = PartyBusy()
-    local newest = Newest(list)
-    if newest > 0 and newest < store.last then store.last = 0 end
-    Model.Foldable(list, store.last, busy, ids)
-    for key in pairs(byID) do byID[key] = nil end
-    for i = 1, #list do
-        local id = Number(list[i].sessionID)
-        if id then byID[id] = list[i] end
-    end
-    for i = #queue, 1, -1 do queue[i] = nil end
-    for i = 1, #ids do queue[i] = ids[#ids - i + 1] end
-    self.folding = { byID = byID, newest = newest, place = self.place or self:Place(), busy = busy }
+    local now, busy = GetTime(), PartyBusy()
+    if busy then quietAt = now end
+    local wait = SETTLE - (now - quietAt)
+    local newest, held = Model.Pending(self:Store(), list, busy or wait > 0 and not self.loaded, queue)
+    self.folding = { next = 1, newest = newest, place = self.place or self:Place(), again = held and (busy and RETRY_DELAY or wait) or nil }
     self:Step()
+end
+
+function DamageMeter:EndFold()
+    self.folding = nil
+    for i = #queue, 1, -1 do queue[i] = nil end
+end
+
+function DamageMeter:StopFold()
+    self.foldToken = (self.foldToken or 0) + 1
+    self.saving, self.unsaved = nil, nil
+    self:EndFold()
 end
 
 function DamageMeter:Step()
@@ -561,27 +547,29 @@ function DamageMeter:Step()
         local name = not self.inCombat and table.remove(pending.left) or nil
         if name then
             local start = Clock()
-            self:ReadMember(pending.id, pending.fight, name)
+            self:ReadMember(pending.entry.sessionID, pending.fight, name)
             Note(self.perf, "member", Clock() - start)
         else
             job.pending = nil
-            self:Commit(job, pending.id, pending.fight)
+            self:Commit(job, pending.entry, pending.fight)
         end
         C_Timer.After(0, self.stepFn)
         return
     end
-    local id = table.remove(queue)
-    if not id then
-        self.folding = nil
+    local entry = queue[job.next]
+    if not entry then
+        self:EndFold()
+        self.unsaved = job.again ~= nil
+        if job.again then self:ScheduleFold(job.again) end
         self:FlushFold()
-        if job.busy then self:ScheduleFold(RETRY_DELAY) end
         return
     end
+    job.next = job.next + 1
     local start = Clock()
-    local fight = self:ReadFight(id, job.byID[id], job.place)
+    local fight = self:ReadFight(entry.sessionID, entry, job.place)
     Note(self.perf, "fight", Clock() - start)
     if fight == false then
-        self.folding = nil
+        self:EndFold()
         self:FlushFold()
         self:ScheduleFold(RETRY_DELAY)
         return
@@ -589,16 +577,17 @@ function DamageMeter:Step()
     if fight and fight.party then
         local left = self:MemberQueue(fight)
         if #left > 0 then
-            job.pending = { id = id, fight = fight, left = left }
+            job.pending = { entry = entry, fight = fight, left = left }
             C_Timer.After(0, self.stepFn)
             return
         end
     end
-    self:Commit(job, id, fight)
+    self:Commit(job, entry, fight)
     C_Timer.After(0, self.stepFn)
 end
 
-function DamageMeter:Commit(job, id, fight)
+function DamageMeter:Commit(job, entry, fight)
+    local id = entry.sessionID
     if fight and fight.boss then
         local texture = self:TakeBossPortrait(id, job.newest)
         if texture then
@@ -615,17 +604,15 @@ function DamageMeter:Commit(job, id, fight)
     if fight then
         if id == job.newest then TakeCounts(fight) end
         fight.kind = Model.KindOf(job.place.zone, fight.pvp)
-        if fight.kind then
-            local session, fresh = Model.Fold(store, fight, time())
-            if session then
-                self.lastFold = { fight = fight, session = session, kind = fight.kind, fresh = fresh }
-                self.foldPending = true
-            end
-        else
-            store.last = id
-        end
-    else
-        store.last = id
+    end
+    if not (fight and fight.kind) then
+        Model.Pass(store, id, (Model.FightName(Plain(entry.name))))
+        return
+    end
+    local session, fresh = Model.Fold(store, fight, time())
+    if session then
+        self.lastFold = { fight = fight, session = session, kind = fight.kind, fresh = fresh }
+        self.foldPending = true
     end
 end
 
@@ -648,18 +635,19 @@ function DamageMeter:CheckLeave()
 end
 
 function DamageMeter:Place()
-    local name, _, _, _, _, _, _, instance = GetInstanceInfo()
-    return { zone = SA_ZoneKind.Kind(), name = Text(name), instance = Number(instance) }
+    local name, instance = SA_ZoneKind.Instance()
+    return { zone = SA_ZoneKind.Kind(), name = name, instance = instance }
 end
 
 function DamageMeter:OnCombatStart()
     self.inCombat = true
     self:WatchCombat(true)
     for key in pairs(liveCache) do liveCache[key] = nil end
-    if GetTime() - counts.castAt > CAST_WINDOW then
-        for name in pairs(counts.casts) do counts.casts[name] = nil end
-        for name in pairs(counts.kicks) do counts.kicks[name] = nil end
-    end
+    self.loaded = nil
+    if not self.unsaved then ResetCounts() end
+    local joins = GetTime() - early.at <= CAST_WINDOW
+    JoinEarly("casts", joins)
+    JoinEarly("kicks", joins)
     if HostilePlayer("target") then counts.pvp = true end
     if next(listeners) and not self.ticker then
         self.ticker = C_Timer.NewTicker(self.db.refresh, function() self:Tick() end)
@@ -668,7 +656,8 @@ function DamageMeter:OnCombatStart()
 end
 
 function DamageMeter:OnCombatEnd()
-    self.inCombat = false
+    self.inCombat, self.unsaved, self.loaded = false, true, nil
+    quietAt = GetTime()
     self:WatchCombat(false)
     for key in pairs(liveCache) do liveCache[key] = nil end
     if self.ticker then
@@ -695,26 +684,31 @@ function DamageMeter:OnUnitCombat(unit, action, flag)
     list[slot] = list[slot] + 1
 end
 
+function DamageMeter:Tally(key, name)
+    local into = self.inCombat and counts or early
+    into[key][name] = (into[key][name] or 0) + 1
+    if into == early then early.at = GetTime() end
+end
+
 function DamageMeter:OnCast(spellID)
     spellID = Number(spellID)
     if not spellID then return end
     local name = SpellName(spellID)
     if not name then return end
-    counts.casts[name] = (counts.casts[name] or 0) + 1
-    counts.castAt = GetTime()
+    self:Tally("casts", name)
 end
 
 function DamageMeter:OnKick(spellID)
     spellID = Number(spellID)
     local name = spellID and SpellName(spellID) or Model.KICK_HIDDEN
-    counts.kicks[name] = (counts.kicks[name] or 0) + 1
-    counts.castAt = GetTime()
+    self:Tally("kicks", name)
     self:Notify("kick")
 end
 
 local ON = {}
 
 function ON.DAMAGE_METER_COMBAT_SESSION_UPDATED(_, meterType)
+    quietAt = GetTime()
     meterType = Number(meterType)
     if meterType then dirty[meterType] = true end
 end
@@ -753,9 +747,8 @@ function ON.PLAYER_DEAD()
 end
 
 function ON.DAMAGE_METER_RESET(self)
-    local store = self:Store()
-    store.last = 0
-    store.epoch = (store.epoch or 1) + 1
+    self:StopFold()
+    self:ScheduleFold(FOLD_DELAY)
 end
 
 function ON.DAMAGE_METER_CURRENT_SESSION_UPDATED()
@@ -764,15 +757,21 @@ end
 
 function ON.PLAYER_ENTERING_WORLD(self, isInitialLogin)
     if isInitialLogin == true then Model.OnLogin(self:Store(), time()) end
-    self.leaveCheck = true
+    self.leaveCheck, self.loaded = true, true
     self:GoldReset()
     self:ScheduleFold(FOLD_DELAY)
 end
 
 do
 local Gold = SA_MeterGold
-local LOOT_GRACE, QUEST_GRACE, ITEM_RETRY, GOLD_NOTIFY = 1, 1, 0.5, 0.25
-local gold = { lootOpen = false, lootAt = -10, coinAt = -10, questCredit = 0, lastOther = 0, lastOtherAt = -10, lastZone = nil, pending = false, keysDay = nil, keys = {} }
+local LOOT_GRACE, QUEST_GRACE, ITEM_RETRY, GOLD_NOTIFY, AWAY = 1, 1, 0.5, 0.25, 1800
+local gold = { lootOpen = false, lootAt = -10, coinAt = -10, questCredit = 0, lastOther = 0, lastOtherAt = -10, lastZone = nil, pending = false, keysDay = nil, keys = {}, merchant = false, version = 0 }
+DamageMeter.GOLD_AWAY = AWAY
+
+local function Both(write, book, day, a, b, c, d, e)
+    if book then write(book, a, b, c, d, e) end
+    write(day, a, b, c, d, e)
+end
 
 local function Money()
     local ok, value = pcall(GetMoney)
@@ -789,8 +788,9 @@ local function DayKey(offset)
 end
 
 function DamageMeter:GoldReset()
+    self:GoldTick(gold.book, gold.day)
+    gold.merchant = false
     gold.money = Money()
-    gold.mark = GetTime()
     gold.single = Gold.LootPattern(Text(LOOT_ITEM_SELF))
     gold.multi = Gold.LootPattern(Text(LOOT_ITEM_SELF_MULTIPLE))
 end
@@ -818,10 +818,14 @@ function DamageMeter:GoldBooks()
     local store = self:Store()
     local place = self:Place()
     local now = time()
-    local session, kind = Model.CurrentSession(store, place.zone)
-    if not session then session = Model.SessionFor(store, kind or "world", now, { place = place.name, instance = place.instance }) end
-    session.lastAt = now
-    session.gold = Gold.Complete(session.gold or Gold.New())
+    local kind = Model.KindOf(place.zone, false)
+    local book
+    if kind then
+        local session = Model.SessionFor(store, kind, now, { place = place.name, instance = place.instance })
+        session.lastAt = now
+        session.gold = Gold.Complete(session.gold or Gold.New())
+        book = session.gold
+    end
     local days = self:GoldDays()
     local _, today = self:GoldKeys()
     local day = days[today]
@@ -830,18 +834,27 @@ function DamageMeter:GoldBooks()
         days[today] = day
         Gold.PruneDays(days, Gold.DAYS)
     end
-    return session.gold, Gold.Complete(day)
+    Gold.Complete(day)
+    self:GoldTick(book, day)
+    return book, day
 end
 
 function DamageMeter:GoldTick(book, day)
     local now = GetTime()
     local elapsed = now - (gold.mark or now)
     gold.mark = now
-    Gold.Time(book, elapsed)
-    Gold.Time(day, elapsed)
+    if elapsed > 0 and elapsed <= AWAY then
+        local intoBook, intoDay = book, day
+        if gold.day then intoBook, intoDay = gold.book, gold.day end
+        if intoBook then Gold.Time(intoBook, elapsed) end
+        if intoDay then Gold.Time(intoDay, elapsed) end
+    end
+    gold.book, gold.day = book, day
+    gold.version = gold.version + 1
 end
 
 function DamageMeter:GoldNotify()
+    gold.version = gold.version + 1
     if gold.pending then return end
     gold.pending = true
     self.goldNotifyFn = self.goldNotifyFn or function()
@@ -859,10 +872,8 @@ function DamageMeter:OnMoney()
     if not before or now == before then return end
     local delta = now - before
     local book, day = self:GoldBooks()
-    self:GoldTick(book, day)
     if delta < 0 then
-        Gold.Spend(book, -delta)
-        Gold.Spend(day, -delta)
+        Both(Gold.Spend, book, day, -delta)
         self:GoldNotify()
         return
     end
@@ -874,9 +885,12 @@ function DamageMeter:OnMoney()
         local looting = gold.lootOpen or clock - gold.lootAt < LOOT_GRACE or clock - gold.coinAt < LOOT_GRACE
         local source = looting and "coins" or "other"
         local zone = Zone()
-        Gold.Add(book, source, delta, zone)
-        Gold.Add(day, source, delta, zone)
-        if source == "other" then gold.lastOther, gold.lastOtherAt, gold.lastZone = delta, GetTime(), zone end
+        Both(Gold.Add, book, day, source, delta, zone)
+        if source == "other" and gold.merchant then
+            Both(Gold.Sell, book, day, delta)
+        elseif source == "other" then
+            gold.lastOther, gold.lastOtherAt, gold.lastZone = delta, clock, zone
+        end
     end
     self:GoldNotify()
 end
@@ -902,8 +916,7 @@ function DamageMeter:OnQuestReward(questID, reward)
     end
     local book, day = self:GoldBooks()
     local name, zone = QuestName(Number(questID)), Zone()
-    Gold.Quest(book, name, reward, zone, moved)
-    Gold.Quest(day, name, reward, zone, moved)
+    Both(Gold.Quest, book, day, name, reward, zone, moved)
     self:GoldNotify()
 end
 
@@ -929,8 +942,7 @@ function DamageMeter:OnLootItem(link, count, retried)
     if price <= 0 then return end
     local book, day = self:GoldBooks()
     local zone = Zone()
-    Gold.Item(book, name, quality, count, price * count, zone)
-    Gold.Item(day, name, quality, count, price * count, zone)
+    Both(Gold.Item, book, day, name, quality, count, price * count, zone)
     self:GoldNotify()
 end
 
@@ -947,15 +959,13 @@ function DamageMeter:OnCoinText()
     local amount, zone = gold.lastOther, gold.lastZone
     gold.lastOther = 0
     local book, day = self:GoldBooks()
-    Gold.Move(book, "other", "coins", amount, zone)
-    Gold.Move(day, "other", "coins", amount, zone)
+    Both(Gold.Move, book, day, "other", "coins", amount, zone)
     self:GoldNotify()
 end
 
 function DamageMeter:GoldSave()
     if not gold.mark then return end
-    local book, day = self:GoldBooks()
-    self:GoldTick(book, day)
+    self:GoldTick(gold.book, gold.day)
 end
 
 function DamageMeter:GoldBook(frame, session, out)
@@ -963,7 +973,10 @@ function DamageMeter:GoldBook(frame, session, out)
     local days = self:GoldDays()
     local keys, today = self:GoldKeys()
     if frame == "today" then return days[today] end
-    return Gold.Week(days, keys, out)
+    if out.version == gold.version and out.today == today and out.days == days then return out end
+    Gold.Week(days, keys, out)
+    out.version, out.today, out.days = gold.version, today, days
+    return out
 end
 
 function ON.PLAYER_MONEY(self) self:OnMoney() end
@@ -976,6 +989,8 @@ function ON.LOOT_CLOSED()
     gold.lootAt = GetTime()
 end
 function ON.PLAYER_LOGOUT(self) self:GoldSave() end
+function ON.MERCHANT_SHOW() gold.merchant = true end
+function ON.MERCHANT_CLOSED() gold.merchant = false end
 end
 
 function DamageMeter:OnEvent(event, ...)
@@ -1062,7 +1077,7 @@ function DamageMeter:Counts()
     return counts
 end
 
-function DamageMeter:Attach(skipOld)
+function DamageMeter:Attach()
     if self.attached then return end
     if not self.events then
         self.events = CreateFrame("Frame")
@@ -1076,10 +1091,7 @@ function DamageMeter:Attach(skipOld)
     self.stepFn = self.stepFn or function() DamageMeter:Step() end
     self.attached = true
     local store = self:Store()
-    if (skipOld or self.fresh) and Available() then
-        local list = self:SessionList()
-        if list then store.last = math.max(store.last, Newest(list)) end
-    end
+    if self.applied or self.fresh then Model.SkipAll(store, Available() and self:SessionList() or nil) end
     self.fresh = nil
     self.inCombat = InCombatLockdown() and true or false
     if self.inCombat then self:WatchCombat(true) end
@@ -1092,8 +1104,8 @@ function DamageMeter:Detach()
     self.attached = false
     self.events:UnregisterAllEvents()
     self.addon:WatchKicks("DamageMeter", nil)
-    self.foldToken = (self.foldToken or 0) + 1
-    self.folding = nil
+    self:StopFold()
+    self.foldPending = nil
     if self.ticker then
         self.ticker:Cancel()
         self.ticker = nil
@@ -1125,7 +1137,7 @@ function DamageMeter:Apply(changedKey)
     if not db then return end
     local strip = SoundAlerter.DamageMeterStrip.Controller
     if db.enabled then
-        self:Attach(changedKey == "enabled")
+        self:Attach()
         if not strip.view then strip:Create(self) end
         self:Subscribe("strip", OnStrip)
         if SoundAlerter.RunDebrief then self:Subscribe("debrief", SoundAlerter.RunDebrief.OnMeter) end
@@ -1133,12 +1145,14 @@ function DamageMeter:Apply(changedKey)
         local window = SoundAlerter.DamageMeterWindow
         if window:IsOpen() and changedKey == "windowScale" then window.frame:SetScale(db.windowScale) window:Fonts() end
     else
+        if self.screen then self.screen:SetLocked(true) end
         self:Unsubscribe("strip")
         self:Unsubscribe("debrief")
         strip:Hide()
         SoundAlerter.DamageMeterWindow:Close()
         self:Detach()
     end
+    self.applied = true
     if SoundAlerter.RunDebrief and changedKey then SoundAlerter.RunDebrief.Settings(changedKey) end
     if self.ticker and changedKey == "refresh" then
         self.ticker:Cancel()

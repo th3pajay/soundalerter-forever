@@ -82,8 +82,11 @@ function Board.Filter(ranked, kind, out)
     return count
 end
 
-function Board.Mark(entry, active)
-    if entry.kind == "p" then return (active:MarkOf(entry.name)) end
+function Board.Mark(entry)
+    if entry.kind == "p" then
+        local _, frame = SA_HitMatch.Of(nil, entry.name)
+        return frame
+    end
     return (entry.score or 0) > 0 and (entry.rank or 0) <= SA_HitListModel.SHOW and "wanted" or false
 end
 
@@ -155,6 +158,7 @@ local function NewRow(state, index)
         local r, g, b = ClassRGB(entry.class)
         GameTooltip:SetText(Safe(entry.name), r or 1, g or 1, b or 1)
         GameTooltip:AddLine(string.format("%d up, %d down from %d players", entry.ups or 0, entry.downs or 0, entry.voters or 0), 0.9, 0.92, 0.94)
+        if entry.kind == "p" and not entry.name:find(" ", 1, true) then GameTooltip:AddLine("Matches every player named " .. Safe(entry.name), 0.55, 0.58, 0.64) end
         GameTooltip:AddLine("Right-click: your list and votes", 0.55, 0.58, 0.64)
         GameTooltip:Show()
     end)
@@ -173,7 +177,7 @@ local function FillRow(state, row, entry, now)
     row.entry = entry
     row.rank:SetText(entry.rank and ("#" .. entry.rank) or "")
     row.name:SetText(Safe(entry.name))
-    SA_WantedMark.Set(row.mark, Board.Mark(entry, hitList()), entry.class, true)
+    SA_WantedMark.Set(row.mark, Board.Mark(entry), entry.class, true)
     local r, g, b = ClassRGB(entry.class)
     if r then row.name:SetTextColor(r, g, b) else K.Tint(row.name, K.COLOR.text) end
     row.score:SetText(Board.Score(entry))
@@ -488,6 +492,8 @@ local function FillHead(state, width, status)
     state.empty:SetShown(status ~= nil or count == 0)
 end
 
+Board.ONLY_MINE = "Only your votes so far. Others show as they arrive."
+
 local function FillRows(state, count, now)
     for index = 1, Board.ROWS do
         local entry, row = state.items[state.offset + index], state.rows[index]
@@ -498,7 +504,11 @@ local function FillRows(state, count, now)
             row.frame:Hide()
         end
     end
-    state.foot:SetText(count > Board.ROWS and string.format("%d-%d of %d  ·  scroll for more", state.offset + 1, math.min(count, state.offset + Board.ROWS), count) or "")
+    if count > Board.ROWS then
+        state.foot:SetText(string.format("%d-%d of %d  ·  scroll for more", state.offset + 1, math.min(count, state.offset + Board.ROWS), count))
+    else
+        state.foot:SetText(count > 0 and state.onlyMine and Board.ONLY_MINE or "")
+    end
 end
 
 function Board.Update(state, settings, width)
@@ -514,12 +524,13 @@ function Board.Update(state, settings, width)
     local minute = math.floor(now / 60)
     local up, down = active:Left()
     local hunting = active:Hunting()
-    local data = table.concat({ wanted, mode, version, #ranked, seenVersion, minute, width, state.kind, up, down, p.watchNamesText or "", p.watchGuildsText or "", active:Intel(), hunting and hunting.key or "" }, ";")
+    local onlyMine = active:OnlyMine()
+    local data = table.concat({ wanted, mode, version, #ranked, seenVersion, minute, width, state.kind, up, down, p.watchNamesText or "", p.watchGuildsText or "", active:Intel(), hunting and hunting.key or "", onlyMine and "m" or "o" }, ";")
     local fresh = data ~= state.data
     if not fresh and state.offset == state.drawnOffset and state.selected == state.drawnEntry then return Board.HEIGHT end
     local status = Board.Status(mode, wanted, p.globalSightings)
     if fresh then
-        state.data, state.ranked = data, ranked
+        state.data, state.ranked, state.onlyMine = data, ranked, onlyMine
         FillHead(state, width, status)
     end
     local count = state.total
@@ -606,7 +617,7 @@ function Preview.update(state, settings)
     })
     state.mine:SetText("|cffFF7D0AHit List:|r Kebab is nearby")
     state.mine:SetShown(on)
-    state.wanted:SetText(p.hitListWantedRange == "all" and "|cffFFB03BWanted #1:|r Gankalot reported in The Barrens" or "|cffFFB03BWanted #1:|r Gankalot is nearby")
+    state.wanted:SetText(p.hitListWantedRange == "all" and "|cffFFB03BWanted #1:|r Gankalot reported in Durotar 52.3, 30.1" or "|cffFFB03BWanted #1:|r Gankalot is nearby at 52.3, 30.1")
     state.wanted:SetShown(wanted)
     for _, region in ipairs({ state.redDot, state.redLabel, state.orangeDot, state.orangeLabel, state.legend }) do region:SetShown(on) end
     state.note:SetText(on and "" or "The Hit List is off: nothing alerts.")
@@ -631,7 +642,7 @@ local function gestures()
         "Voting needs the global list set to View and vote.",
         "Hunt: right-click an enemy and pick Hunt, or use the Hunt button on the Global tab. The strip on screen and a waypoint follow every report of them.",
         "Key bindings (Esc -> Options -> Keybindings -> SoundAlerter): add or remove your target, hunt your target (or the top wanted player), open the Hit List.",
-        "Chat: /sa hit opens this page, /sa hit Name adds, /sa hit up|down|clear Name votes.",
+        "Chat: /sa hit opens this page, /sa hit Main Second adds, /sa hit up|down|clear Main Second votes. With only the main name, an entry matches every player who has it.",
     }
     return table.concat(lines, "\n")
 end
@@ -749,7 +760,7 @@ function SoundAlerter:BuildHitListOptions()
             Page.Toggle("p.hitListKillReports", "Kill reports", "When a wanted player kills you, tell your faction (View and vote only), and show the kills your faction reports in the Global tab, and in chat with Hit List news on.", false, "Hunting"),
             Page.Toggle("p.hitListShareTakedowns", "Share my takedowns", "When you take down a wanted player, claim it for your faction (View and vote only). You show on the Hunters lists with your name, class, race, level and guild, and can be Hunter of the week or Champion of the month. Past champions are passed on to other players too. Off sends nothing and keeps your takedowns on your own Hunters tab.", false, "Hunting"),
             Page.Toggle("p.hitListWaypoint", "Move my waypoint while hunting", "Every new report of the player you hunt moves your map waypoint to them, replacing one you set yourself. Off leaves your waypoint alone; clicking the hunt strip still sets it.", false, "Hunting"),
-            Page.Action(StripLabel, "The hunt strip shows who you hunt, where they were last reported and how long ago. Move it here or with the lock bars key binding.", ToggleStrip, false, "Hunting"),
+            Page.Action(StripLabel, "The hunt strip shows who you hunt, where they were last reported and how long ago. Move it here or with the lock displays key binding.", ToggleStrip, false, "Hunting"),
             Page.Action("Reset strip position", "Puts the hunt strip back where it started.", ResetStrip, false, "Hunting"),
             Page.Toggle("p.hitListNews", "Hit List news in chat", "Chat lines for kills by wanted players, takedowns by others, and the weekly and monthly winners. Off keeps them on the Global and Hunters tabs only. Alerts for wanted players and your own takedowns and deaths are not affected.", false, "Chat and tooltips"),
             Page.Toggle("p.hitListTooltips", "Hit List lines in tooltips", "Show hunter ranks, titles and wanted ranks when you point at a player.", false, "Chat and tooltips"),

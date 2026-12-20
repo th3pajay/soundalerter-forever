@@ -36,43 +36,6 @@ end
 end
 
 do
-SA_ZoneKind = {}
-
-local WORLD_TYPES = { contested = true, hostile = true, friendly = true }
-local INSTANCE_TYPES = { party = true, raid = true, scenario = true }
-local current = {}
-
-function SA_ZoneKind.Of(instanceType, pvpType, resting)
-    if instanceType == "arena" or pvpType == "arena" then return "arena" end
-    if instanceType == "pvp" then return "battleground" end
-    if INSTANCE_TYPES[instanceType] then return "instance" end
-    if WORLD_TYPES[pvpType] then return "world" end
-    if pvpType == "sanctuary" then return "sanctuary" end
-    if (instanceType == nil or instanceType == "none") and not resting then return "world" end
-    return "sanctuary"
-end
-
-function SA_ZoneKind.Refresh()
-    local Plain = SA_COMPAT.Plain
-    local _, instanceType = IsInInstance()
-    current.instanceType = Plain(instanceType)
-    current.pvpType = Plain(SA_COMPAT.GetZonePVPInfo())
-    local previous = current.kind
-    current.kind = SA_ZoneKind.Of(current.instanceType, current.pvpType, Plain(IsResting()))
-    return current.kind ~= previous
-end
-
-function SA_ZoneKind.Kind()
-    if not current.kind then SA_ZoneKind.Refresh() end
-    return current.kind
-end
-
-function SA_ZoneKind.Reported()
-    return current.instanceType, current.pvpType
-end
-end
-
-do
 SA_ChatTargets = {}
 
 local COVERED_BY_INSTANCE = { PARTY = true, RAID = true }
@@ -934,7 +897,7 @@ end
 function SA_SpellAlerts.New(out, game)
     return setmetatable({
         out = out, game = game,
-        maps = {}, counts = {}, used = {}, had = {}, sources = {}, fresh = {}, fields = {},
+        maps = {}, counts = {}, used = {}, had = {}, sources = {}, fresh = {}, fields = {}, stale = {}, exempt = {},
         stealth = SA_StealthWatch.New(),
         db = EMPTY, lists = EMPTY, pets = EMPTY,
     }, Alerts)
@@ -946,15 +909,17 @@ function Alerts:Use(settings, lists, pets)
     self.pets = pets or EMPTY
     self.sets = nil
     self.custom = nil
+    clear(self.exempt)
 end
 
 function Alerts:Forget(unit)
     if unit then
-        self.maps[unit], self.counts[unit], self.used[unit] = nil, nil, nil
+        self.maps[unit], self.counts[unit], self.used[unit], self.stale[unit] = nil, nil, nil, nil
     else
         clear(self.maps)
         clear(self.counts)
         clear(self.used)
+        clear(self.stale)
     end
 end
 
@@ -1151,10 +1116,11 @@ local function stealthAlert(self, unit, role, spellID, kind, source, name, guid)
         if debug then out.Log("%s %d %s dropped: already alerted, or first sight with on-sight off", unit, spellID, kind) end
         return
     end
-    local played = not (source == "auraApplied" and game.BattleVoices()) and out.Play(list, spellID, unit, guid, name)
+    local full = game.Full(unit) or name
+    local played = not (source == "auraApplied" and game.BattleVoices()) and out.Play(list, spellID, unit, guid, full)
     if debug then out.Log("%s %d %s band %s: voice %s (%s)", unit, spellID, kind, tostring(band), played and "played" or "not played", tostring(list[spellID])) end
     stealthChat(self, list[spellID], spellID, name, role)
-    if db.shareAlertsSend then out.Share(unit, guid, spellID, name) end
+    if db.shareAlertsSend then out.Share(unit, guid, spellID, full) end
     if SA_StealthWatch.Watching(self.stealth) > 0 then out.Watch() end
 end
 
@@ -1206,7 +1172,7 @@ local function applied(self, unit, role, spellID, source, firstSight)
     if source ~= nil and isParty(source) and not db.dArenaPartner then
         out.Play(lists.friendCCenemy or EMPTY, spellID, unit)
     elseif not db.dEnemyDebuff and not game.Engine(unit, "Added", spellID) then
-        out.Play(lists.enemyDebuffs or EMPTY, spellID, unit, guid, name)
+        out.Play(lists.enemyDebuffs or EMPTY, spellID, unit, guid, game.Full(unit))
     end
 
     if out.Ready(true, "spells") then
@@ -1310,14 +1276,94 @@ local function resync(self, unit, role, tracked, secretAdded, fresh)
     end
 end
 
+local function startHidden(self, unit, tracked)
+    self.maps[unit], self.counts[unit], self.used[unit], self.stale[unit] = {}, {}, tracked, "first"
+end
+
+local function exemptOf(self, tracked)
+    local list = self.exempt[tracked]
+    if list then return list end
+    list = {}
+    local exempt = self.game.Exempt
+    for spellID in pairs(tracked) do
+        if exempt(spellID) then list[#list + 1] = spellID end
+    end
+    self.exempt[tracked] = list
+    return list
+end
+
+local function resyncHidden(self, unit, role, tracked, secretAdded)
+    if not self.maps[unit] then startHidden(self, unit, tracked) end
+    local quiet = self.stale[unit] == "first"
+    self.stale[unit] = "known"
+    local map, counts, game = self.maps[unit], self.counts[unit], self.game
+    local list = exemptOf(self, tracked)
+    for i = 1, #list do
+        local spellID = list[i]
+        local found, instance, source = game.Aura(unit, spellID)
+        if found and not counts[spellID] then
+            track(self, unit, instance or ("spell" .. spellID), spellID)
+            applied(self, unit, role, spellID, source, quiet)
+        elseif not found and counts[spellID] then
+            for key, id in pairs(map) do
+                if id == spellID then map[key] = nil end
+            end
+            counts[spellID] = nil
+            removed(self, unit, role, spellID)
+        end
+    end
+    self.out.Probed(#list, secretAdded, true)
+end
+
 function Alerts:Resync(unit, role, secretAdded)
-    resync(self, unit, role, self:Tracked(role), secretAdded)
+    local tracked = self:Tracked(role)
+    if self.game.Hidden() then return resyncHidden(self, unit, role, tracked, secretAdded) end
+    if self.stale[unit] then self:Forget(unit) end
+    resync(self, unit, role, tracked, secretAdded)
+end
+
+local function dropped(self, unit, role, gone)
+    local secret, needs = self.game.Secret, false
+    for _, instance in ipairs(gone) do
+        if instance ~= nil and secret(instance) then
+            needs = true
+        else
+            local spellID = untrack(self, unit, instance)
+            if spellID then removed(self, unit, role, spellID) end
+        end
+    end
+    return needs
+end
+
+local function hasHidden(secret, info)
+    if info == nil then return false end
+    if secret(info) then return true end
+    local full, added, gone = info.isFullUpdate, info.addedAuras, info.removedAuraInstanceIDs
+    if (full ~= nil and secret(full)) or (added ~= nil and secret(added)) or (gone ~= nil and secret(gone)) then return true end
+    if added then
+        for _, aura in ipairs(added) do
+            local spellID = aura.spellId
+            if spellID ~= nil and secret(spellID) then return true end
+        end
+    end
+    return false
+end
+
+local function wake(self, unit, role, info)
+    local secret = self.game.Secret
+    if info ~= nil and not secret(info) then
+        local gone = info.removedAuraInstanceIDs
+        if gone ~= nil and not secret(gone) then dropped(self, unit, role, gone) end
+    end
+    self:Forget(unit)
 end
 
 function Alerts:Aura(unit, role, info, petOnly)
     local game = self.game
     local tracked = petOnly and self.pets or self:Tracked(role)
     local secret = game.Secret
+    if self.stale[unit] and not game.Hidden() then wake(self, unit, role, info) end
+    if not self.maps[unit] and hasHidden(secret, info) and game.Hidden() then startHidden(self, unit, tracked) end
     if not self.maps[unit] then
         local fresh = self.fresh
         clear(fresh)
@@ -1355,16 +1401,7 @@ function Alerts:Aura(unit, role, info, petOnly)
             end
         end
     end
-    if gone then
-        for _, instance in ipairs(gone) do
-            if instance ~= nil and secret(instance) then
-                needs = true
-            else
-                local spellID = untrack(self, unit, instance)
-                if spellID then removed(self, unit, role, spellID) end
-            end
-        end
-    end
+    if gone and dropped(self, unit, role, gone) then needs = true end
     return "delta", needs and "secret" or nil
 end
 
@@ -1378,7 +1415,7 @@ function Alerts:Cast(unit, role, kind, spellID)
         local guid = game.GUID(unit)
         local name = guid and game.Name(unit)
         if not name then return end
-        if not db.castStart then out.Play(lists.castStart, spellID, unit, guid, name) end
+        if not db.castStart then out.Play(lists.castStart, spellID, unit, guid, game.Full(unit)) end
         if out.Ready(db.chatcastStart and key, "spells") then
             say(self, db.castStartChat, "spells", link(self, spellID), name)
         end
@@ -1393,13 +1430,13 @@ function Alerts:Cast(unit, role, kind, spellID)
         say(self, db.trinketalerttext, "spells", nil, name)
     end
     if spellID == TRINKET and db.trinket then
-        out.Trinket(unit, guid, name)
+        out.Trinket(unit, guid, game.Full(unit) or name)
     elseif scope(db, role) and not db.castSuccess then
         local list = lists.castSuccess or EMPTY
         if SA_StealthWatch.IsGroup(list[spellID]) then
             stealthAlert(self, unit, role, spellID, "added", "castSuccess", name, guid)
-        elseif not (role == "nearby" and db.enemyinrange and spellID == QUIET_NEARBY_CAST) then
-            out.Play(list, spellID, unit, guid, name)
+        elseif list[spellID] and not (role == "nearby" and db.enemyinrange and spellID == QUIET_NEARBY_CAST) then
+            out.Play(list, spellID, unit, guid, game.Full(unit))
         end
     end
 end
@@ -1423,7 +1460,7 @@ function Alerts:Tick()
     for guid, entry in SA_StealthWatch.NextWatching, stealth, nil do
         local unit = game.FindWatched(guid)
         if unit and SA_StealthWatch.Decide(stealth, guid, "tick", game.Range(unit), db, now) then
-            self.out.Play(self.lists[entry.source] or EMPTY, entry.spellID, unit, guid, game.Name(unit))
+            self.out.Play(self.lists[entry.source] or EMPTY, entry.spellID, unit, guid, game.Full(unit))
         end
     end
     SA_StealthWatch.Sweep(stealth, now)

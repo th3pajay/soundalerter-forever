@@ -2128,8 +2128,7 @@ function SoundAlerter:BuildVoiceAlertOptions()
         engineSupported = function() return SoundAlerter:EngineAuraSoundSupported() end,
         write = function(changes) SoundAlerter.Alerts:Write(changes) end,
         situation = function()
-            local inInstance, instanceType = IsInInstance()
-            return Model.PlaceFor(inInstance, instanceType, IsInGroup())
+            return Model.PlaceFor(SA_ZoneKind.Kind(), IsInGroup())
         end,
         player = function() return UnitName("player") or "You" end,
     }

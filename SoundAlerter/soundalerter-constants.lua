@@ -225,12 +225,14 @@ local function ReadGearSets(sets)
     for _, id in ipairs(api.GetEquipmentSetIDs() or {}) do
         id = SA_COMPAT.Plain(id)
         if id then
-            local name, icon, _, equipped, _, _, _, missing = api.GetEquipmentSetInfo(id)
+            local name, icon, _, equipped, total, worn, _, missing = api.GetEquipmentSetInfo(id)
             name = SA_COMPAT.Plain(name)
             if name and name ~= "" then
                 sets[#sets + 1] = {
                     id = id, name = name, icon = SA_COMPAT.Plain(icon),
                     equipped = SA_COMPAT.Plain(equipped) == true,
+                    total = tonumber(SA_COMPAT.Plain(total)) or 0,
+                    worn = tonumber(SA_COMPAT.Plain(worn)) or 0,
                     missing = tonumber(SA_COMPAT.Plain(missing)) or 0,
                 }
             end
@@ -305,6 +307,28 @@ SA_COMPAT.SetFont = function(region, size, flags)
     else
         region:SetFont(FONT_FILE, size, flags or "")
     end
+end
+
+SA_COMPAT.QueueWatcher = function(wanted)
+    local known = {}
+    local function Fresh()
+        local fresh, limit = 0, nil
+        if GetMaxBattlefieldID and GetBattlefieldStatus then
+            local ok, slots = pcall(GetMaxBattlefieldID)
+            limit = ok and SA_COMPAT.Plain(slots)
+        end
+        if type(limit) ~= "number" then limit = 0 end
+        for index = 1, limit do
+            local ok, status = pcall(GetBattlefieldStatus, index)
+            status = ok and SA_COMPAT.Plain(status) or "none"
+            if status == wanted and known[index] ~= wanted then fresh = fresh + 1 end
+            known[index] = status
+        end
+        for index = #known, limit + 1, -1 do known[index] = nil end
+        return fresh
+    end
+    Fresh()
+    return Fresh
 end
 
 SA_COMPAT.PlayFile = function(path)

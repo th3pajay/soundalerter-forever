@@ -13,7 +13,8 @@ Model.ASK_MAX = 28
 local KINDS = { w = "week", m = "month" }
 local LETTERS = { week = "w", month = "m" }
 local TOP = { w = 7 * Model.CLAIM_DAILY, m = 31 * Model.CLAIM_DAILY }
-local HEAD_HISTORY, HEAD_ASK = "W1|H|", "W1|Q|"
+local HEAD_HISTORY, HEAD_WIDE, HEAD_ASK = "W1|H|", "W2|H|", "W1|Q|"
+local VOTERS = 2
 
 local string_sub, string_match, string_gmatch = string.sub, string.match, string.gmatch
 local type, pairs, ipairs, tonumber = type, pairs, ipairs, tonumber
@@ -47,7 +48,8 @@ function Model.CheckHistory(data)
         history = {}
         data.history = history
     end
-    if type(history.pending) ~= "table" then history.pending = {} end
+    if type(history.pending) ~= "table" or history.voters ~= VOTERS then history.pending = {} end
+    history.voters = VOTERS
     for id, period in pairs(history.pending) do
         local good = type(id) == "string" and string_match(id, "^[wm]%d+$") and type(period) == "table" and type(period.at) == "number" and type(period.last) == "number" and type(period.answers) == "table"
         if not good then
@@ -88,6 +90,7 @@ function Model.EncodeHistory(data, ids, used)
             local part = (count > 0 and "," or "") .. id .. ":" .. item.name .. ":" .. math.min(item.count, TOP[letter])
             if count >= Model.MAX_ITEMS or #text + #part > Model.MAX_LENGTH then break end
             text, count = text .. part, count + 1
+            if Model.Main(item.name) then text = HEAD_WIDE .. string_sub(text, 6) end
         end
         used[#used + 1] = id
     end
@@ -96,7 +99,7 @@ function Model.EncodeHistory(data, ids, used)
 end
 
 function Model.DecodeHistory(text, out)
-    if type(text) ~= "string" or #text > Model.MAX_LENGTH or string_sub(text, 1, 5) ~= HEAD_HISTORY then return nil end
+    if type(text) ~= "string" or #text > Model.MAX_LENGTH or Model.Letter(text) ~= "H" then return nil end
     local count = 0
     for part in string_gmatch(string_sub(text, 6) .. ",", "([^,]*),") do
         local letter, key, name, n = string_match(part, "^([wm])(%d+):([^:|]+):(%d+)$")

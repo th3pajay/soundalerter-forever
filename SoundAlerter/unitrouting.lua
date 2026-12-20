@@ -176,10 +176,7 @@ end
 function SA_Plates.IsEnemyUnit(unit)
     local kind = Kind(unit)
     if kind == "nameplate" then return enemies[unit] ~= nil end
-    if kind == "arena" then
-        local isEnemy, isPlayer = UnitIsEnemy("player", unit), UnitIsPlayer(unit)
-        return not issecretvalue(isEnemy) and not issecretvalue(isPlayer) and isEnemy and isPlayer and true or false
-    end
+    if kind == "arena" then return SA_EnemyUnit.IsEnemyPlayer(unit) end
     return false
 end
 end

@@ -143,14 +143,13 @@ local function PaintWatch(toast, view)
     local wanted = view.watched == "global"
     local tint = view.watched and (wanted and WANTED_ORANGE or WATCH_RED) or (view.style == "threat" and (THREAT_COLORS[view.threatLevel] or THREAT_COLORS.LOW)) or PLAIN_TAG
     local hitList = wanted and SoundAlerter.HitList
-    local most = hitList and hitList.Title and hitList:Title(view.unitName) == "wanted"
+    local most = hitList and hitList.Title and hitList:Title(view.fullName) == "wanted"
     toast.tagText:SetText(view.watched and (wanted and (most and MOST_WANTED_TAG or WANTED_TAG) or WATCH_TAG) or view.tag or "")
     toast.tagText:SetTextColor(tint[1], tint[2], tint[3])
 end
 
 local function PaintMark(toast, view)
-    local hitList = view.watched and SoundAlerter.HitList
-    local kind = hitList and hitList.MarkOf and hitList:MarkOf(view.unitName, view.watched) or false
+    local kind = view.mark
     if kind and not toast.mark then
         toast.mark = SA_WantedMark.New(toast, 36 * MARK_SCALE)
         toast.mark.frame:SetPoint("CENTER", toast.icon, "CENTER", 0, 0)
@@ -499,7 +498,8 @@ local function OpenMenu(toast)
         SoundAlerter:Print("|cffFF7D0ASoundAlerter|r: right-click a toast out of combat for the Hit List. In combat, use the key binding to add your target.")
         return
     end
-    hitList:OpenMenu(toast, tostring(unitName), unitName, data.className, { class = data.className, near = true }, "p", data.guid)
+    local fullName = data.fullName or unitName
+    hitList:OpenMenu(toast, tostring(fullName), fullName, data.className, { class = data.className, near = true }, "p", data.guid)
 end
 
 local function HookSecureButton(secureButton, toast)
@@ -596,7 +596,7 @@ local engine = SA_Toast.New({
     manageMouse = false,
     mirrorSecureAlpha = false,
     secureAttributes = {"macrotext1", "shift-macrotext1"},
-    userFields = {"unitName", "guid", "className", "unitToken"},
+    userFields = {"unitName", "fullName", "guid", "className", "unitToken"},
     backdropFile = function() return "Interface\\Tooltips\\UI-Tooltip-Background" end,
     segmentWidth = function(toast, duration) return (toast.engine.config.width - 2 * (toast.inset or CARD_INSET)) / duration end,
     position = CurrentPosition,
@@ -778,14 +778,17 @@ function ProximityToasts:RefreshWatched()
         local toast = active[i]
         local view, data = toast.view, toast.userData
         if view and data then
-            local watched = SoundAlerter:WatchGuidKind(data.guid) or SoundAlerter:WatchKind(data.unitName) or false
-            if watched ~= (view.watched or false) then
+            local watched, mark = SA_HitMatch.Of(data.guid, data.fullName)
+            if watched ~= view.watched then
                 view.watched = watched
                 PaintWatch(toast, view)
                 PaintBorder(toast, view)
                 FitName(toast, view)
             end
-            PaintMark(toast, view)
+            if mark ~= view.mark then
+                view.mark = mark
+                PaintMark(toast, view)
+            end
         end
     end
 end
@@ -794,6 +797,11 @@ function ProximityToasts:ShowToast(sighting)
     local settings = self.db
     local unitName, className, distance, guid, level = sighting.name, sighting.class, sighting.band, sighting.guid, sighting.level
     local unitToken, customTitle, nearbyCount, secondName = sighting.unit, sighting.title, sighting.nearby, sighting.second
+    if unitName and not secondName then
+        local main, rest = SA_Watchlist.Split(unitName, false)
+        if main and rest ~= "" then unitName, secondName = main, rest end
+    end
+    local fullName = SA_EnemyUnit.Full(unitName, secondName)
 
     if not self.initialized then
         SoundAlerter:Debug("ProximityToasts", "toast blocked: not initialized")
@@ -847,6 +855,7 @@ function ProximityToasts:ShowToast(sighting)
         style = style,
         className = className,
         unitName = unitName,
+        fullName = fullName,
         iconTexture = CLASS_ICONS[className] or "Interface\\Icons\\Ability_Rogue_Ambush",
         primary = (settings.showPlayerName and unitName) or classLabel,
         second = settings.showPlayerName and secondName ~= "" and secondName or nil,
@@ -858,6 +867,7 @@ function ProximityToasts:ShowToast(sighting)
         sideLabel = className and className:upper() or "ENEMY",
         auras = settings.showAuraIcons and CollectAuras(unitToken) or {},
         watched = sighting.watched or false,
+        mark = sighting.mark or false,
     }
     if style == "threat" then
         local threatLevel, _, why = Style.Threat(className, distance, nearbyCount)
@@ -883,6 +893,7 @@ function ProximityToasts:ShowToast(sighting)
 
     if toast.userData then
         toast.userData.unitName = unitName
+        toast.userData.fullName = fullName
         toast.userData.guid = guid
         toast.userData.className = className
         toast.userData.unitToken = unitToken
@@ -1230,13 +1241,14 @@ end
 
 local function fire(sighting)
     local guid, unitName, unitClass, shared = sighting.guid, sighting.name, sighting.class, sighting.shared
-    local watched = SoundAlerter:WatchGuidKind(guid)
-    sighting.watched = watched
+    local fullName = SA_EnemyUnit.Full(unitName, sighting.second)
+    local watched, mark = SA_HitMatch.Of(guid, fullName)
+    sighting.watched, sighting.mark = watched, mark
     local toastSettings = ProximityToasts:GetSettings()
     local silent = toastSettings.enabled and toastSettings.voice == false
     local emitter = SoundAlerter.Emitter
     local context = emitter:Context("proximity")
-    context.channel, context.category, context.guid, context.name, context.class = "Master", "proximityAlerts", guid, unitName, unitClass
+    context.channel, context.category, context.guid, context.name, context.class = "Master", "proximityAlerts", guid, fullName, unitClass
     if shared and not silent then
         context.sound = "sharedintel.mp3"
     elseif not shared and not silent and not (watched and SoundAlerter:WatchFiredNow(guid)) then
@@ -1272,7 +1284,7 @@ function Proximity:Consider(unit, allySpotted)
     if not open(p, now) then return false end
     local quietRiders = not allySpotted and not p.proximityAlertRiders
     if quietRiders and SA_Plates.IsWatched(unit) then return false end
-    if not UnitExists(unit) or not UnitIsPlayer(unit) or not UnitIsEnemy("player", unit) then return false end
+    if not SA_EnemyUnit.IsEnemyPlayer(unit) then return false end
     if not allySpotted and not UnitIsVisible(unit) then return false end
     if quietRiders and SA_Plates.InTransit(unit) then
         SA_Plates.Watch(unit, landed)
@@ -1285,34 +1297,20 @@ function Proximity:Consider(unit, allySpotted)
     if not cooledDown(p, guid, now) then return false end
     if SoundAlerter:IsHushed(guid) then return false end
 
-    local unitName, secondName = UnitName(unit)
-    local _, unitClass = UnitClass(unit)
-    local unitLevel = UnitLevel(unit)
+    local who = SA_EnemyUnit.Read(unit)
+    local unitName, secondName, fullName, unitClass, unitLevel = who.name, who.second, who.full, who.class, who.level
+    if who.fromBoard then SoundAlerter:Debug("Scoreboard", "%s class taken from the scoreboard: %s", unit, unitClass) end
 
-    if not Plain(unitClass) and p.scoreboardClassFallback then
-        local mapped = SA_Scoreboard.ClassFor(SoundAlerter.scoreboardClasses, Plain(unitName), Plain(secondName))
-        if mapped then
-            SoundAlerter:Debug("Scoreboard", "%s class taken from the scoreboard: %s", unit, mapped)
-            unitClass = mapped
-        end
-    end
-
-    if not Plain(unitName) then
+    if not unitName then
         retryIdentity(unit, guid, allySpotted, now)
         return false
     end
-    if not Plain(unitClass) then
-        if not (byName and retryAt[guid]) then
-            retryIdentity(unit, guid, allySpotted, now)
-            return false
-        end
-        unitClass = nil
+    if not unitClass and not (byName and retryAt[guid]) then
+        retryIdentity(unit, guid, allySpotted, now)
+        return false
     end
     local diag = SoundAlerter.diag
-    if issecretvalue(unitLevel) then
-        diag.levelHidden = diag.levelHidden + 1
-        unitLevel = -1
-    end
+    if who.levelHidden then diag.levelHidden = diag.levelHidden + 1 end
 
     local band = SoundAlerter:GetApproxRange(unit) or (allySpotted and "Spotted" or nil)
     if not bandAllows(p, band) then return false end
@@ -1322,7 +1320,7 @@ function Proximity:Consider(unit, allySpotted)
     if byName then diag.nameKeyed = diag.nameKeyed + 1 end
 
     local sighting = ProximityToasts:Sighting()
-    sighting.guid, sighting.name, sighting.second, sighting.class, sighting.level = guid, unitName, Plain(secondName), unitClass, unitLevel
+    sighting.guid, sighting.name, sighting.second, sighting.class, sighting.level = guid, unitName, secondName, unitClass, unitLevel
     sighting.band, sighting.unit, sighting.nearby = band, not allySpotted and unit or nil, SA_Plates.Count()
     fire(sighting)
 
@@ -1330,7 +1328,7 @@ function Proximity:Consider(unit, allySpotted)
         noteChat(unit, unitName, unitClass, unitLevel)
     end
     if not allySpotted and not byName then
-        SoundAlerter:ShareAlert("P", guid, 0, unitClass, unitLevel, unitName)
+        SoundAlerter:ShareAlert("P", guid, 0, unitClass, unitLevel, fullName)
     end
     return true
 end
@@ -1342,7 +1340,9 @@ function Proximity:ConsiderShared(guid, unitClass, unitName, unitLevel, sender)
     alerted[guid] = now
     SA_Plates.ClearPending(guid)
     local sighting = ProximityToasts:Sighting()
-    sighting.guid, sighting.name, sighting.class, sighting.level = guid, unitName, unitClass, unitLevel or -1
+    local main, second = SA_Watchlist.Split(unitName, false)
+    sighting.guid, sighting.name, sighting.second = guid, main or unitName, second ~= "" and second or nil
+    sighting.class, sighting.level = unitClass, unitLevel or -1
     sighting.band, sighting.title, sighting.shared = "Spotted", "Spotted by " .. sender, true
     fire(sighting)
     return true

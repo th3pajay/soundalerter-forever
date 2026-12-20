@@ -493,18 +493,25 @@ end
 
 function Controller:OnCombatEnd()
     self.endedAt = GetTime()
-    self.holdToken = (self.holdToken or 0) + 1
-    local token = self.holdToken
     self.state = "held"
     Strip.SetDot(self.view, "held")
     self:Dim()
+    self:Hold()
+end
+
+function Controller:Hold()
+    self.holdToken = (self.holdToken or 0) + 1
+    local token = self.holdToken
     C_Timer.After(Strip.HOLD, function()
         if token == self.holdToken and self.state == "held" then self:ShowSession() end
     end)
 end
 
 function Controller:OnFold(fold)
-    if self.state ~= "held" or not fold then return end
+    if not fold then return end
+    if self.state == "session" then self:ShowSession() end
+    if self.state ~= "held" then return end
+    self:Hold()
     local dps, ratios = Model.FightRatios(self.meter:Store(), fold.fight, fold.kind)
     Strip.SetKind(self.view, fold.kind, fold.session.name)
     Strip.SetPlain(self.view, dps, fold.fight.damage, fold.fight.healing, ratios, self.counter)

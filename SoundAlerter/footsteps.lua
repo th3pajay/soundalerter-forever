@@ -131,7 +131,7 @@ function SoundAlerter.PlayerWorldPosition()
 end
 
 local function Unusable()
-    if Plain(IsInInstance()) then return true end
+    if SA_ZoneKind.InInstance() then return true end
     if UnitOnTaxi and Plain(UnitOnTaxi("player")) then return true end
     return false
 end
@@ -507,7 +507,7 @@ function Footsteps:Debug()
     print("Facing: "..show(GetPlayerFacing and GetPlayerFacing()).."  rotateMinimap: "..show(GetCVar("rotateMinimap")))
     print("Zoom: "..show(zoom).."  minimapZoom: "..show(GetCVar("minimapZoom")).."  minimapInsideZoom: "..show(GetCVar("minimapInsideZoom")))
     print("View radius: "..show(ViewRadius()).."  table radius: "..show(self.radiusYards).."  minimap width: "..show(Minimap:GetWidth()).."  compass shown: "..show(CompassShown()).."  rotates: "..show(MinimapRotates(self.db.rotation)).."  ignored: "..show(C_Minimap and C_Minimap.IsRotateMinimapIgnored and C_Minimap.IsRotateMinimapIgnored()))
-    print("In instance: "..show(Plain(IsInInstance())).."  on taxi: "..show(UnitOnTaxi and Plain(UnitOnTaxi("player"))))
+    print("In instance: "..show(SA_ZoneKind.InInstance()).."  on taxi: "..show(UnitOnTaxi and Plain(UnitOnTaxi("player"))))
     local flags = self.lastFlags or {}
     print("Entering world flags: initialLogin="..show(flags[1]).." reloadingUi="..show(flags[2]).."  restore: "..show(self.lastAction))
     print("Trail: "..self:GetCount().." points, segment "..show(self.trail.seg).."  server time: "..show(Now()).."  saved at: "..show(self.trail.savedAt))

@@ -67,7 +67,7 @@ function MinimapButton:ShowMenu(owner)
         { "Snoozed", SA_Actions.Snoozed, "snooze" },
         { "Chat alerts", function() return not profile().chatalerts end, "chat" },
         { "Notices", function() return SoundAlerter.Notices and SoundAlerter.Notices.db and SoundAlerter.Notices.db.enabled end, "notices" },
-        { "Bars locked", function() local _, states = SA_Actions.Lockable() return not Model.AnyUnlocked(states) end, "lockbars" },
+        { "Displays locked", function() local _, states = SA_Actions.Lockable() return not Model.AnyUnlocked(states) end, "lockbars" },
     }
     MenuUtil.CreateContextMenu(owner, function(_, root)
         root:CreateTitle("SoundAlerter")

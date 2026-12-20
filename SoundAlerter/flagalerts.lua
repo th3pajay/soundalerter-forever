@@ -231,7 +231,7 @@ end
 
 function FlagAlerts:OnZoneChanged()
     self.myTeam = nil
-    local mapID = SA_ZoneKind.Kind() == "battleground" and GetInstanceInfo and select(8, GetInstanceInfo()) or nil
+    local mapID = SA_ZoneKind.Kind() == "battleground" and select(2, SA_ZoneKind.Instance()) or nil
     self.patternMode = PATTERN_MODE_BY_MAP[mapID] or "both"
     self:UpdateEventRegistration()
 end

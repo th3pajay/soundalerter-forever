@@ -81,10 +81,11 @@ function View.Items(text, isGuild, statsFor, seenFor)
         local main, second = SA_Watchlist.Split(entry, isGuild)
         if key and main then
             local item = { entry = entry, key = key, main = main, second = second, at = 0 }
-            local stat = statsFor and statsFor(main)
+            item.full = second ~= "" and (main .. " " .. second) or main
+            local stat = statsFor and statsFor(item.full)
             local seen = seenFor and seenFor(key)
             if stat then
-                item.at, item.alerts, item.class = stat.lastSeen or 0, stat.totalAlerts, Known(stat.class)
+                item.alerts, item.at, item.class = stat.totalAlerts, stat.lastSeen or 0, Known(stat.class)
             end
             if seen then
                 if (seen.at or 0) >= item.at then item.at = seen.at or 0 end
@@ -93,7 +94,7 @@ function View.Items(text, isGuild, statsFor, seenFor)
                 if isGuild then
                     item.who = seen.name
                 else
-                    if item.second == "" and type(seen.second) == "string" then item.second = seen.second end
+                    if second == "" and type(seen.name) == "string" and seen.name:lower() ~= key then item.seenAs = seen.name end
                     item.level, item.race = seen.level, seen.race
                     item.x, item.y = seen.x, seen.y
                 end
@@ -124,20 +125,28 @@ function View.Known(items)
     return known
 end
 
+local function KnownKeys(text, isGuild)
+    local known = {}
+    for _, entry in ipairs(SA_Watchlist.Entries(text)) do
+        local key = SA_Watchlist.Normalize(entry, isGuild)
+        if key then known[key] = entry end
+    end
+    return known
+end
+
 function View.Preview(text, value, isGuild, known)
+    local several
+    value, several = SA_Watchlist.Single(value, isGuild)
+    if several then return "Add one " .. (isGuild and "guild" or "player") .. " at a time.", true end
     local main, second = SA_Watchlist.Split(value, isGuild)
     if not main then return nil end
-    local key = SA_Watchlist.Normalize(value, isGuild)
-    if known then
-        if known[key] then return "Already on your list as " .. known[key] .. ".", true end
-    else
-        for _, entry in ipairs(SA_Watchlist.Entries(text)) do
-            if SA_Watchlist.Normalize(entry, isGuild) == key then return "Already on your list as " .. entry .. ".", true end
-        end
-    end
+    known = known or KnownKeys(text, isGuild)
+    local entry = known[SA_Watchlist.Normalize(value, isGuild)]
+    if entry then return "Already on your list as " .. entry .. ".", true end
     if isGuild then return "Adds guild " .. main .. "." end
-    if second ~= "" then return "Adds " .. main .. " with second name " .. second .. "." end
-    return "Adds " .. main .. "."
+    if second == "" then return "Adds every player named " .. main .. ". Type both names for one player." end
+    if known[main:lower()] then return "Replaces " .. main .. " with only " .. main .. " " .. second .. "." end
+    return "Adds " .. main .. " with second name " .. second .. "."
 end
 
 local function Safe(text)
@@ -155,9 +164,9 @@ local function StatsOn(settings)
     return stats and stats.enabled and true or false
 end
 
-local function StatsFor(main)
+local function StatsFor(name)
     local stats = SoundAlerter.Statistics
-    return stats and stats.EnemyRecord and stats:EnemyRecord(main) or nil
+    return stats and stats.EnemyRecord and stats:EnemyRecord(name) or nil
 end
 
 local function SeenFor(isGuild)
@@ -176,12 +185,19 @@ local function ShowTooltip(row)
     if not item then return end
     GameTooltip:SetOwner(row.frame, "ANCHOR_RIGHT")
     local r, g, b = ClassRGB(item.class)
-    local title = state.isGuild and item.main or (item.main .. (item.second ~= "" and (" " .. item.second) or ""))
-    GameTooltip:SetText(Safe(title), r or 1, g or 1, b or 1)
+    GameTooltip:SetText(Safe(item.full), r or 1, g or 1, b or 1)
     local dim, any = 0.6, false
     local who = not state.isGuild and View.Who(item)
     if who then
         GameTooltip:AddLine(Safe(who), 0.9, 0.92, 0.94)
+        any = true
+    end
+    if not state.isGuild and item.second == "" then
+        GameTooltip:AddLine("Matches every player named " .. Safe(item.main), dim, 0.65, 0.7)
+        any = true
+    end
+    if item.seenAs then
+        GameTooltip:AddLine("Last seen as " .. Safe(item.seenAs), dim, 0.65, 0.7)
         any = true
     end
     if state.statsOn and item.at > 0 then
@@ -201,14 +217,14 @@ local function ShowTooltip(row)
         any = true
     end
     if state.statsOn and item.alerts then
-        GameTooltip:AddLine("Alerts from them: " .. item.alerts, dim, 0.65, 0.7)
+        GameTooltip:AddLine((item.second == "" and "Alerts from players named " .. Safe(item.main) or "Alerts from them") .. ": " .. item.alerts, dim, 0.65, 0.7)
         any = true
     end
     if not any then GameTooltip:AddLine("Not seen yet.", dim, 0.65, 0.7) end
     local hitList = SoundAlerter.HitList
     if hitList and hitList.Entry then
         local kind = state.isGuild and "g" or "p"
-        local entry = hitList:Entry(kind, item.main)
+        local entry = hitList:Entry(kind, item.full)
         if entry then GameTooltip:AddLine(string.format("Wanted #%d on the global list, score %+d", entry.rank or 0, entry.score or 0), 1, 0.69, 0.23) end
         GameTooltip:AddLine("Right-click: your list and votes", dim, 0.65, 0.7)
     end
@@ -277,7 +293,7 @@ local function NewRow(state, index)
         local item = row.item
         local hitList = SoundAlerter.HitList
         if button ~= "RightButton" or not item or not (hitList and hitList.OpenMenu) then return end
-        hitList:OpenMenu(frame, Safe(item.main), item.main, item.class, { class = item.class }, state.isGuild and "g" or "p")
+        hitList:OpenMenu(frame, Safe(item.full), item.full, item.class, { class = item.class }, state.isGuild and "g" or "p")
     end)
     remove:SetScript("OnClick", function()
         local item = row.item
@@ -306,7 +322,10 @@ local function FillRow(row, item, statsOn, flashKey, now)
     end
     row.main:SetText(Safe(item.main))
     local n = 0
-    if item.second and item.second ~= "" then n = n + 1 parts[n] = Safe(item.second) end
+    if not row.state.isGuild then
+        n = n + 1
+        parts[n] = item.second ~= "" and Safe(item.second) or item.seenAs and ("any second name, last " .. Safe(item.seenAs)) or "any second name"
+    end
     if item.who then n = n + 1 parts[n] = Safe(item.who) end
     local who = not row.state.isGuild and View.Who(item)
     if who then n = n + 1 parts[n] = Safe(who) end
@@ -355,7 +374,8 @@ local function UpdatePreview(state)
 end
 
 local function Add(state)
-    local value = state.box:GetText()
+    local value, several = SA_Watchlist.Single(state.box:GetText(), state.isGuild)
+    if several then SA_MenuFX.Shake(state.box) end
     local main, second = SA_Watchlist.Split(value, state.isGuild)
     if not main then return end
     local clean = second ~= "" and (main .. " " .. second) or main

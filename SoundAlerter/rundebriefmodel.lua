@@ -219,8 +219,8 @@ local function fillLoot(loot, session)
     end
     Gold.Complete(book)
     loot.coins, loot.quest, loot.other = book.coins, book.quest, book.other
-    loot.itemValue = book.grey + book.white + book.green
-    loot.total = loot.coins + loot.quest + loot.other + loot.itemValue
+    local _, itemValue, _, total = Gold.Totals(book)
+    loot.itemValue, loot.total = itemValue, total
     fillItems(loot.items, book)
     return loot
 end

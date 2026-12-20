@@ -1115,9 +1115,11 @@ function Model.SendingCount(db)
     return count, #Model.CHAT_AREAS
 end
 
-function Model.PlaceFor(inInstance, instanceType, inGroup)
-    if inInstance and instanceType == "pvp" then return "bg" end
-    if inInstance and instanceType == "arena" then return "arena" end
+local VOICE_PLACE = { battleground = "bg", arena = "arena" }
+
+function Model.PlaceFor(kind, inGroup)
+    local place = VOICE_PLACE[kind]
+    if place then return place end
     if inGroup then return "party" end
     return "solo"
 end

@@ -1,5 +1,107 @@
 # Changelog
 
+## 0.4.14
+
+## Loose Ends
+
+### Improved
+
+Damage meter
+- **The Gold tab compares gold per hour with your week.** A chip on Gold per hour shows how this session or today does against the last seven days.
+  - On the Gold tab, the session list shows each session's net gold instead of its fights.
+  - The Other income tooltip shows how much of it came from vendor sales.
+- **You can post what any tab shows.** The button posts the tab you are on and names the channel. It used to post a party ranking from every tab, healing from DEF and damage from most others.
+  - The arrow next to it opens a menu: pick the list, 3, 5 or all rows, and Say, Party, Raid, Guild, a whisper to your target, or only you. It shows the exact lines first.
+  - Each row is its own chat line. You can post once every 5 seconds, and not in combat.
+
+Hit List
+- **The Global list says when it holds only your own votes.** "Only your votes so far" shows under the list until another player's vote reaches you, so an empty board no longer looks broken.
+- **Chat lines about spotted players now show coordinates.** When another player reports someone on your list or a wanted player, the spot follows the zone, as in "reported in Mount Hyjal 53.4, 12.7". Reports from your own zone show it too.
+- **The Hit List tells players with the same main name apart.** Your own list, the global list, hunts, takedowns, deaths, last seen and the Hunters ranking now go by both names.
+  - Adding someone from a toast, the map, the Enemy Finder or the key binding saves both names. If you type only the main name, the entry matches every player who has it, and its row says so.
+  - Names already on your list without a second name stay that way. Right-click the player and pick "Keep only" to narrow the entry, or type both names in the add box. The entry's own right-click menu offers the same for up to five players seen with that name.
+  - Your takedowns and rank carry over to both names.
+  - Statistics count enemies by both names too, and so does the player count of Global statistics. An old record goes to the first enemy you meet with that main name and class.
+  - Players on older versions do not see votes, kill reports or takedowns for players with two names until they update. Guild votes still reach them.
+- **A hunt survives a reload or relog.** The strip comes back for that character and your waypoint stays where it is until the next report. It used to end without a word.
+
+Global sightings
+- **The same right-click menu everywhere.** Enemies on the zone card now have the menu of the map icons. Alerts, Hit List rows and the hunt strip add Set waypoint, Tell group, Find, Hide and Copy while that player has a recent sighting.
+- **An icon for several enemies now names them.** Its tooltip lists up to five others on that spot with level and age, not just a number.
+
+![Right-click an enemy on an alert, a map icon, the zone card, the Hit List or the hunt strip: all five open the same menu](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/enemy-menu.png)
+
+Options
+- **Resetting asks first.** "Reset to defaults" and "Reset position" need a second click. One click used to reset every tab of the page.
+- **Lock or unlock every display at once.** The minimap menu and the key binding now also cover Trinket Menu, Notices, Diminishing Returns, PulseDown, Damage Meter, Speed Meter and Custom Alerts. A "Lock all displays" button shows at the top of the screen while any is unlocked.
+  - Displays you have switched off are left alone.
+- **`/sa help` is short.** It lists the everyday commands, and `/sa help more` the ones for troubleshooting. A mistyped command now says so; it used to open or close the options.
+- **General now has an "Alert in every zone" switch.** It replaces the Enabled switch in the corner, which never turned the addon off, so the page could say Disabled while alerts played.
+  - The volume and minimap settings no longer grey out while it is off.
+- **The first login after an update sums up the release in a few lines.** It used to show only the release name. `/sa whatsnew` still has the full list.
+
+Trinket Menu
+- **Every button now works the same way.** Click uses or equips, the mouse wheel picks the next choice, and right-click lists all choices and keeps the list open.
+  - On a trinket, the wheel's pick goes on 0.7 seconds after you stop scrolling. Scroll back to the one you wear to cancel.
+  - On consumables, the wheel replaces right-click for switching to the next one you carry, also in combat.
+  - Swapping top and bottom, and using the main-hand effect, moved from right-click to middle-click. The swap is also a button in the trinket list.
+  - The lists of sets and weapons have save buttons. Shift-click still saves.
+  - The weapon list shows your two saved pairs above the weapons in your bags.
+  - "Lists on hover" in the options now covers all buttons, including sets.
+
+![Trinket Menu controls: click uses or equips, the wheel picks the next choice, right-click lists all choices, for all five buttons](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/trinket-controls.png)
+
+### Fixed
+
+Trinket Menu
+- **The gear set button showed the set you were not wearing.** Its icon and name are now the set you have on, and the set a click puts on sits in the small corner icon, like on the weapon button.
+  - With a few pieces swapped out, such as a trinket, it still shows that set, greyed.
+
+Hit List
+- **Members of a guild on your list could stay unmarked on the map and in the Enemy Finder.** It happened when another player reported them before you met them. They are now marked as soon as you see them, and later reports alert you too.
+- **Alerts from your party did not tag listed or wanted players you had not met yet.** The tag and the icon frame now show at once.
+- **A wanted player from a guild on your list was treated only as wanted on the map.** Your own list now always comes first, so they alert you even with wanted alerts off. Their rank and wanted frame stay.
+- **A hunted player who was on no list lost the hunted frame on alerts.** It now stays until you stop the hunt.
+- **A vote you took back could stay on other players' lists for up to a week.** This happened when they were offline at that moment, or when you reloaded before it could be sent. It is now saved until it is sent, and repeated for a week so players who were offline hear it too.
+- **Adding an enemy from an older map icon could move their last seen spot back in time.** A hunt could then send you to the old place. The newest spot now always stays, and the icon still fills in a missing level, race or class.
+- **In battlegrounds, enemies you hunted or added had no class when the game hid it.** The hunt key, the add key and takedowns now take the class from the scoreboard, as proximity alerts do, while "Use battleground scoreboard for class" is on.
+- **The add key also took players of your own faction.** They could never match, since the Hit List only checks enemies. It now takes only enemy players and says so otherwise.
+- **Typing a player as "Main, Second" saved two entries.** Each then matched everyone with that name. It now saves one player, and asks for one at a time if you type several.
+  - Pairs already split stay on your list. Remove the extra entry and type both names in the add box.
+
+Global sightings
+- **`/sa global mute` only worked with the exact capitals.** Names now match either way, also for players you muted before.
+  - `/sa global unmute` with only the main name now lifts every player ignored under it, also those ignored automatically, and names them.
+  - `/sa global` also counts Hit List messages.
+
+Damage meter
+- **Logging in counted your last fights again.** About 30 old fights came back as a new session, or were added to your dungeon run a second time. Each fight now counts once.
+  - Sessions already saved twice stay in your history until newer ones replace them.
+  - Party members' spells from before a login stay readable while the game still has the fight.
+- **Switching the meter on could count fights from while it was off**, for example after a profile change. It now starts from that moment.
+- **Pulling again within a few seconds lost damage.** The game goes on with the same fight, but the meter had already saved it, and the new hits and casts went to your next fight. A fight is now saved once it has been quiet for 6 seconds.
+  - Shares, records and averages appear about 5 seconds later than before, then stay on the strip for 10 seconds.
+  - Fight lengths are no longer about a second too long, so DPS is a little higher on short fights.
+- **Gold kept old meter sessions open.** Selling, repairing or looting restarted the 30-minute idle clock, so the next day's fights could join an old dungeon run. Gold now goes into the session for where you are, and a stale session closes first, the same as for fights.
+  - Gold from a new dungeon no longer goes into your previous run before the first pull.
+  - Battleground gold counts only in Today and Week, and world gold no longer goes into a world PvP session.
+  - Sessions already saved stay as they are.
+- **Gold per hour counted idle time.** Time now counts toward the session it passed in. A gap of more than 30 minutes with no gold change counts as away, and the time up to a loading screen is kept.
+- **Loot you sold was counted twice in the gold totals.** Its vendor value counted once as item value and again as income. Sales at a vendor now come off the item value, so the totals, shares and dungeon debrief count it once.
+
+PvP Kit
+- **The restock reminder repeated after a reload while you were queued.** It now comes only when you join a queue, and no longer misses one after you switch the reminder off and on.
+
+Diminishing Returns
+- **In battlegrounds, the Diminishing Returns row carried one enemy's crowd control over to the next.** The game hides player IDs there, so a first stun could show as a second, and the "immune" voice could play by mistake. The row now goes by the enemy's name, and starts empty on a new target when the name is hidden too.
+
+Custom alerts
+- **Custom alerts set to a zone did not notice you entering or leaving an inn or city.** A rule for the open world could stay on inside a city until something else changed. Rules are now checked again the moment the zone changes.
+
+Voice alerts
+- **A "down" voice could play while the buff was still up.** When the game hides an enemy's auras, as in battlegrounds and duels, a buff the addon could no longer read counted as ended. It now counts as ended only when the game says so.
+  - The addon also stops looking up every spell on your list while auras are hidden, which saves work in big fights. /sa stats shows how many of these checks it skipped.
+
 ## 0.4.13
 
 ## The Italian Job

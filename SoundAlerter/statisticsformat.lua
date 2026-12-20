@@ -13,6 +13,7 @@ local DANGER_MEDIUM = 3
 local ROW_BAR_WIDTH = 110
 local ROW_BAR_HEIGHT = 8
 local NAME_LIMIT = 22
+local ENEMY_LIMIT = 26
 
 local TREND_MARKS = {
     increasing = "|cff00FF00+|r",
@@ -146,7 +147,7 @@ function Format.EnemyRows(list, limit)
     for i = 1, count do
         local enemy = list[i]
         local r, g, b = Format.ClassColor(enemy.class)
-        rows[i] = rank(i) .. "  " .. colorHex(r, g, b) .. truncate(enemy.name, NAME_LIMIT) .. RESET ..
+        rows[i] = rank(i) .. "  " .. colorHex(r, g, b) .. truncate(enemy.name, ENEMY_LIMIT) .. RESET ..
             "  " .. GREY .. className(enemy.class) .. RESET ..
             "  " .. GREEN .. Format.Number(enemy.alerts) .. RESET ..
             GREY .. " " .. rounded(enemy.percentage) .. "%" .. RESET ..

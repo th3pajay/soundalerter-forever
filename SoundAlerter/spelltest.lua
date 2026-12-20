@@ -28,10 +28,9 @@ local function SecretsActive()
 end
 
 local function Zone()
-    local ok, inInstance, kind = pcall(IsInInstance)
-    if not ok then return "unknown" end
-    inInstance, kind = Plain(inInstance), Plain(kind)
-    if inInstance and type(kind) == "string" then return kind end
+    if not SA_ZoneKind.InInstance() then return "world" end
+    local kind = SA_ZoneKind.Reported()
+    if type(kind) == "string" then return kind end
     return "world"
 end
 

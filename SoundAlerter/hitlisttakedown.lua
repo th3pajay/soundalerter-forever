@@ -123,15 +123,10 @@ local function Made(hunter, target, class, guild, minute, mapID, x, y, own, unra
     return made
 end
 
-local function Listed(name, guild)
-    if HitList:Has(name) then return true end
-    if not guild then return false end
-    return SoundAlerter:IsWatchedGuild(guild) or HitList:Wanted(name, guild) ~= nil
-end
-
 local function EnemyName(unit)
-    if not UnitExists(unit) or Plain(UnitIsPlayer(unit)) ~= true or Plain(UnitIsEnemy("player", unit)) ~= true then return nil end
-    return SA_COMPAT.SafeUnitName(unit)
+    if not SA_EnemyUnit.IsEnemyPlayer(unit) then return nil end
+    local who = SA_EnemyUnit.Read(unit)
+    return who.full, who.class
 end
 
 local function Forget()
@@ -169,13 +164,12 @@ end
 
 local function DeadListed(unit)
     if Plain(UnitIsDeadOrGhost(unit)) ~= true then return nil end
-    local name = EnemyName(unit)
+    local name, class = EnemyName(unit)
     if not name then return nil end
     local guild = Plain((GetGuildInfo(unit)))
     if type(guild) ~= "string" or guild == "" then guild = nil end
-    if not Listed(name, guild) then return nil end
-    local _, class = UnitClass(unit)
-    return name, Plain(class), guild
+    if not SA_HitMatch.Of(nil, name, guild) then return nil end
+    return name, class, guild
 end
 
 function HitList:SendClaim(row)
@@ -195,7 +189,7 @@ end
 
 function HitList:Claim(name, class, guild)
     local data = self:Local()
-    local own = Plain((UnitName("player")))
+    local own = SA_EnemyUnit.Name("player")
     if not data or type(own) ~= "string" then return nil end
     local mapID, x, y = HitList.PlayerSpot()
     local entry, minute = self:Wanted(name, guild), Minute()
@@ -204,7 +198,7 @@ function HitList:Claim(name, class, guild)
     if not row then return nil end
     Model.Person(data, own, Me(), time())
     self:Touch()
-    if row.map then self:Spotted(row.k, row.t, row.c, row.map, row.x, row.y, time()) end
+    if row.map then SoundAlerter:NoteSpot(row.t, row.c, row.map, row.x, row.y, time()) end
     local told = full and string.format("Not ranked: %d takedowns a day count.", Model.CLAIM_DAILY) or TOLD[self:SendClaim(row)] or "Kept on your Hunters tab."
     Say(string.format("|cffFFB03BTakedown:|r %s%s. %s", row.t, WantedAs(entry, row.g), told))
     if self:IsHunting(row.t) then
@@ -216,7 +210,7 @@ end
 
 function HitList:OnClaim(text, sender)
     if not Model.DecodeClaim(text, claim) then return "rejected" end
-    local hunter = Model.Display("p", Messaging.MainName(sender) or sender)
+    local hunter = Model.Display("p", Messaging.FullName(sender) or sender)
     if not hunter or not Model.Valid("p", hunter) then return "rejected" end
     local entry = self:Wanted(claim.name, claim.guild)
     if not entry then return "ignored" end
@@ -227,7 +221,7 @@ function HitList:OnClaim(text, sender)
     if not row then return "ignored" end
     Model.Person(data, hunter, claim.shared and claim.me or nil, time())
     self:Touch()
-    if row.map then self:Spotted(row.k, row.t, row.c, row.map, row.x, row.y, math.min(time(), row.m * 60), hunter) end
+    if row.map then SoundAlerter:NoteSpot(row.t, row.c, row.map, row.x, row.y, math.min(time(), row.m * 60), hunter) end
     local now = GetTime()
     local said = takenSaid[row.k]
     local db = self.db
@@ -359,8 +353,8 @@ end
 local function TitleOf(key)
     local titles = HitList:Titles()
     if not titles then return nil end
-    if titles.hunterKey == key then return "hunter" end
-    if titles.wantedKey == key then return "wanted" end
+    if titles.hunterKey and Model.Covers(titles.hunterKey, key) then return "hunter" end
+    if titles.wantedKey and Model.Covers(titles.wantedKey, key) then return "wanted" end
     return nil
 end
 
@@ -383,7 +377,7 @@ end
 
 local function ChampionOf(key)
     local champion = HitList:ChampionTitle()
-    return champion ~= nil and champion.hunterKey ~= nil and key == champion.hunterKey
+    return champion ~= nil and champion.hunterKey ~= nil and Model.Covers(champion.hunterKey, key)
 end
 
 function HitList:Champion(name)
@@ -459,7 +453,7 @@ function HitList:Person(name)
     local data = self:Local()
     if not data or type(name) ~= "string" then return nil end
     Model.Board(data)
-    return data.people[name:lower()]
+    return Model.Find(data.people, name:lower())
 end
 
 function HitList:TitlesOf(name, months)
@@ -506,11 +500,11 @@ local function OnUnitTooltip(tooltip)
     local ok, _, unit = pcall(tooltip.GetUnit, tooltip)
     unit = ok and Plain(unit) or nil
     if type(unit) ~= "string" or Plain(UnitIsPlayer(unit)) ~= true then return end
-    local key, main = KeyOf(SA_COMPAT.SafeUnitName(unit))
+    local key, main = KeyOf(SA_EnemyUnit.Name(unit))
     if not key then return end
     local title = TitleOf(key)
     local data = HitList:Local()
-    local record = data and Model.Board(data).all.hunters[key]
+    local record = data and Model.Find(Model.Board(data).all.hunters, key)
     local count = record and record.count or 0
     local index, rank = Model.Rank(count)
     if index > 0 then
@@ -523,7 +517,7 @@ local function OnUnitTooltip(tooltip)
     elseif title == "wanted" then
         tooltip:AddLine(SA_HitListGrove.Tag("wanted") .. "Most wanted", WANTED[1], WANTED[2], WANTED[3])
     end
-    if title ~= "wanted" and Plain(UnitIsEnemy("player", unit)) == true then
+    if title ~= "wanted" and SA_EnemyUnit.IsEnemyPlayer(unit) then
         local entry = HitList:Global(main)
         if entry then tooltip:AddLine("Wanted #" .. (entry.rank or 0) .. " on the Hit List", WANTED[1], WANTED[2], WANTED[3]) end
     end

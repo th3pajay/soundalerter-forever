@@ -72,8 +72,8 @@ local CONSUMABLE_EDGE = { 0.86, 0.69, 0.38 }
 local PREVIEW_ROW_SIZE = 16
 
 local function consumablesText()
-    return "Click uses the item shown. Right-click switches to the next one you carry, also in combat.\n"
-        .. "Hover a button for its list: what you carry first, with counts, then the rest of that kind greyed. Pick one to show it on the bar; a pick in combat waits until combat ends.\n"
+    return "Click uses the item shown. The mouse wheel switches to the next one you carry, also in combat.\n"
+        .. "Hover or right-click a button for its list: what you carry first, with counts, then the rest of that kind greyed. Pick one to show it on the bar; a pick in combat waits until combat ends.\n"
         .. "Weapon oils, stones and poisons go on your main hand. A kind you carry none of shows a grey 0."
 end
 
@@ -240,9 +240,9 @@ function SoundAlerter:BuildTrinketMenuOptions()
     local Page = SoundAlerter.Page
     local rows = {
         Page.Experimental(Page.Block("Experimental", function()
-            return "Click to use, right-click to swap, hover for bag trinkets. Swaps wait until combat ends."
+            return "Same on every button: click to use or equip, mouse wheel for the next choice, right-click for all choices. Swaps wait until combat ends."
         end, false, "General")),
-        Page.Toggle("flyout", "Bag trinkets on hover", "Hovering a trinket opens the trinkets in your bags. Click one to equip it into that slot.", false, "General"),
+        Page.Toggle("flyout", "Lists on hover", "Hovering any button opens its list: bag trinkets, sets, weapons or consumables. With this off, right-click still opens it.", false, "General"),
         Page.Toggle("tooltips", "Tooltips", "Show the item tooltip and the click hints on hover.", false, "General"),
         Page.Action("Test", "Show a sample cooldown and the waiting glow.", function()
             local active = menu()
@@ -268,11 +268,11 @@ function SoundAlerter:BuildTrinketMenuOptions()
         saveAction(1),
         saveAction(2),
         saveAction(3),
-        Page.Toggle("showGear", "Gear set button", "A fourth button that switches between two of your equipment sets, for example damage and healing gear. Swaps in combat wait until combat ends.", false, "Gear"),
+        Page.Toggle("showGear", "Gear set button", "A fourth button that switches between two of your equipment sets, for example damage and healing gear. The icon is the set you wear, the small corner icon the one a click puts on. Swaps in combat wait until combat ends.", false, "Gear"),
         Page.When("showGear", Page.Stepper(Page.Select("gearMain", "Main set", "The set you wear most. A click goes back to it.", gearOptions, false, "Gear"))),
         Page.When("showGear", Page.Stepper(Page.Select("gearAlt", "Alternate set", "The set a click switches to from the main set.", gearOptions, false, "Gear"))),
         Page.Block("Equipment sets", gearText, false, "Gear"),
-        Page.Toggle("showWeapon", "Weapon swap button", "A button after the trinkets that switches between your DPS and Healing weapons at once, also in combat. Shift-click it to save what you wear. With Notices on, each swap flashes its icon and name on screen.", false, "Weapons"),
+        Page.Toggle("showWeapon", "Weapon swap button", "A button after the trinkets that switches between your DPS and Healing weapons at once, also in combat. Shift-click it, or use its list, to save what you wear. Middle-click uses the main-hand effect. With Notices on, each swap flashes its icon and name on screen.", false, "Weapons"),
         saveWeaponAction(1),
         saveWeaponAction(2),
         Page.When("showWeapon", Page.Block("Weapon pairs", weaponText, false, "Weapons")),

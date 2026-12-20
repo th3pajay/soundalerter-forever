@@ -41,7 +41,7 @@ SA_AuraFeed = {}
 
 function SA_AuraFeed.IsDuelOpponent(unit)
     if Plain(UnitIsPlayer(unit)) ~= true or Plain(UnitCanAttack("player", unit)) ~= true then return false end
-    if Plain((IsInInstance())) ~= false then return false end
+    if SA_ZoneKind.InInstance() ~= false then return false end
     local mine, theirs = Plain((UnitFactionGroup("player"))), Plain((UnitFactionGroup(unit)))
     return type(mine) == "string" and mine ~= "" and mine == theirs
 end

@@ -29,13 +29,31 @@ local function GetDB()
 end
 
 local NAME_KEY_BYTE = 78
+local SPACE_BYTE = 32
+
+local function mainOf(name)
+	local space = name:find(" ", 1, true)
+	return space and name:sub(1, space - 1) or nil
+end
+
+local function fullName(guid, name)
+	if not name or not guid or mainOf(name) or not SoundAlerter.GlobalSightStore then return name end
+	local sights = SoundAlerter:GlobalSightStore()
+	local record = sights and sights.records[guid]
+	local full = record and record.full
+	return full and mainOf(full) == name and full or name
+end
 
 local function resolveClass(guid, name)
 	if guid:byte(1) ~= NAME_KEY_BYTE then
 		local _, class = GetPlayerInfoByGUID(guid)
 		if class then return class end
 	end
-	return SA_Scoreboard.ClassFor(SoundAlerter.scoreboardClasses, name)
+	local board = SoundAlerter.scoreboardClasses
+	local class = SA_Scoreboard.ClassFor(board, name)
+	if class then return class end
+	local main = name and mainOf(name)
+	return main and SA_Scoreboard.ClassFor(board, main) or nil
 end
 
 function Statistics:GetSettings()
@@ -973,6 +991,8 @@ local function closeMatch(matches, now, clock)
 	matches.open = nil
 end
 
+local MATCH_KIND = { arena = "arena", battleground = "battleground" }
+
 function Statistics:UpdateMatch()
 	local stats = GetDB() and GetDB().statistics
 	local now, clock = time(), GetTime()
@@ -996,9 +1016,8 @@ function Statistics:UpdateMatch()
 		matches = { list = {} }
 		stats.matches = matches
 	end
-	local _, instanceType = IsInInstance()
-	local kind = Debrief.KindOf(instanceType)
-	local zone = kind and (GetInstanceInfo and Plain((GetInstanceInfo())) or Plain(GetRealZoneText())) or nil
+	local kind = MATCH_KIND[SA_ZoneKind.Kind()]
+	local zone = kind and (SA_ZoneKind.Instance() or Plain(GetRealZoneText())) or nil
 	if matches.open and not Debrief.Continues(matches.open, kind, zone, now) then
 		closeMatch(matches, now, clock)
 	elseif matches.open then
@@ -1140,6 +1159,7 @@ function Statistics:RecordAlert(category, spellID, sourceGUID, sourceName, spell
 	local sadb = GetDB()
 	if not sadb or not sadb.statistics or not sadb.statistics.enabled then return end
 
+	sourceName = fullName(sourceGUID, sourceName)
 	dataVersion = dataVersion + 1
 	sadb.statistics.session.totalAlerts = (sadb.statistics.session.totalAlerts or 0) + 1
 	sadb.statistics.session.byCategory[category] = (sadb.statistics.session.byCategory[category] or 0) + 1
@@ -1299,7 +1319,34 @@ function Statistics:EnemyRecord(name)
 	local tracking = stats.allTime and stats.allTime.playerTracking
 	local enemies = tracking and tracking.enemies
 	if not enemies then return nil end
-	return enemies[name] or enemies[name:sub(1, 1):upper() .. name:sub(2):lower()]
+	local both = mainOf(name) ~= nil
+	if both and enemies[name] then return enemies[name] end
+	local wanted, size = name:lower(), #name
+	local found, merged
+	for key, enemy in pairs(enemies) do
+		if (#key == size or (not both and key:byte(size + 1) == SPACE_BYTE)) and key:sub(1, size):lower() == wanted then
+			if not found then
+				found = enemy
+			else
+				if not merged then
+					merged = { totalAlerts = found.totalAlerts or 0, lastSeen = found.lastSeen or 0, class = found.class }
+					found = merged
+				end
+				merged.totalAlerts = merged.totalAlerts + (enemy.totalAlerts or 0)
+				if (enemy.lastSeen or 0) > merged.lastSeen then merged.lastSeen, merged.class = enemy.lastSeen, enemy.class end
+			end
+		end
+	end
+	return found
+end
+
+local function adoptMain(enemies, met, name, class)
+	local main = mainOf(name)
+	local old = main and enemies[main]
+	if not old then return end
+	if class ~= "UNKNOWN" and old.class and old.class ~= "UNKNOWN" and old.class ~= class then return end
+	enemies[name], enemies[main] = old, nil
+	if met and met[name] == nil then met[name], met[main] = met[main], nil end
 end
 
 function Statistics:TrackEnemyPlayer(sourceGUID, sourceName, spellID, knownClass)
@@ -1321,7 +1368,9 @@ function Statistics:TrackEnemyPlayer(sourceGUID, sourceName, spellID, knownClass
 
 	local sourceClass = knownClass or resolveClass(sourceGUID, sourceName) or "UNKNOWN"
 	local firstInZone = zoneType ~= nil
+	local met = sadb.statistics.session and sadb.statistics.session.enemiesEncountered
 
+	if not enemies[sourceName] then adoptMain(enemies, met, sourceName, sourceClass) end
 	if enemies[sourceName] then
 		local enemy = enemies[sourceName]
 		enemy.totalAlerts = enemy.totalAlerts + 1
@@ -1385,7 +1434,6 @@ function Statistics:TrackEnemyPlayer(sourceGUID, sourceName, spellID, knownClass
 		end
 	end
 
-	local met = sadb.statistics.session and sadb.statistics.session.enemiesEncountered
 	local before = met and met[sourceName]
 	if met then met[sourceName] = (type(before) == "number" and before or (before and 1 or 0)) + 1 end
 	if met and not before then
@@ -1577,7 +1625,10 @@ function Statistics:OnEnable()
 		sadb.showAdvancedStatistics = nil
 	end
 	self:InitializeStatistics()
-	self:RegisterEvent("PLAYER_ENTERING_WORLD", "UpdateMatch")
+	if not self.followsPlace then
+		self.followsPlace = true
+		SA_ZoneKind.OnChange(function() if self:IsEnabled() then self:UpdateMatch() end end)
+	end
 end
 
 function Statistics:GetSortState()

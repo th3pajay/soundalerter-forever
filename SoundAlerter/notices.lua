@@ -125,19 +125,6 @@ local function ReadDurability()
     return readings
 end
 
-local function ReadQueueStatuses()
-    local statuses = {}
-    if not (GetMaxBattlefieldID and GetBattlefieldStatus) then return statuses end
-    local ok, limit = pcall(GetMaxBattlefieldID)
-    limit = ok and Plain(limit) or nil
-    if type(limit) ~= "number" then return statuses end
-    for index = 1, limit do
-        local readable, status = pcall(GetBattlefieldStatus, index)
-        statuses[index] = readable and Plain(status) or "none"
-    end
-    return statuses
-end
-
 local function Name(value)
     value = Plain(value)
     if type(value) == "string" then return value end
@@ -178,12 +165,6 @@ function Notices:CheckDurability()
     end
 end
 
-function Notices:CheckQueue()
-    if Model.NewConfirmations(self.queue, ReadQueueStatuses()) > 0 then
-        self:Fire("queue", nil)
-    end
-end
-
 function Notices:OnEvent(event, ...)
     if event == "DUEL_REQUESTED" then
         self:Fire("duel", Name((...)))
@@ -194,7 +175,7 @@ function Notices:OnEvent(event, ...)
     elseif event == "PARTY_INVITE_REQUEST" then
         self:Fire("invite", Name((...)))
     elseif event == "UPDATE_BATTLEFIELD_STATUS" then
-        self:CheckQueue()
+        if self.newPops() > 0 then self:Fire("queue", nil) end
     elseif event == "LFG_PROPOSAL_SHOW" then
         self:Fire("queue", nil)
     elseif event == "READY_CHECK" then
@@ -1841,8 +1822,7 @@ function Notices:Apply()
     for _, event in ipairs(EVENTS) do
         pcall(self.frame.RegisterEvent, self.frame, event)
     end
-    self.queue = {}
-    Model.NewConfirmations(self.queue, ReadQueueStatuses())
+    self.newPops = SA_COMPAT.QueueWatcher("confirm")
     local percent = Model.LowestPercent(ReadDurability())
     self.durability = {}
     if percent then Model.DurabilityCrossing(self.durability, percent, db.durabilityThreshold or DEFAULT_THRESHOLD) end
@@ -1882,7 +1862,6 @@ end
 function Notices:Initialize()
     if self.initialized then return end
     self.fired = {}
-    self.queue = {}
     self.durability = {}
     self.frame = CreateFrame("Frame")
     self.frame:SetScript("OnEvent", function(_, event, ...) Notices:OnEvent(event, ...) end)

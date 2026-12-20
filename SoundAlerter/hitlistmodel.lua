@@ -10,6 +10,7 @@ Model.OWN = "@self"
 Model.DAILY = 3
 Model.LIFE = 7
 Model.MINE = 40
+Model.TAKES = 10
 Model.MAX_LENGTH = 240
 Model.MAX_ITEMS = 16
 Model.LIMITS = 2000
@@ -46,14 +47,46 @@ function Model.Display(kind, name)
         return value
     end
     if kind ~= "p" then return nil end
-    local main = string_match(name, "^%s*([^%s%-]+)")
-    return main
+    local main, rest = string_match(name, "^%s*([^%s%-]+)%s*([^%-]*)")
+    if not main then return nil end
+    rest = string_gsub(Trim(rest), "%s+", " ")
+    if rest == "" then return main end
+    return main .. " " .. rest
+end
+
+function Model.Main(key)
+    return string_match(key, "^(%S+) ")
+end
+
+function Model.Covers(entryKey, key)
+    return entryKey == key or Model.Main(key) == entryKey
+end
+
+function Model.Find(map, key)
+    local hit = map[key]
+    if hit ~= nil then return hit end
+    local main = Model.Main(key)
+    return main and map[main] or nil
+end
+
+local function Wide(kind, name)
+    return kind == "p" and string_find(name, " ", 1, true) ~= nil
+end
+
+function Model.Head(letter, name)
+    return (name and Wide("p", name) and "W2|" or "W1|") .. letter .. "|"
+end
+
+function Model.Letter(text)
+    return type(text) == "string" and string_match(text, "^W[12]|(%u)|") or nil
 end
 
 function Model.Valid(kind, name)
     if type(name) ~= "string" then return false end
     if kind == "p" then
-        return #name >= 2 and #name <= 36 and string_find(name, "^[%a\128-\255]+$") ~= nil
+        local main, rest = string_match(name, "^([%a\128-\255]+)(.*)$")
+        if not main or #main < 2 or #main > 36 then return false end
+        return rest == "" or (#rest <= 49 and string_find(rest, "^ [%a\128-\255'][%a\128-\255' ]*$") ~= nil)
     end
     if kind == "g" then
         return #name >= 2 and #name <= 72 and string_find(name, "^[%a\128-\255][%a\128-\255 ]*$") ~= nil
@@ -69,6 +102,27 @@ end
 
 function Model.NewStore()
     return { entries = {}, count = 0, version = 0, mine = { day = 0, ups = 0, downs = 0, votes = {} } }
+end
+
+function Model.Entry(store, kind, name)
+    local id = Model.Id(kind, name)
+    if not id then return nil end
+    if store.entries[id] then return store.entries[id] end
+    local main = kind == "p" and Model.Main(string_sub(id, 3))
+    return main and store.entries["p:" .. main] or nil
+end
+
+function Model.Resolve(store, name)
+    local id, display = Model.Id("p", name)
+    if not id or store.entries[id] or Model.Main(string_sub(id, 3)) then return display or name end
+    local key, found = string_sub(id, 3), nil
+    for _, entry in pairs(store.entries) do
+        if entry.kind == "p" and Model.Main(entry.name:lower()) == key then
+            if found then return display end
+            found = entry.name
+        end
+    end
+    return found or display
 end
 
 local function Rescore(store, id, entry)
@@ -123,7 +177,13 @@ function Model.Check(store)
     end
     if type(mine.owed) ~= "table" then mine.owed = nil end
     for char, list in pairs(mine.owed or {}) do
-        if type(list) ~= "table" then mine.owed[char] = nil end
+        if type(list) ~= "table" then
+            mine.owed[char] = nil
+        else
+            for id, take in pairs(list) do
+                if type(take) == "number" then list[id] = { d = take } elseif type(take) ~= "table" or type(take.d) ~= "number" then list[id] = nil end
+            end
+        end
     end
     mine.day = type(mine.day) == "number" and mine.day or 0
     mine.ups = type(mine.ups) == "number" and mine.ups or 0
@@ -206,6 +266,13 @@ function Model.Apply(store, voter, kind, name, class, sign, day)
     return true, true
 end
 
+function Model.Rekey(entry, old, new)
+    local votes = entry.votes
+    if votes[old] == nil or votes[new] ~= nil then return false end
+    votes[new], votes[old] = votes[old], nil
+    return true
+end
+
 function Model.Prune(store, day)
     local cutoff = day - Model.LIFE
     for id, entry in pairs(store.entries) do
@@ -265,15 +332,56 @@ local function DropOldestMine(mine)
     if count >= Model.MINE and oldest then mine.votes[oldest] = nil end
 end
 
-function Model.Owes(mine, char, id, day)
+function Model.Owes(mine, char, id, name, day)
     local owed = mine.owed or {}
     mine.owed = owed
     owed[char] = owed[char] or {}
-    owed[char][id] = day
+    owed[char][id] = { d = day, n = name }
 end
 
 function Model.Owed(mine, char)
     return char and mine.owed and mine.owed[char] or nil
+end
+
+function Model.NextTake(mine, char)
+    local list = Model.Owed(mine, char)
+    if not list then return nil end
+    for id, take in pairs(list) do
+        if not take.sent then return id, take end
+    end
+    return nil
+end
+
+function Model.NextAgain(mine, char, again)
+    local list = again[1] and Model.Owed(mine, char)
+    if not list then return nil end
+    for index = #again, 1, -1 do
+        local id = again[index]
+        if list[id] then return id, list[id] end
+        again[index] = nil
+    end
+    return nil
+end
+
+function Model.TakeSent(mine, char, id, again)
+    local list = Model.Owed(mine, char)
+    if list and list[id] then list[id].sent = true end
+    if again[#again] == id then again[#again] = nil end
+end
+
+function Model.TakesAgain(mine, char, out)
+    for index = #out, 1, -1 do out[index] = nil end
+    local list = Model.Owed(mine, char)
+    if not list then return out end
+    for id, take in pairs(list) do
+        if take.sent then out[#out + 1] = id end
+    end
+    table_sort(out, function(a, b)
+        if list[a].d ~= list[b].d then return list[a].d > list[b].d end
+        return a < b
+    end)
+    for index = #out, Model.TAKES + 1, -1 do out[index] = nil end
+    return out
 end
 
 function Model.Paid(mine, char, id)
@@ -293,10 +401,21 @@ function Model.Renew(mine, char, day)
         end
     end
     for other, list in pairs(mine.owed or {}) do
-        for id, at in pairs(list) do
-            if at <= day - Model.LIFE then Model.Paid(mine, other, id) end
+        for id, take in pairs(list) do
+            if take.d <= day - Model.LIFE then Model.Paid(mine, other, id) end
         end
     end
+end
+
+local function Narrow(store, mine, voter, id, day, char)
+    local main = Model.Main(string_sub(id, 3))
+    local broad = main and "p:" .. main
+    local vote = broad and mine.votes[broad]
+    if not vote then return end
+    mine.votes[broad] = nil
+    local caster = vote.by or char
+    if caster then Model.Owes(mine, caster, broad, vote.n, day) end
+    Model.Apply(store, voter, "p", vote.n, nil, 0, day)
 end
 
 function Model.Vote(store, voter, kind, name, class, sign, day, char)
@@ -307,7 +426,8 @@ function Model.Vote(store, voter, kind, name, class, sign, day, char)
     if sign == 0 then
         if not current then return "none" end
         mine.votes[id] = nil
-        if current.by and current.by ~= char then Model.Owes(mine, current.by, id, day) end
+        local caster = current.by or char
+        if caster then Model.Owes(mine, caster, id, display, day) end
         Model.Apply(store, voter, kind, display, nil, 0, day)
         return "removed"
     end
@@ -328,8 +448,9 @@ function Model.Vote(store, voter, kind, name, class, sign, day, char)
         if sign > 0 then mine.ups = mine.ups - 1 else mine.downs = mine.downs - 1 end
         return "bad"
     end
-    if current and current.by and current.by ~= char then Model.Owes(mine, current.by, id, day) end
+    if current and current.by and current.by ~= char then Model.Owes(mine, current.by, id, display, day) end
     if char then Model.Paid(mine, char, id) end
+    if kind == "p" then Narrow(store, mine, voter, id, day, char) end
     return current and "switched" or "added"
 end
 
@@ -341,30 +462,28 @@ end
 
 function Model.EncodeOne(vote)
     if not vote then return nil end
-    local text = "W1|V|" .. Item(vote)
+    local text = (Wide(vote.k, vote.n) and "W2|V|" or "W1|V|") .. Item(vote)
     if #text > Model.MAX_LENGTH then return nil end
     return text
 end
 
-function Model.EncodeTake(kind, name)
-    local display = Model.Display(kind, name)
-    if not display or not Model.Valid(kind, display) then return nil end
-    return "W1|U|" .. kind .. ":" .. display
+function Model.EncodeTake(id, take)
+    local kind, name = string_sub(id, 1, 1), take.n or string_sub(id, 3)
+    return (Wide(kind, name) and "W2|U|" or "W1|U|") .. kind .. ":" .. name
 end
 
 local items = {}
 
-function Model.EncodeAll(mine, out, char)
-    local count, used, parts = 0, 5, 0
-    for index = #out, 1, -1 do out[index] = nil end
+local function Pack(mine, out, char, wide, parts)
+    local count, used = 0, 5
     local function Flush()
         if count == 0 then return end
         parts = parts + 1
-        out[parts] = "W1|V|" .. table_concat(items, ",", 1, count)
+        out[parts] = (wide and "W2|V|" or "W1|V|") .. table_concat(items, ",", 1, count)
         count, used = 0, 5
     end
     for _, vote in pairs(mine.votes) do
-        if type(vote) == "table" and (vote.s == 1 or vote.s == -1) and (not char or not vote.by or vote.by == char) and Model.Valid(vote.k, vote.n) then
+        if type(vote) == "table" and (vote.s == 1 or vote.s == -1) and (not char or not vote.by or vote.by == char) and Model.Valid(vote.k, vote.n) and Wide(vote.k, vote.n) == wide then
             local item = Item(vote)
             if count >= Model.MAX_ITEMS or used + #item + (count > 0 and 1 or 0) > Model.MAX_LENGTH then Flush() end
             count = count + 1
@@ -374,6 +493,11 @@ function Model.EncodeAll(mine, out, char)
     end
     Flush()
     return parts
+end
+
+function Model.EncodeAll(mine, out, char)
+    for index = #out, 1, -1 do out[index] = nil end
+    return Pack(mine, out, char, true, Pack(mine, out, char, false, 0))
 end
 
 local function Parse(text, out, index)
@@ -403,14 +527,14 @@ end
 
 function Model.Decode(text, out)
     if type(text) ~= "string" or #text > Model.MAX_LENGTH or #text < 9 then return nil end
-    local head = string_sub(text, 1, 5)
+    local letter = Model.Letter(text)
     local body = string_sub(text, 6)
-    if head == "W1|U|" then
+    if letter == "U" then
         if not Parse("-" .. body .. (string_sub(body, 1, 1) == "p" and ":" or ""), out, 1) then return nil end
         out[1].sign = 0
         return "U", 1
     end
-    if head ~= "W1|V|" then return nil end
+    if letter ~= "V" then return nil end
     local count, start = 0, 1
     while true do
         local stop = string_find(body, ",", start, true)
@@ -434,6 +558,15 @@ function Model.Admit(store, voter, kind, name, sign)
         if other.votes[voter] then count = count + 1 end
     end
     return count < Model.MINE
+end
+
+function Model.Others(store)
+    for _, entry in pairs(store.entries) do
+        for voter in pairs(entry.votes) do
+            if voter ~= Model.OWN then return true end
+        end
+    end
+    return false
 end
 
 function Model.Empty(store)
@@ -557,9 +690,14 @@ end
 
 function Model.Deaths(data, name, day)
     local display = Model.Display("p", name)
-    local killer = display and data.killers[display:lower()]
-    if not killer then return 0, 0 end
-    local week, today = WeekCount(killer, day)
+    if not display then return 0, 0 end
+    local want, today, week = display:lower(), 0, 0
+    for key, killer in pairs(data.killers) do
+        if Model.Covers(want, key) then
+            local weekOf, todayOf = WeekCount(killer, day)
+            today, week = today + todayOf, week + weekOf
+        end
+    end
     return today, week
 end
 
@@ -594,7 +732,7 @@ Model.Cell = Cell
 function Model.EncodeKill(name, class, mapID, x, y)
     local display = Model.Display("p", name)
     if not display or not Model.Valid("p", display) or type(mapID) ~= "number" or mapID < 1 or mapID ~= math.floor(mapID) then return nil end
-    local text = "W1|K|" .. display .. ":" .. (CLASSES[class] and class or "") .. "|" .. mapID
+    local text = Model.Head("K", display) .. display .. ":" .. (CLASSES[class] and class or "") .. "|" .. mapID
     if type(x) == "number" and type(y) == "number" and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
         text = text .. "|" .. Cell(x) .. "|" .. Cell(y)
     end
@@ -602,8 +740,8 @@ function Model.EncodeKill(name, class, mapID, x, y)
 end
 
 function Model.DecodeKill(text, out)
-    if type(text) ~= "string" or #text > Model.MAX_LENGTH or string_sub(text, 1, 5) ~= "W1|K|" then return nil end
-    local name, class, mapID, cx, cy = string_match(text, "^W1|K|([^:|]+):(%u*)|(%d+)|?(%d*)|?(%d*)$")
+    if type(text) ~= "string" or #text > Model.MAX_LENGTH or Model.Letter(text) ~= "K" then return nil end
+    local name, class, mapID, cx, cy = string_match(text, "^W[12]|K|([^:|]+):(%u*)|(%d+)|?(%d*)|?(%d*)$")
     if not name or not Model.Valid("p", name) or (class ~= "" and not CLASSES[class]) then return nil end
     mapID = tonumber(mapID)
     if not mapID or mapID < 1 or mapID > 100000 then return nil end
@@ -615,8 +753,7 @@ function Model.DecodeKill(text, out)
 end
 
 function Model.AddReport(store, kind, name, day, now, mapID, x, y)
-    local id = Model.Id(kind, name)
-    local entry = id and store.entries[id]
+    local entry = Model.Entry(store, kind, name)
     if not entry then return nil end
     local report = entry.report
     if type(report) ~= "table" or report.day ~= day then

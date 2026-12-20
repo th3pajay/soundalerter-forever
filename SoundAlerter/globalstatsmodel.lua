@@ -120,6 +120,13 @@ local function evictOldest(store)
     end
 end
 
+function Model.Adopt(store, key, early)
+    local old = store.senders[early]
+    if not old or store.senders[key] then return false end
+    store.senders[key], store.senders[early] = old, nil
+    return true
+end
+
 function Model.Merge(store, key, day, ids, masks, count)
     local sender = store.senders[key]
     if not sender then

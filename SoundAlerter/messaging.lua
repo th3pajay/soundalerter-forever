@@ -76,6 +76,15 @@ function M.MainName(sender)
     return sender:match("^([^%s%-]+)")
 end
 
+function M.FullName(sender)
+    if type(sender) ~= "string" then return nil end
+    local main, rest = sender:match("^([^%s%-]+)%s*([^%-]*)")
+    if not main then return nil end
+    rest = rest:gsub("%s+", " "):gsub(" $", "")
+    if rest == "" then return main end
+    return main .. " " .. rest
+end
+
 function M.Offend(offenses, sender, kind, now)
     local entry = offenses[sender]
     if not entry or now - entry.start > OFFENSE_SPAN then
@@ -287,6 +296,23 @@ local function muted()
     return list
 end
 
+local mutedKeys, mutedSource = {}, nil
+
+local function nameKey(name)
+    local full = M.FullName(name)
+    return full and full:lower()
+end
+
+local function mutedIndex(list)
+    if mutedSource == list then return mutedKeys end
+    mutedKeys, mutedSource = {}, list
+    for name in pairs(list) do
+        local key = nameKey(name)
+        if key then mutedKeys[key] = true end
+    end
+    return mutedKeys
+end
+
 local function block(sender, reason, now)
     if bad[sender] then return end
     if badCount >= MAX_BAD then
@@ -302,9 +328,13 @@ end
 local function dropped(sender)
     local list = muted()
     if badCount == 0 and next(list) == nil then return false end
-    if bad[sender] or list[sender] then return true end
+    if bad[sender] then return true end
     local main = M.MainName(sender)
-    return main ~= nil and (bad[main] ~= nil or list[main] ~= nil)
+    if not main then return false end
+    if bad[main] then return true end
+    if next(list) == nil then return false end
+    local keys = mutedIndex(list)
+    return keys[main:lower()] ~= nil or keys[nameKey(sender)] ~= nil
 end
 
 local function offend(sender, kind, now)
@@ -485,8 +515,9 @@ function M.Counters(prefix)
 end
 
 function M.Mute(name)
-    local list = muted()
-    if list[name] then return end
+    local list, key = muted(), nameKey(name)
+    if not key then return false end
+    if mutedIndex(list)[key] then return true end
     local count = 0
     for _ in pairs(list) do count = count + 1 end
     if count >= MAX_MUTED then
@@ -494,16 +525,37 @@ function M.Mute(name)
         if oldest then list[oldest] = nil end
     end
     list[name] = GetServerTime()
+    mutedSource = nil
+    return true
 end
 
 function M.Unmute(name)
-    local was = bad[name] ~= nil or muted()[name] ~= nil
-    if bad[name] then
-        bad[name], badAt[name] = nil, nil
-        badCount = badCount - 1
+    local wanted = nameKey(name)
+    if not wanted then return nil end
+    local wide = not wanted:find(" ", 1, true)
+    local list, lifted, seen = muted(), {}, {}
+    local function collect(source)
+        for stored in pairs(source) do
+            local key = nameKey(stored)
+            if not seen[stored] and (key == wanted or (wide and key and M.MainName(key) == wanted)) then
+                seen[stored] = true
+                lifted[#lifted + 1] = stored
+            end
+        end
     end
-    muted()[name] = nil
-    return was
+    collect(bad)
+    collect(list)
+    for _, stored in ipairs(lifted) do
+        if bad[stored] then
+            bad[stored], badAt[stored] = nil, nil
+            badCount = badCount - 1
+        end
+        list[stored] = nil
+    end
+    mutedSource = nil
+    if #lifted == 0 then return nil end
+    table.sort(lifted)
+    return lifted
 end
 
 function M.Muted()

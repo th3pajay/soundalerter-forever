@@ -17,6 +17,7 @@ local BANDS = { C = true, N = true, M = true, D = true }
 local SOURCES = { P = true, T = true, F = true, A = true }
 
 SA_GlobalSight.PREFIX = "SoundAlerterG"
+SA_GlobalSight.NAME_PREFIX = "SoundAlerterN"
 SA_GlobalSight.SELF = "@self"
 SA_GlobalSight.LIFETIMES = { 2, 5, 10, 15, 30 }
 SA_GlobalSight.DEFAULT_LIFETIME = 15
@@ -124,6 +125,43 @@ function SA_GlobalSight.EncodeSight(tag, guid, name, class, level, race, mapID, 
     return text
 end
 
+function SA_GlobalSight.FullOf(full, main)
+    local length = #main
+    return full ~= nil and string_byte(full, length + 1) == 32 and string_sub(full, 1, length) == main
+end
+
+function SA_GlobalSight.EncodeName(guid, full)
+    full = SA_PartyShare.CleanName(full)
+    if not full or not SA_PartyShare.IsGUID(guid) or string_find(full, "^%S+ %S") == nil then return nil end
+    local text = VERSION .. "|" .. guid .. "|" .. full
+    if #text > MAX_LENGTH then return nil end
+    return text
+end
+
+function SA_GlobalSight.DecodeName(text)
+    if type(text) ~= "string" or #text > MAX_LENGTH then return nil end
+    local guid, full = string.match(text, "^1|([^|]+)|([^|]+)$")
+    if not guid or not SA_PartyShare.IsGUID(guid) then return nil end
+    full = SA_PartyShare.CleanName(full)
+    if not full or string_find(full, "^%S+ %S") == nil then return nil end
+    return guid, full
+end
+
+function SA_GlobalSight.NewNames(limit)
+    return { full = {}, at = {}, ring = {}, slot = 0, limit = limit }
+end
+
+function SA_GlobalSight.Learn(names, guid, full)
+    if names.full[guid] == full then return end
+    if names.full[guid] == nil then
+        names.slot = names.slot % names.limit + 1
+        local oldest = names.ring[names.slot]
+        if oldest then names.full[oldest], names.at[oldest] = nil, nil end
+        names.ring[names.slot] = guid
+    end
+    names.full[guid], names.at[guid] = full, nil
+end
+
 function SA_GlobalSight.EncodePresence(tag, mapID, t)
     if not IsTag(tag) or not IsInt(mapID, 1, 9999999) or not IsInt(t, 1, 9999999999) then return nil end
     return string_format("%s|H|%s|%d|%d", VERSION, tag, mapID, t)
@@ -199,9 +237,10 @@ function SA_GlobalSight.Merge(store, sight, reporter, now, isSelf)
     local guid = sight.guid
     local record = store.records[guid]
     local moved = true
-    local sx, sy = sight.sx, sight.sy
+    local sx, sy, full = sight.sx, sight.sy, sight.full
     if record then
-        local mismatch = record.class ~= sight.class or record.name ~= sight.name
+        local mismatch = record.class ~= sight.class or record.main ~= sight.name
+        if not mismatch and record.full and not (isSelf and full) then full = record.full end
         if mismatch and not isSelf then return nil, false end
         if mismatch or Drifted(record, sight) then
             record.reporterCount = 0
@@ -224,13 +263,16 @@ function SA_GlobalSight.Merge(store, sight, reporter, now, isSelf)
         else
             record = { reporters = {} }
         end
+        record.full = nil
         record.guid, record.firstSeen, record.reporterCount = guid, now, 0
         record.prevMapID, record.prevCx, record.prevCy = nil, nil, nil
         record.anchorMapID, record.anchorCx, record.anchorCy = sight.mapID, sight.cx, sight.cy
         store.records[guid] = record
         store.count = store.count + 1
     end
-    record.name, record.class, record.level, record.race = sight.name, sight.class, sight.level, sight.race
+    if record.full ~= full then moved = true end
+    record.main, record.full, record.name = sight.name, full, full or sight.name
+    record.class, record.level, record.race = sight.class, sight.level, sight.race
     record.mapID, record.cx, record.cy, record.band, record.source = sight.mapID, sight.cx, sight.cy, sight.band, sight.source
     record.sx, record.sy = sx, sy
     record.fx = (sight.cx + (sx and (sx + 0.5) / 10 or 0.5)) / 100
@@ -344,6 +386,8 @@ local RESEND_AFTER = 90
 local MAX_RECORDS = 500
 local MAX_REPORTERS = 10
 local MAX_WATCHERS = 50
+local MAX_NAMES = 600
+local NAME_AGAIN = 300
 local QUALITY = { low = { receive = 4, presence = 2, sweep = 60 }, normal = { receive = 8, presence = 4, sweep = 30 }, high = { receive = 8, presence = 4, sweep = 30 } }
 local receivePerSecond, presencePerSecond, sweepInterval = QUALITY.normal.receive, QUALITY.normal.presence, QUALITY.normal.sweep
 local PRESENCE_BYTE = string.byte("H")
@@ -355,19 +399,21 @@ local RAID_TARGETS = {}
 for i = 1, 40 do RAID_TARGETS[#RAID_TARGETS + 1] = "raid" .. i .. "target" end
 
 local tag = G.NewTag()
-local store, sentState, bucket
+local store, sentState, bucket, names
 local active = false
 local held = false
 local precise = false
 local ticker
 local nextSweep, nextPresence = 0, 0
-local decoded, own, best = {}, {}, {}
+local decoded, own, best, missing = {}, {}, {}, {}
+local fresh = 0
 local seen = {}
 local counters = {}
 local profilerClock = debugprofilestop
 
 local function ResetCounters()
     counters.merged, counters.presence, counters.own, counters.conflicts = 0, 0, 0, 0
+    counters.names, counters.sentNames = 0, 0
     counters.sent, counters.sentPresence, counters.swept, counters.watched = 0, 0, 0, 0
     counters.decodeTotal, counters.decodeMax, counters.decodeCount = 0, 0, 0
 end
@@ -400,31 +446,52 @@ local function TickCell()
 end
 
 local function Observe(unit, source, now)
-    if not UnitExists(unit) or not Plain(UnitIsPlayer(unit)) or not Plain(UnitIsEnemy("player", unit)) then return end
+    if not SA_EnemyUnit.IsEnemyPlayer(unit) then return end
     local guid = Plain(UnitGUID(unit))
     if type(guid) ~= "string" or seen[guid] or not guid:find("^Player%-") then return end
     if SA_Plates.InTransit(unit) then return end
     seen[guid] = true
     local mapID, cx, cy = TickCell()
     if not mapID then return end
-    local name = SA_PartyShare.CleanName(Plain(UnitName(unit)))
-    local _, class = UnitClass(unit)
-    class = Plain(class)
-    local level = Plain(UnitLevel(unit))
-    if not name or not class or level == nil then return end
+    local who = SA_EnemyUnit.Read(unit)
+    local name, class, level = SA_PartyShare.CleanName(who.name), who.class, who.level
+    if not name or not class then return end
     local _, _, race = UnitRace(unit)
     race = Plain(race)
-    own.guid, own.name, own.class, own.level, own.race = guid, name, class, level, race
+    local full = SA_PartyShare.CleanName(who.full)
+    if full == name then full = nil end
+    if full then G.Learn(names, guid, full) end
+    own.guid, own.name, own.full, own.class, own.level, own.race = guid, name, full, class, level, race
     own.mapID, own.cx, own.cy, own.source, own.t = mapID, cx, cy, source, GetServerTime()
     own.sx, own.sy = tickSx, tickSy
     local record = store.records[guid]
     own.band = record and record.band or "D"
     G.Merge(store, own, G.SELF, now, true)
-    local priority = G.Need(sentState[guid], mapID, cx, cy, now, RESEND_AFTER)
+    local sent = sentState[guid]
+    local priority = G.Need(sent, mapID, cx, cy, now, RESEND_AFTER)
+    if not sent then
+        fresh = fresh + 1
+    elseif full and not missing.guid and not names.at[guid] then
+        missing.guid, missing.full = guid, full
+    end
     if priority > (best.priority or 0) then
         best.priority, best.unit, best.guid, best.name, best.class = priority, unit, guid, name, class
+        best.full = full
         best.level, best.race, best.source = level, race, source
     end
+end
+
+local function SendName(guid, full, now)
+    local at = names.at[guid]
+    if not full or (at and now - at < NAME_AGAIN) then return end
+    local text = G.EncodeName(guid, full)
+    if not text then
+        names.at[guid] = now
+        return
+    end
+    if not G.Take(bucket, now) or not Messaging.SendRealm(G.NAME_PREFIX, text, true) then return end
+    names.at[guid] = now
+    counters.sentNames = counters.sentNames + 1
 end
 
 local function SendBest(now, mapID, cx, cy)
@@ -438,7 +505,9 @@ local function SendBest(now, mapID, cx, cy)
     local sx, sy
     if precise then sx, sy = tickSx, tickSy end
     local text = G.EncodeSight(tag, best.guid, best.name, best.class, level, best.race, mapID, cx, cy, band, best.source, GetServerTime(), sx, sy)
-    if not text or not Messaging.SendRealm(PREFIX, text, true) then return end
+    if not text then return end
+    if fresh <= 1 then SendName(best.guid, best.full, now) end
+    if not Messaging.SendRealm(PREFIX, text, true) then return end
     counters.sent = counters.sent + 1
     local state = sentState[best.guid]
     if not state then
@@ -475,7 +544,7 @@ local function Tick()
     if not Messaging.RealmReady() or not Eligible() then return end
     tickResolved = false
     for guid in pairs(seen) do seen[guid] = nil end
-    best.priority = 0
+    best.priority, missing.guid, fresh = 0, nil, 0
     Observe("target", "T", now)
     Observe("focus", "F", now)
     for unit in pairs(SA_Plates.Enemies()) do Observe(unit, "P", now) end
@@ -485,7 +554,9 @@ local function Tick()
         for i = 1, #GROUP_TARGETS do Observe(GROUP_TARGETS[i], "A", now) end
     end
     if held then return end
-    if best.priority > 0 then
+    if missing.guid and fresh == 0 then
+        SendName(missing.guid, missing.full, now)
+    elseif best.priority > 0 then
         local mapID, cx, cy = TickCell()
         if mapID then SendBest(now, mapID, cx, cy) end
     end
@@ -497,6 +568,32 @@ end
 
 local function ReceiveLimit(text)
     return text:byte(3) == PRESENCE_BYTE and presencePerSecond or receivePerSecond
+end
+
+local function Tell(record, sender)
+    if not SA_HitMatch.Stamp(record) then return end
+    counters.watched = counters.watched + 1
+    if record.mapID == TickCell() then
+        SoundAlerter:AlertGlobalWatch(record, sender)
+    else
+        SoundAlerter:NoticeGlobalWatch(record, sender)
+    end
+end
+
+local function OnName(text, sender, _, now)
+    local guid, full = G.DecodeName(text)
+    if not guid then return false end
+    if names.full[guid] == nil then G.Learn(names, guid, full) end
+    if names.full[guid] ~= full then return true end
+    names.at[guid] = now
+    counters.names = counters.names + 1
+    local record = store.records[guid]
+    if record and not record.full and G.FullOf(full, record.main) then
+        record.full, record.name = full, full
+        store.dirty[record.mapID] = true
+        Tell(record, sender)
+    end
+    return true
 end
 
 local function OnMessage(text, sender, _, now)
@@ -517,20 +614,15 @@ local function OnMessage(text, sender, _, now)
         if G.Presence(store, sender, message.mapID, now) then counters.presence = counters.presence + 1 end
         return true
     end
+    local full = names.full[message.guid]
+    message.full = full and G.FullOf(full, message.name) and full or nil
     local record = G.Merge(store, message, sender, now, false)
     if not record then
         counters.conflicts = counters.conflicts + 1
         return false
     end
     counters.merged = counters.merged + 1
-    if SoundAlerter:WatchState().active and SoundAlerter:StampWatched(record) then
-        counters.watched = counters.watched + 1
-        if record.mapID == TickCell() then
-            SoundAlerter:AlertGlobalWatch(record, sender)
-        else
-            SoundAlerter:NoticeGlobalWatch(record, sender)
-        end
-    end
+    Tell(record, sender)
     return true
 end
 
@@ -538,6 +630,7 @@ local function Start()
     if active then return end
     store = G.NewStore(MAX_RECORDS, MAX_REPORTERS, MAX_WATCHERS)
     sentState = {}
+    names = G.NewNames(MAX_NAMES)
     bucket = G.NewBucket(BUCKET_SIZE, BUCKET_RATE)
     nextSweep = GetTime() + sweepInterval
     nextPresence = GetTime() + math.random(5, 15)
@@ -550,6 +643,13 @@ local function Start()
         inCombat = true,
         handler = OnMessage,
     })
+    Messaging.Listen(G.NAME_PREFIX, {
+        chats = { realm = true },
+        receive = receivePerSecond,
+        perSender = { limit = SENDER_LIMIT, span = SENDER_SPAN, offend = true },
+        inCombat = true,
+        handler = OnName,
+    })
     ticker = C_Timer.NewTicker(TICK, Tick)
     active = true
 end
@@ -560,8 +660,9 @@ local function Stop()
     if ticker then ticker:Cancel() end
     ticker = nil
     Messaging.Stop(PREFIX)
+    Messaging.Stop(G.NAME_PREFIX)
     Messaging.SetRealmWanted(false)
-    store, sentState, bucket = nil, nil, nil
+    store, sentState, bucket, names = nil, nil, nil, nil
     for guid in pairs(seen) do seen[guid] = nil end
 end
 
@@ -586,7 +687,7 @@ function SoundAlerter:GlobalSightStore()
     return store
 end
 
-local TYPES = { { "sightings", PREFIX }, { "statistics", "SoundAlerterS" }, { "update notice", "SoundAlerterV" } }
+local TYPES = { { "sightings", PREFIX }, { "names", G.NAME_PREFIX }, { "Hit List", "SoundAlerterW" }, { "statistics", "SoundAlerterS" }, { "update notice", "SoundAlerterV" } }
 
 function SoundAlerter:GlobalSightCommand(rest)
     local command, target = (rest or ""):match("^(%S*)%s*(.-)%s*$")
@@ -597,10 +698,16 @@ function SoundAlerter:GlobalSightCommand(rest)
             return
         end
         if command == "mute" then
-            Messaging.Mute(target)
-            self:Print("Ignoring global sightings from " .. target .. " on all your characters until you unmute them.")
-        elseif Messaging.Unmute(target) then
-            self:Print("No longer ignoring " .. target .. ".")
+            if Messaging.Mute(target) then
+                self:Print("Ignoring global sightings from " .. target .. " on all your characters until you unmute them.")
+            else
+                self:Print(target .. " is not a player name.")
+            end
+            return
+        end
+        local lifted = Messaging.Unmute(target)
+        if lifted then
+            self:Print("No longer ignoring " .. table.concat(lifted, ", ") .. ".")
         else
             self:Print(target .. " is not ignored.")
         end
@@ -620,7 +727,7 @@ function SoundAlerter:GlobalSightCommand(rest)
         local c = Messaging.Counters(item[2])
         self:Print(string.format("Messages, %s: received %d, accepted %d, rejected %d, over budget %d, over sender limit %d, ignored %d, in combat %d; sent %d, failed %d (%d throttled)", item[1], c.received, c.accepted, c.rejected, c.overBudget, c.overSender, c.ignored, c.combat, c.sent, c.failed, c.throttled))
     end
-    self:Print(string.format("Sightings: merged %d, presence %d, own %d, conflicting %d, watched %d; sent %d sightings, %d presence; tracked enemies %d (pool %d), swept %d", counters.merged, counters.presence, counters.own, counters.conflicts, counters.watched, counters.sent, counters.sentPresence, store.count, #store.pool, counters.swept))
+    self:Print(string.format("Sightings: merged %d, presence %d, own %d, conflicting %d, watched %d; sent %d sightings, %d presence, %d names; heard %d names; tracked enemies %d (pool %d), swept %d", counters.merged, counters.presence, counters.own, counters.conflicts, counters.watched, counters.sent, counters.sentPresence, counters.sentNames, counters.names, store.count, #store.pool, counters.swept))
     self:Print(string.format("Decode %.3f ms average, %.3f ms max", average, counters.decodeMax))
     if stats then
         self:Print(string.format("This zone, last 5 min: %d enemies, %d watchers", stats.enemies, stats.watchers))

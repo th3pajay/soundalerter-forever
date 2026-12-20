@@ -1,5 +1,5 @@
 SA_ConsumableData = {
-    BUILD = "1.60.1.71427",
+    BUILD = "1.60.1.71542",
     CATEGORIES = {
         { key = "heal", name = "Healing potion", icon = 134820 },
         { key = "mana", name = "Mana potion", icon = 134856 },

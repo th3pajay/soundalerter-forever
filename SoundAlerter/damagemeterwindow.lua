@@ -17,17 +17,15 @@ Window.TABS = { "DAM", "DEF", "PARTY", "GRAPH", "GOLD", "?" }
 Window.HELP = {
     { "Where it comes from", "The game's own damage meter. SoundAlerter reads it and saves each fight, so the numbers match what the game counts." },
     { "In combat", "Addons can show the game's numbers but not compare them. Lines measure you against the top of your group, and details wait until the fight ends." },
-    { "After a fight", "Each fight is saved by its ID a moment after combat. Fights under %d s count in totals, not in averages, records or the trend." },
+    { "After a fight", "Each fight is saved once, after 6 quiet seconds. Fights under %d s count in totals, not in averages, records or the trend." },
     { "Sessions", "World: new at login or after %d min without a fight. Dungeon: one run per visit with %d min grace. A fight with an enemy player is World PvP." },
     { "Hits and avoidance", "Counted from combat text on you and your target, so in a group the hit table is only exact when you fight alone. Kicks come from SoundAlerter's own interrupt detection, so they count solo and in PvP too." },
     { "Kept", "%d dungeon runs, %d PvP sessions and %d days of world play. The last 5 runs and 3 sessions of each other kind keep full detail: click the session name at the top to view them." },
 }
 Window.MEMBER_ROWS, Window.MEMBER_COLUMNS, Window.DETAIL_ROWS = 5, 5, 4
-Window.FEEDBACK = 2
 Window.KICK_NAMES = 3
 Window.STATS = { { "damage", "Damage", "DamageDone" }, { "healing", "Healing", "HealingDone" }, { "taken", "Taken", "DamageTaken" } }
 Window.UTILITY = { { "interrupts", "Interrupts" }, { "dispels", "Dispels" }, { "deaths", "Deaths" } }
-Window.POSTED = { sent = "Posted to group", solo = "Shown in your chat", busy = "Too many lines, wait", combat = "After combat", empty = "Nothing to post" }
 Window.FLAT = "Interface\\Buttons\\WHITE8X8"
 Window.CLASS_ICONS = "Interface\\TargetingFrame\\UI-Classes-Circles"
 Window.GLOW = "Interface\\AddOns\\SoundAlerter\\Textures\\cp_glow"
@@ -78,6 +76,17 @@ local function Paint(parent, color, layer)
     texture:SetTexture(Window.FLAT)
     texture:SetVertexColor(color[1], color[2], color[3], color[4] or 1)
     return texture
+end
+
+Window.Paint = Paint
+
+function Window.Edges(frame)
+    local edges = { Paint(frame, COLOR.line, "BORDER"), Paint(frame, COLOR.line, "BORDER"), Paint(frame, COLOR.line, "BORDER"), Paint(frame, COLOR.line, "BORDER") }
+    edges[1]:SetPoint("TOPLEFT") edges[1]:SetPoint("TOPRIGHT") edges[1]:SetHeight(1)
+    edges[2]:SetPoint("BOTTOMLEFT") edges[2]:SetPoint("BOTTOMRIGHT") edges[2]:SetHeight(1)
+    edges[3]:SetPoint("TOPLEFT") edges[3]:SetPoint("BOTTOMLEFT") edges[3]:SetWidth(1)
+    edges[4]:SetPoint("TOPRIGHT") edges[4]:SetPoint("BOTTOMRIGHT") edges[4]:SetWidth(1)
+    return edges
 end
 
 local function Shade(texture, r, g, b, fromAlpha, toAlpha)
@@ -688,11 +697,7 @@ function Window:BuildPicker()
     picker:SetWidth(Window.PICK_W)
     picker:EnableMouse(true)
     Paint(picker, { 0.02, 0.024, 0.032, 0.98 }):SetAllPoints()
-    local edges = { Paint(picker, COLOR.line, "BORDER"), Paint(picker, COLOR.line, "BORDER"), Paint(picker, COLOR.line, "BORDER"), Paint(picker, COLOR.line, "BORDER") }
-    edges[1]:SetPoint("TOPLEFT") edges[1]:SetPoint("TOPRIGHT") edges[1]:SetHeight(1)
-    edges[2]:SetPoint("BOTTOMLEFT") edges[2]:SetPoint("BOTTOMRIGHT") edges[2]:SetHeight(1)
-    edges[3]:SetPoint("TOPLEFT") edges[3]:SetPoint("BOTTOMLEFT") edges[3]:SetWidth(1)
-    edges[4]:SetPoint("TOPRIGHT") edges[4]:SetPoint("BOTTOMRIGHT") edges[4]:SetWidth(1)
+    Window.Edges(picker)
     picker.rows = {}
     picker:Hide()
     self.picker = picker
@@ -728,11 +733,18 @@ end
 
 local browseList = {}
 
-function Window.PickInfo(session, live, now)
+function Window.PickInfo(session, live, now, gold)
+    local when = live and "open" or Model.Ago(now - (session.lastAt or now))
+    if gold then
+        local book = session.gold
+        if not (book and book.touched) then return when .. "  ·  no gold" end
+        local Gold = SA_MeterGold
+        local _, _, net = Gold.Totals(Gold.Complete(book))
+        return when .. "  ·  " .. (net > 0 and "+" or "") .. Gold.CoinText(net, true) .. " net"
+    end
     local run = session.kind == "run"
     local unit
     if run then unit = session.count == 1 and " pull" or " pulls" else unit = session.count == 1 and " fight" or " fights" end
-    local when = live and "open" or Model.Ago(now - (session.lastAt or now))
     return when .. "  ·  " .. session.count .. unit
 end
 
@@ -753,15 +765,17 @@ function Window:TogglePicker()
         picker:Hide()
         return false
     end
+    SoundAlerter.DamageMeterPost.Close()
     local Kit = SoundAlerter.DamageMeterKit
     local list = Model.Browse(self.meter:Store(), browseList)
     local now = time()
+    local gold = self.tab == "GOLD"
     self:SetPickRow(self:PickerRow(1), nil, "Where I am", self.meter:InCombat() and "live" or "follows you", COLOR.good, self.pinned == nil)
     for i, entry in ipairs(list) do
         local session = entry.session
         local label = Kit.KindText(session.kind, session.name)
         if not entry.live then label = label .. "  |cff7a8496saved|r" end
-        self:SetPickRow(self:PickerRow(i + 1), session, label, Window.PickInfo(session, entry.live, now), Kit.KIND_COLOR[session.kind] or COLOR.good, self.pinned == session)
+        self:SetPickRow(self:PickerRow(i + 1), session, label, Window.PickInfo(session, entry.live, now, gold), Kit.KIND_COLOR[session.kind] or COLOR.good, self.pinned == session)
     end
     for i = #list + 2, #picker.rows do picker.rows[i]:Hide() end
     picker:SetHeight(Window.PICK_PAD * 2 + (#list + 1) * Window.PICK_ROW)
@@ -773,6 +787,7 @@ end
 function Window:Browse(session)
     self.pinned = session
     self.pick, self.memberPick = nil, nil
+    SoundAlerter.DamageMeterPost.Close()
     if self.picker then self.picker:Hide() end
     self:Refresh()
 end
@@ -822,7 +837,7 @@ function Window:BuildDam(body, width)
     pane.wait:SetPoint("TOPLEFT", pane, "TOPLEFT", rx, -18)
     pane.wait:SetWidth(right)
     pane.wait:SetWordWrap(true)
-    pane.wait:SetText("Shares, casts and per-cast numbers fill in about a second after the fight. The game hides them while it runs.")
+    pane.wait:SetText("Shares, casts and per-cast numbers fill in a few seconds after the fight. The game hides them while it runs.")
     local ty = -18 - 5 * 17 - 6
     pane.targetTitle, pane.targetSub = self:Label(pane, rx, ty, right, "Targets", "")
     pane.targets = self:Rows(pane, Window.TARGET_ROWS, right, COLOR.dmg, rx, ty - 16, "target")
@@ -899,7 +914,7 @@ end
 function Window.StatusText(status, refresh, session)
     if status == "unavailable" then return "The game's damage meter is not available here.", COLOR.bad end
     if status == "combat" then return "In combat: reading the game's meter every " .. refresh .. " s.", COLOR.gold end
-    if status == "saving" then return "Fight over: saving it now.", COLOR.gold end
+    if status == "saving" then return "Fight over: saved after 6 quiet seconds.", COLOR.gold end
     if session and session.count > 0 then return "Ready. Last fight saved at " .. date("%H:%M", session.lastAt) .. ".", COLOR.good end
     return "Ready. No fights saved yet.", COLOR.good
 end
@@ -927,12 +942,7 @@ function Window:Build(meter)
     ambient:SetAllPoints(frame)
     ambient:SetClipsChildren(true)
     self.glows = { Glow(ambient, 640, 420, "TOPLEFT"), Glow(ambient, 420, 280, "BOTTOMRIGHT") }
-    local edges = { Paint(frame, COLOR.line, "BORDER"), Paint(frame, COLOR.line, "BORDER"), Paint(frame, COLOR.line, "BORDER"), Paint(frame, COLOR.line, "BORDER") }
-    self.edges = edges
-    edges[1]:SetPoint("TOPLEFT") edges[1]:SetPoint("TOPRIGHT") edges[1]:SetHeight(1)
-    edges[2]:SetPoint("BOTTOMLEFT") edges[2]:SetPoint("BOTTOMRIGHT") edges[2]:SetHeight(1)
-    edges[3]:SetPoint("TOPLEFT") edges[3]:SetPoint("BOTTOMLEFT") edges[3]:SetWidth(1)
-    edges[4]:SetPoint("TOPRIGHT") edges[4]:SetPoint("BOTTOMRIGHT") edges[4]:SetWidth(1)
+    self.edges = Window.Edges(frame)
     local content = CreateFrame("Frame", nil, frame)
     content:SetAllPoints(frame)
     self.content = content
@@ -960,14 +970,7 @@ function Window:Build(meter)
     self.newButton.label:SetPoint("CENTER", self.newButton, "CENTER", 0, 0)
     self.newButton.label:SetText("New session")
     self.newButton:SetScript("OnClick", function() Window:NewSessionClick() end)
-    self.postButton = CreateFrame("Button", nil, body)
-    self.postButton:SetSize(118, 18)
-    self.postButton:SetPoint("RIGHT", self.newButton, "LEFT", -6, 0)
-    Paint(self.postButton, COLOR.row):SetAllPoints()
-    self.postButton.label = self:Text(self.postButton, 10, COLOR.muted, "CENTER")
-    self.postButton.label:SetPoint("CENTER", self.postButton, "CENTER", 0, 0)
-    self.postButton.label:SetText("Post top 5")
-    self.postButton:SetScript("OnClick", function() Window:PostClick() end)
+    SoundAlerter.DamageMeterPost.Build(self, body, self.newButton)
     local grow = frame:CreateAnimationGroup()
     local scale = grow:CreateAnimation("Scale")
     scale:SetDuration(Window.GROW)
@@ -1084,6 +1087,7 @@ function Window:Open()
     self.onMeter = self.onMeter or function(reason, dirty) Window:OnMeter(reason, dirty) end
     meter:Subscribe("window", self.onMeter)
     self:Select(self.tab, true)
+    SoundAlerter.DamageMeterPost.Start()
     self.content:SetAlpha(0)
     self.grow:Play()
     self.reveal:Play()
@@ -1096,6 +1100,7 @@ end
 function Window:OnHidden()
     self.frame:UnregisterEvent("UPDATE_SHAPESHIFT_FORM")
     self.meter:Unsubscribe("window")
+    SoundAlerter.DamageMeterPost.Stop()
     self.pinned = nil
     if self.picker then self.picker:Hide() end
     self.confirmToken = (self.confirmToken or 0) + 1
@@ -1115,6 +1120,7 @@ end
 
 function Window:Select(tab, quiet)
     self.tab = tab
+    SoundAlerter.DamageMeterPost.Close()
     for i, button in ipairs(self.tabButtons) do
         local on = button.tab == tab
         local color = on and COLOR.white or COLOR.muted
@@ -1123,6 +1129,7 @@ function Window:Select(tab, quiet)
     end
     self:Pane(tab)
     for name, pane in pairs(self.panes) do pane:SetShown(name == tab) end
+    SoundAlerter.DamageMeterPost.Sync()
     if not quiet and self.paneFades[tab] then self.paneFades[tab]:Play() end
     self:Refresh()
 end
@@ -1149,6 +1156,7 @@ function Window:Refresh()
 end
 
 function Window:OnMeter(reason, data)
+    if reason == "start" then SoundAlerter.DamageMeterPost.Close() end
     if self.pinned and (reason == "live" or reason == "start" or reason == "kick") then
         Window.iconRefused = nil
         return
@@ -1251,6 +1259,7 @@ function Window:Render()
             card.note:SetText("")
             Window.HideChange(card)
         end
+        SoundAlerter.DamageMeterPost.Sync()
         return
     end
     local heroes = gold and SoundAlerter.DamageMeterGold.Heroes(self.panes.GOLD, session) or Model.Heroes(self.tab, session, store)
@@ -1266,6 +1275,7 @@ function Window:Render()
     elseif not help then
         self:RenderDam(session, store)
     end
+    SoundAlerter.DamageMeterPost.Sync()
 end
 
 function Window:Pick(index)
@@ -1578,6 +1588,7 @@ function Window:RenderParty(session)
         local label = self:StatInfo()
         pane.detailTitle:SetText(picked.name .. ": " .. string.lower(label))
         local spells, scope = self.meter:MemberSpells(picked, stat, session)
+        pane.memberSpells, pane.memberScope = spells, scope
         local rows, sum = Model.Ranked(spells or {}, Window.DETAIL_ROWS, {})
         self:SetRows(pane.detailRows, rows, sum)
         pane.detailSub:SetText(scope == "session" and "this session" or "their last fight")
@@ -1627,20 +1638,6 @@ function Window:LiveParty(dirty)
             row:Hide()
         end
     end
-end
-
-function Window:PostClick()
-    local field = "damage"
-    if self.tab == "PARTY" then field = self.stat elseif self.tab == "DEF" then field = "healing" end
-    local label = field == "taken" and "damage taken" or field
-    local result = self.meter:PostTop(field, label, self.session)
-    local text = self.postButton.label
-    text:SetText(Window.POSTED[result] or "Post top 5")
-    self.postToken = (self.postToken or 0) + 1
-    local token = self.postToken
-    C_Timer.After(Window.FEEDBACK, function()
-        if token == self.postToken then text:SetText("Post top 5") end
-    end)
 end
 
 function Window:NewSessionClick()

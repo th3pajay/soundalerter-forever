@@ -252,27 +252,9 @@ function PvPKit:SharedLockout(now)
     return 0
 end
 
-local function ReadQueue(out)
-    local n = 0
-    if GetMaxBattlefieldID and GetBattlefieldStatus then
-        local ok, limit = pcall(GetMaxBattlefieldID)
-        limit = ok and Plain(limit) or nil
-        if type(limit) == "number" then
-            for index = 1, limit do
-                local readable, status = pcall(GetBattlefieldStatus, index)
-                n = n + 1
-                out[n] = readable and Plain(status) or "none"
-            end
-        end
-    end
-    for i = #out, n + 1, -1 do out[i] = nil end
-    return out
-end
-
 function PvPKit:CheckQueue()
     local db = self.db
-    if not (db and db.restock) then return false end
-    if not Rules.NewlyQueued(self.known, ReadQueue(self.statuses)) then return false end
+    if not self.newQueues or self.newQueues() == 0 then return false end
     self:ReadCounts()
     local low, n = Rules.Low(counts, db.restockAt, self.low)
     if n == 0 then return false end
@@ -354,6 +336,7 @@ function PvPKit:ApplyEvents()
     local restock = db ~= nil and db.restock == true
     local bags = strip or restock
     self.bagsLive = bags
+    self.newQueues = restock and (self.newQueues or SA_COMPAT.QueueWatcher("queued")) or nil
     Want("BAG_UPDATE_DELAYED", bags)
     Want("PLAYER_EQUIPMENT_CHANGED", strip)
     Want("UPDATE_BATTLEFIELD_STATUS", restock)
@@ -394,7 +377,7 @@ function PvPKit:Initialize()
     frame = CreateFrame("Frame")
     frame:SetScript("OnEvent", function(_, event) PvPKit:OnEvent(event) end)
     self.frame = frame
-    self.known, self.statuses, self.low = {}, {}, {}
+    self.low = {}
     self:HookTooltip()
     local function MenuChanged() PvPKit:MenuChanged() end
     SA_Modules.OnEnabledChanged(function(key)

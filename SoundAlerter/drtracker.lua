@@ -34,6 +34,7 @@ local records = {}
 local watch = { player = { auras = {} }, target = { auras = {} }, focus = { auras = {} } }
 local playerKey
 local present = {}
+local NO_KEY = { target = "unit:target", focus = "unit:focus" }
 
 function DRTracker:Category(aura)
     if type(aura) ~= "table" or issecretvalue(aura) then return nil end
@@ -96,9 +97,9 @@ function DRTracker:KeyFor(unit)
     end
     if not UnitExists(unit) then return nil end
     if Plain(UnitCanAttack("player", unit)) == false then return nil end
-    local guid = Plain(UnitGUID(unit))
-    if type(guid) == "string" and guid ~= "" then return guid end
-    return "unit:" .. unit
+    local key, byName = SA_Plates.UnitKey(unit)
+    if not key or (byName and Plain(UnitIsPlayer(unit)) ~= true) then return NO_KEY[unit] end
+    return key
 end
 
 local function Hidden()
@@ -317,6 +318,7 @@ function DRTracker:Switch(unit)
     self:Lose(unit)
     local state = watch[unit]
     wipe(state.auras)
+    records[NO_KEY[unit]] = nil
     state.key = self.db[unit] and self:KeyFor(unit) or nil
     state.blind = false
     self:Rescan(unit)

@@ -20,7 +20,6 @@ Model.MEMBER_CAP = 12
 Model.MEMBER_FIELDS = { "damage", "healing", "taken", "interrupts", "dispels", "deaths" }
 Model.MEMBER_SPELL_FIELDS = { "damage", "healing", "taken" }
 Model.MEMBER_SPELL_CAP = 12
-Model.CHAT_LIMIT = 255
 
 Model.KINDS = { "world", "pvp", "run" }
 
@@ -71,19 +70,67 @@ function Model.FightName(raw)
     return raw, false
 end
 
-function Model.Foldable(list, lastID, newestOpen, out)
+local hidden = issecretvalue or function() return false end
+
+local function nameOf(entry)
+    if not entry or hidden(entry.name) then return nil end
+    return (Model.FightName(entry.name))
+end
+
+local function scan(db, list, out)
+    local last, newest, top, known = db.last, 0, nil, nil
+    for i = 1, #list do
+        local entry = list[i]
+        local id = entry.sessionID
+        if not hidden(id) and type(id) == "number" then
+            if id > newest then newest, top = id, entry end
+            if id == last then known = entry end
+            if out and id > last then out[#out + 1] = entry end
+        end
+    end
+    local name = db.lastName and nameOf(known)
+    local restarted = newest > 0 and newest < last or name and name ~= db.lastName or false
+    if restarted then db.last, db.lastName, db.epoch = 0, nil, (db.epoch or 1) + 1 end
+    return newest, top, restarted
+end
+
+local function byNumber(a, b) return a.sessionID < b.sessionID end
+
+function Model.Pending(db, list, busy, out)
     for i = #out, 1, -1 do out[i] = nil end
-    local newest = 0
-    for i = 1, #list do
-        local id = list[i].sessionID
-        if id > newest then newest = id end
+    if db.skipAll then return Model.SkipAll(db, list) end
+    local newest, _, restarted = scan(db, list, out)
+    if restarted then
+        for i = #out, 1, -1 do out[i] = nil end
+        scan(db, list, out)
     end
-    for i = 1, #list do
-        local id = list[i].sessionID
-        if id > lastID and not (newestOpen and id == newest) then out[#out + 1] = id end
+    for i = 2, #out do
+        if out[i].sessionID < out[i - 1].sessionID then
+            table.sort(out, byNumber)
+            break
+        end
     end
-    table.sort(out)
-    return out
+    local held = busy and #out > 0
+    if held then out[#out] = nil end
+    return newest, held
+end
+
+function Model.SkipAll(db, list)
+    db.skipAll = not list or nil
+    if not list then return 0 end
+    local newest, top = scan(db, list)
+    if newest > db.last then db.last, db.lastName = newest, nameOf(top) end
+    return newest
+end
+
+function Model.Pass(db, id, name)
+    if id <= db.last then return false end
+    db.last, db.lastName = id, name
+    return true
+end
+
+function Model.Live(db, session)
+    return session == nil or session.epoch == (db.epoch or 1)
 end
 
 function Model.GroupSpells(list, nameOf, out, ids)
@@ -337,7 +384,6 @@ end
 function Model.OnLogin(db, now)
     Model.Close(db, "world", now)
     Model.Close(db, "pvp", now)
-    db.epoch = (db.epoch or 1) + 1
 end
 
 function Model.Holds(db, session)
@@ -697,23 +743,8 @@ local function Short(n)
 end
 Model.ShortNumber = Short
 
-function Model.ChatLine(label, place, list, field, total)
-    local head = "SoundAlerter " .. label .. (place and (", " .. place) or "") .. ":"
-    local line = head
-    for i, m in ipairs(list) do
-        if i > 5 then break end
-        local share = total > 0 and string.format(" %d%%", math.floor(m[field] / total * 100 + 0.5)) or ""
-        local part = string.format(" %d. %s %s%s", i, m.name, Short(m[field]), share)
-        if #line + #part > Model.CHAT_LIMIT then break end
-        line = line .. part
-    end
-    if line == head then return nil end
-    return line
-end
-
 function Model.Fold(db, fight, now)
-    if fight.id <= db.last then return nil end
-    db.last = fight.id
+    if not Model.Pass(db, fight.id, fight.name) then return nil end
     local kind = fight.kind
     local session = Model.SessionFor(db, kind, now, fight)
     session.lastAt = now
@@ -1159,14 +1190,15 @@ local Gold = {}
 Gold.ITEMS, Gold.REWARDS, Gold.ZONES, Gold.DAYS, Gold.WEEK = 30, 20, 12, 28, 7
 Gold.SOURCES = { "coins", "quest", "other", "grey", "white", "green" }
 Gold.CASH = { coins = true, quest = true, other = true }
+Gold.LABELS = { coins = "Loot coins", quest = "Quest rewards", other = "Other income", grey = "Grey items", white = "White items", green = "Green and better" }
 
 function Gold.New()
-    return { coins = 0, quest = 0, other = 0, grey = 0, white = 0, green = 0, spent = 0, seconds = 0, items = {}, rewards = {}, zones = {} }
+    return { coins = 0, quest = 0, other = 0, grey = 0, white = 0, green = 0, spent = 0, sold = 0, seconds = 0, items = {}, rewards = {}, zones = {} }
 end
 
 function Gold.Complete(book)
     for i = 1, #Gold.SOURCES do book[Gold.SOURCES[i]] = book[Gold.SOURCES[i]] or 0 end
-    book.spent, book.seconds = book.spent or 0, book.seconds or 0
+    book.spent, book.seconds, book.sold = book.spent or 0, book.seconds or 0, book.sold or 0
     if type(book.items) ~= "table" then book.items = {} end
     if type(book.rewards) ~= "table" then book.rewards = {} end
     if type(book.zones) ~= "table" then book.zones = {} end
@@ -1275,6 +1307,12 @@ function Gold.Spend(book, copper)
     return true
 end
 
+function Gold.Sell(book, copper)
+    if type(copper) ~= "number" or copper <= 0 then return false end
+    book.sold = book.sold + copper
+    return true
+end
+
 function Gold.Time(book, seconds)
     if type(seconds) ~= "number" or seconds <= 0 then return false end
     book.seconds = book.seconds + seconds
@@ -1284,7 +1322,13 @@ end
 function Gold.Totals(book)
     local cash = book.coins + book.quest + book.other
     local items = book.grey + book.white + book.green
-    return cash, items, cash - book.spent, cash + items
+    local unsold = math.max(0, items - book.sold)
+    return cash, items, cash - book.spent, cash + unsold, unsold
+end
+
+function Gold.Kept(book, key, keep)
+    if Gold.CASH[key] then return book[key] end
+    return book[key] * keep
 end
 
 function Gold.PerHour(book, value)
@@ -1296,7 +1340,7 @@ local LISTS = { "items", "rewards", "zones" }
 
 function Gold.Clear(book)
     for i = 1, #Gold.SOURCES do book[Gold.SOURCES[i]] = 0 end
-    book.spent, book.seconds, book.touched = 0, 0, nil
+    book.spent, book.seconds, book.sold, book.touched = 0, 0, 0, nil
     for i = 1, #LISTS do
         local map = book[LISTS[i]]
         for name in pairs(map) do map[name] = nil end
@@ -1309,7 +1353,7 @@ function Gold.Merge(into, from)
         local key = Gold.SOURCES[i]
         into[key] = into[key] + (from[key] or 0)
     end
-    into.spent, into.seconds = into.spent + (from.spent or 0), into.seconds + (from.seconds or 0)
+    into.spent, into.seconds, into.sold = into.spent + (from.spent or 0), into.seconds + (from.seconds or 0), into.sold + (from.sold or 0)
     for name, entry in pairs(from.items or {}) do
         local mine = into.items[name]
         if not mine then

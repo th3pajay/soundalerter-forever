@@ -37,6 +37,7 @@ local GLOW_TEXTURE = "Interface\\Buttons\\UI-ActionButton-Border"
 local FLAT_TEXTURE = "Interface\\Buttons\\WHITE8X8"
 local GLOW_SCALE = 1.72
 local GLOW_ALPHA = 0.5
+local Kinds = {}
 local SWEEP_ALPHA = 0.62
 local TRINKET_COLOR = { 0.66, 0.77, 0.9 }
 local SET_COLOR = { 0.24, 0.84, 0.78 }
@@ -46,6 +47,8 @@ local WEAPON_HUES = { { 0.95, 0.16, 0.12 }, { 0.12, 0.9, 0.3 } }
 local HUE_ALPHA = 0.38
 local WAIT_COLOR = { 1, 0.49, 0.04 }
 local CONSUMABLE_COLOR = { 0.86, 0.69, 0.38 }
+local MARK_COLOR = { 1, 0.82, 0 }
+local LIST_EDGE = { 0.227, 0.263, 0.322 }
 local EMPTY_COLOR = { 0.29, 0.32, 0.38 }
 local MUTED = { 0.588, 0.627, 0.698 }
 local WHITE = { 1, 1, 1 }
@@ -86,18 +89,21 @@ local FLASH_IN = 0.15
 local FLASH_HOLD = 0.7
 local FLASH_OUT = 0.45
 local WEAPON_SWAP_TEXT = { "DPS weapons", "Healing weapons" }
-local CONSUMABLE_SNIPPET = [[
-    if button ~= "RightButton" then return end
+local CONSUMABLE_WHEEL = [[
     local count = self:GetAttribute("cons-count") or 0
-    if count < 2 then return false end
-    local index = (self:GetAttribute("cons-index") or 1) % count + 1
+    if count < 2 then return end
+    local index = ((self:GetAttribute("cons-index") or 1) - 1 + (offset > 0 and -1 or 1)) % count + 1
     self:SetAttribute("cons-index", index)
     self:SetAttribute("*macrotext1", self:GetAttribute("cons-macro" .. index))
-    return false
+]]
+
+local WEAPON_WHEEL = [[
+    if not self:GetAttribute("weapon-free") then return end
+    self:SetAttribute("weapon-worn", 3 - self:GetAttribute("weapon-worn"))
 ]]
 
 local WEAPON_SNIPPET = [[
-    if button == "RightButton" then return end
+    if button == "RightButton" or button == "MiddleButton" then return end
     local nextPair
     if button == "DPS" then
         nextPair = 1
@@ -111,6 +117,7 @@ local WEAPON_SNIPPET = [[
     local macro = self:GetAttribute("weapon-macro" .. nextPair)
     if not macro then return false end
     self:SetAttribute("weapon-worn", nextPair)
+    self:SetAttribute("weapon-free", nil)
     self:SetAttribute("*macrotext*", macro)
 ]]
 local RING_TEXTURE = "Interface\\AddOns\\SoundAlerter\\Textures\\cp_ring"
@@ -123,10 +130,10 @@ local LABEL_SIZE = 10
 local CHARGE_SIZE = 9
 local CHARGE_COLORS = { plenty = WHITE, low = WARN_COLOR, last = HOT_COLOR, spent = MUTED }
 local BADGE_RATIO = 0.42
-local FLYOUT_RATIO = 0.8
-local FLYOUT_GAP = 6
-local FLYOUT_PAD = 4
-local FLYOUT_LINGER = 0.2
+local PAUSE_HEIGHT = 2
+local PAUSE_FROM = 0.01
+local ACTION_PAD = 5
+local ACTION_INSET = 2
 local AUTOHIDE_DELAY = 1.5
 local DIAMOND_SIZE = 12
 local PULSE_TIME = 0.5
@@ -153,6 +160,7 @@ local LIFT = {
     [WEAPON_COLORS[2]] = Lighten(WEAPON_COLORS[2], HOVER_LIFT),
     [EMPTY_COLOR] = Lighten(EMPTY_COLOR, HOVER_LIFT),
     [CONSUMABLE_COLOR] = Lighten(CONSUMABLE_COLOR, HOVER_LIFT),
+    [MARK_COLOR] = Lighten(MARK_COLOR, HOVER_LIFT),
 }
 local SPARK_COLOR = Lighten(TRINKET_COLOR, 0.55)
 local RIPPLE_COLOR = Lighten(SET_COLOR, 0.55)
@@ -209,6 +217,7 @@ function TrinketMenu:ForgetBags()
     self.bagCache, self.bagWeapons, self.flyoutItems, self.weaponFlyout = nil, nil, nil, nil
     self.consumablesDirty = true
     for _, state in pairs(self.consumableStates) do state.fresh = false end
+    self.controls:Stale()
 end
 
 function TrinketMenu:FlyoutItems()
@@ -256,6 +265,23 @@ function TrinketMenu:WornWeapons()
     return COMPAT.InventoryItemID(Model.MAIN_HAND), COMPAT.InventoryItemID(Model.OFF_HAND)
 end
 
+function TrinketMenu:PairsSaved()
+    local pairList = self.db.weapons
+    return Model.PairFilled(pairList[1]) and Model.PairFilled(pairList[2])
+end
+
+local function Assign(button, key, value)
+    if button:GetAttribute(key) ~= value then button:SetAttribute(key, value) end
+end
+
+function TrinketMenu:WearPair(index)
+    local pair = self.db.weapons[index]
+    if Fighting() or not Model.PairFilled(pair) then return end
+    if self.swap:WaitingGear() then self.swap:Cancel() end
+    COMPAT.EquipItem(pair[Model.MAIN_HAND], Model.MAIN_HAND)
+    if pair[Model.OFF_HAND] then COMPAT.EquipItem(pair[Model.OFF_HAND], Model.OFF_HAND) end
+end
+
 function TrinketMenu:ArmWeapon()
     local button = self.buttons and self.buttons.weapon
     if not button or InCombatLockdown() then return end
@@ -263,9 +289,12 @@ function TrinketMenu:ArmWeapon()
     if not shown and not self.weaponArmed then return end
     self.weaponArmed = shown
     local main, off = self:WornWeapons()
-    button:SetAttribute("weapon-macro1", shown and Model.WeaponMacro(pairList[1]) or nil)
-    button:SetAttribute("weapon-macro2", shown and Model.WeaponMacro(pairList[2]) or nil)
-    button:SetAttribute("weapon-worn", Model.ArmWorn(pairList, Model.PairWorn(pairList, main, off)))
+    local worn = Model.PairWorn(pairList, main, off)
+    Assign(button, "weapon-macro1", shown and Model.WeaponMacro(pairList[1]) or nil)
+    Assign(button, "weapon-macro2", shown and Model.WeaponMacro(pairList[2]) or nil)
+    Assign(button, "weapon-worn", Model.ArmWorn(pairList, worn))
+    Assign(button, "weapon-free", shown and not worn and self:PairsSaved() or nil)
+    if shown then self.controls:Wheel(button) end
 end
 
 function TrinketMenu:SaveWeapon(index)
@@ -281,6 +310,8 @@ function TrinketMenu:SaveWeapon(index)
     local pairList = self.db.weapons
     local target = index or Model.SaveTarget(pairList, main, off, self.weaponLast)
     pairList[target] = Model.PairFrom(main, off)
+    self.weaponFlyout = nil
+    self.controls:Stale()
     local otherPair = pairList[3 - target]
     self.addon:Print("Saved " .. (COMPAT.ItemName(main) or "your weapon") .. (off and (" + " .. (COMPAT.ItemName(off) or "your off-hand")) or "") .. " as " .. Model.WEAPON_NAMES[target] .. " weapons.")
     if not Model.PairFilled(otherPair) then
@@ -316,6 +347,7 @@ end
 
 function TrinketMenu:ForgetGear()
     self.gearCache, self.gearByName = nil, nil
+    self.controls:Stale()
 end
 
 function TrinketMenu:GearSets()
@@ -417,6 +449,7 @@ function TrinketMenu:SaveSet(index)
     if not equipped[13] and not equipped[14] then return false end
     self.db.sets[index] = { [13] = equipped[13], [14] = equipped[14] }
     self.addon:Print("Trinket set " .. index .. " saved.")
+    self.controls:Stale()
     self:Paint()
     return true
 end
@@ -425,12 +458,6 @@ function TrinketMenu:ApplySet(index)
     if self.swap:WearSet(index, self.db.sets[index]) then return true end
     self.addon:Print("Trinket set " .. index .. " is empty. Shift-click the set button to save your trinkets to it.")
     return false
-end
-
-function TrinketMenu:CycleSet(delta)
-    self.db.activeSet = Model.NextSet(self.db.activeSet, delta)
-    self:Paint()
-    if GameTooltip:IsOwned(self.buttons.set) then self:SetTip(self.buttons.set) end
 end
 
 local function Shade(face)
@@ -632,6 +659,33 @@ local function OnCooldownDone(cooldown)
     TrinketMenu:Ready(face, face.cdStart, face.cdDuration)
 end
 
+local function Split(face, on)
+    if face.split == on then return end
+    face.split = on
+    if on then
+        face.texture:SetPoint("BOTTOMRIGHT", face, "BOTTOM", 0, 3)
+        face.texture:SetTexCoord(0.07, 0.5, 0.07, 0.93)
+        if not face.half then
+            face.half = face:CreateTexture(nil, "ARTWORK")
+            face.half:SetPoint("TOPLEFT", face, "TOP", 0, -3)
+            face.half:SetPoint("BOTTOMRIGHT", -3, 3)
+            face.half:SetTexCoord(0.5, 0.93, 0.07, 0.93)
+            face.divider = face:CreateTexture(nil, "OVERLAY")
+            face.divider:SetColorTexture(0, 0, 0, 1)
+            face.divider:SetWidth(1)
+            face.divider:SetPoint("TOP", face, "TOP", 0, -3)
+            face.divider:SetPoint("BOTTOM", face, "BOTTOM", 0, 3)
+        end
+    else
+        face.texture:SetPoint("BOTTOMRIGHT", -3, 3)
+        face.texture:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    end
+    if face.half then
+        face.half:SetShown(on)
+        face.divider:SetShown(on)
+    end
+end
+
 function TrinketMenu:Dress(button, color, split)
     local face = CreateFrame("Frame", nil, button, "BackdropTemplate")
     face:SetAllPoints(button)
@@ -658,22 +712,7 @@ function TrinketMenu:Dress(button, color, split)
 
     face.texture = face:CreateTexture(nil, "ARTWORK")
     face.texture:SetPoint("TOPLEFT", 3, -3)
-    if split then
-        face.texture:SetPoint("BOTTOMRIGHT", face, "BOTTOM", 0, 3)
-        face.texture:SetTexCoord(0.07, 0.5, 0.07, 0.93)
-        face.half = face:CreateTexture(nil, "ARTWORK")
-        face.half:SetPoint("TOPLEFT", face, "TOP", 0, -3)
-        face.half:SetPoint("BOTTOMRIGHT", -3, 3)
-        face.half:SetTexCoord(0.5, 0.93, 0.07, 0.93)
-        local divider = face:CreateTexture(nil, "OVERLAY")
-        divider:SetColorTexture(0, 0, 0, 1)
-        divider:SetWidth(1)
-        divider:SetPoint("TOP", face, "TOP", 0, -3)
-        divider:SetPoint("BOTTOM", face, "BOTTOM", 0, 3)
-    else
-        face.texture:SetPoint("BOTTOMRIGHT", -3, 3)
-        face.texture:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    end
+    Split(face, split == true)
 
     face.cooldown = CreateFrame("Cooldown", nil, face, "CooldownFrameTemplate")
     face.cooldown.face = face
@@ -993,44 +1032,6 @@ function TrinketMenu:Ready(face, start, duration)
     end
 end
 
-local function OnTrinketEnter(button)
-    Hover(button, true)
-    TrinketMenu:Wake()
-    TrinketMenu:TrinketTip(button)
-    TrinketMenu:OpenFlyout(button)
-end
-
-local function HideTip(owner)
-    Hover(owner, false)
-    if GameTooltip:IsOwned(owner) then GameTooltip:Hide() end
-    TrinketMenu:Rest()
-end
-
-local function OnTrinketPostClick(_, mouse, down)
-    if mouse ~= "RightButton" or down then return end
-    TrinketMenu.swap:SwapSlots()
-end
-
-local function OnSetClick(_, mouse)
-    if mouse == "RightButton" then
-        TrinketMenu:CycleSet(1)
-    elseif IsShiftKeyDown() then
-        TrinketMenu:SaveSet(TrinketMenu.db.activeSet)
-    else
-        TrinketMenu:ApplySet(TrinketMenu.db.activeSet)
-    end
-end
-
-local function OnGearClick(button, mouse)
-    if mouse == "RightButton" then
-        TrinketMenu:OpenGearFlyout(button)
-    else
-        TrinketMenu.flyout:Hide()
-        TrinketMenu:ToggleGear()
-        if GameTooltip:IsOwned(button) then TrinketMenu:GearTip(button) end
-    end
-end
-
 function TrinketMenu:CreateTrinketButton(slot)
     local button = CreateFrame("Button", BUTTON_NAMES[slot], self.bar, "SecureActionButtonTemplate")
     button:SetAttribute("type1", "item")
@@ -1040,26 +1041,15 @@ function TrinketMenu:CreateTrinketButton(slot)
     local face = self:Dress(button, TRINKET_COLOR)
     face.slot = slot
     face.cooldown:SetScript("OnCooldownDone", OnCooldownDone)
-    button:SetScript("PostClick", OnTrinketPostClick)
-    button:HookScript("OnEnter", OnTrinketEnter)
-    button:HookScript("OnLeave", HideTip)
+    self.controls:Attach(button, Kinds.trinket)
     return button
 end
 
 function TrinketMenu:CreateSetButton()
     local button = CreateFrame("Button", SET_NAME, self.bar)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    button:EnableMouseWheel(true)
     self:Dress(button, SET_COLOR, true)
-    button:SetScript("OnClick", OnSetClick)
-    button:SetScript("OnMouseWheel", function(_, delta) TrinketMenu:CycleSet(delta > 0 and -1 or 1) end)
-    button:SetScript("OnEnter", function(owner)
-        Hover(owner, true)
-        TrinketMenu:Wake()
-        TrinketMenu.flyout:Hide()
-        TrinketMenu:SetTip(owner)
-    end)
-    button:SetScript("OnLeave", HideTip)
+    self.controls:Attach(button, Kinds.set)
     return button
 end
 
@@ -1067,40 +1057,17 @@ function TrinketMenu:CreateGearButton()
     local button = CreateFrame("Button", GEAR_NAME, self.bar)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     self:Dress(button, GEAR_COLOR)
-    button:SetScript("OnClick", OnGearClick)
-    button:SetScript("OnEnter", function(owner)
-        Hover(owner, true)
-        TrinketMenu:Wake()
-        if TrinketMenu.flyout.owner ~= owner then TrinketMenu.flyout:Hide() end
-        TrinketMenu:GearTip(owner)
-    end)
-    button:SetScript("OnLeave", HideTip)
+    self.controls:Attach(button, Kinds.gear)
     return button
-end
-
-local function OnWeaponEnter(button)
-    Hover(button, true)
-    TrinketMenu:Wake()
-    TrinketMenu:WeaponTip(button)
-    TrinketMenu:OpenWeaponFlyout(button)
-end
-
-local function OnWeaponPostClick(button, mouse)
-    if mouse == "RightButton" then return end
-    if mouse == "LeftButton" and IsShiftKeyDown() then
-        TrinketMenu:SaveWeapon()
-    else
-        TrinketMenu:WeaponClicked()
-    end
-    if GameTooltip:IsOwned(button) then TrinketMenu:WeaponTip(button) end
 end
 
 function TrinketMenu:CreateWeaponButton()
     local button = CreateFrame("Button", WEAPON_NAME, self.bar, "SecureActionButtonTemplate")
     button:SetAttribute("useOnKeyDown", false)
     button:SetAttribute("*type*", "macro")
-    button:SetAttribute("*type2", "item")
-    button:SetAttribute("*item2", tostring(Model.MAIN_HAND))
+    button:SetAttribute("*type2", "")
+    button:SetAttribute("*type3", "item")
+    button:SetAttribute("*item3", tostring(Model.MAIN_HAND))
     button:SetAttribute("weapon-worn", 2)
     button:RegisterForClicks("AnyUp")
     local face = self:Dress(button, WEAPON_COLORS[1])
@@ -1111,77 +1078,24 @@ function TrinketMenu:CreateWeaponButton()
     face.bang:SetTextColor(HOT_COLOR[1], HOT_COLOR[2], HOT_COLOR[3], 1)
     face.bang:SetText("!")
     face.bang:Hide()
+    self.controls:Attach(button, Kinds.weapon)
     SecureHandlerWrapScript(button, "OnClick", self.bar, WEAPON_SNIPPET)
-    button:SetScript("PostClick", OnWeaponPostClick)
-    button:HookScript("OnEnter", OnWeaponEnter)
-    button:HookScript("OnLeave", HideTip)
+    SecureHandlerWrapScript(button, "OnMouseWheel", self.bar, WEAPON_WHEEL)
     return button
 end
 
-function TrinketMenu:CreateFlyout()
-    local flyout = CreateFrame("Frame", FLYOUT_NAME, UIParent, "BackdropTemplate")
-    flyout:SetFrameStrata("DIALOG")
-    flyout:SetClampedToScreen(true)
-    BarUtils:CreateBackdrop(flyout, 0.227, 0.263, 0.322, 1, BarUtils.BACKDROP_TEXTURES.Solid, 0.059, 0.071, 0.094, 0.92, 8, 2)
-    flyout.notch = flyout:CreateTexture(nil, "BACKGROUND", nil, -8)
-    flyout.notch:SetColorTexture(0.227, 0.263, 0.322, 1)
-    flyout.notch:SetSize(NOTCH_SIZE, NOTCH_SIZE)
-    flyout.notch:SetRotation(math.rad(45))
-    flyout.buttons = {}
-    flyout.idle = 0
-    flyout:SetScript("OnUpdate", function(frame, elapsed)
-        local owner = frame.owner
-        if frame:IsMouseOver() or (owner and owner:IsVisible() and owner:IsMouseOver()) then
-            frame.idle = 0
-            return
-        end
-        frame.idle = frame.idle + elapsed
-        if frame.idle > FLYOUT_LINGER then frame:Hide() end
-    end)
-    flyout:SetScript("OnHide", function() TrinketMenu:Rest() end)
-    flyout:Hide()
-    self.flyout = flyout
-end
-
-function TrinketMenu:FlyoutButton(index)
-    local flyout = self.flyout
-    local button = flyout.buttons[index]
-    if button then return button end
-    button = CreateFrame("Button", nil, flyout)
-    button:RegisterForClicks("LeftButtonUp")
-    self:Dress(button, TRINKET_COLOR)
-    button:SetScript("OnClick", function(item)
-        flyout:Hide()
-        if flyout.mode == "gear" then
-            TrinketMenu.swap:WearGear(item.gearName)
-        elseif flyout.mode == "weapon" then
-            if not Fighting() then COMPAT.EquipItem(item.itemID, item.equipSlot) end
-        elseif flyout.mode == "consumable" then
-            TrinketMenu:PickConsumable(flyout.consKey, item.itemID)
-        else
-            TrinketMenu.swap:Pick(flyout.slot, item.itemID)
-        end
-    end)
-    button:SetScript("OnEnter", function(item)
-        Hover(item, true)
-        TrinketMenu:Wake()
-        if not TrinketMenu.db.tooltips then return end
-        GameTooltip:SetOwner(item, "ANCHOR_RIGHT")
-        local verb = "equip"
-        if flyout.mode == "gear" then
-            TrinketMenu:GearSetLines(item.gearName)
-        elseif flyout.mode == "consumable" then
-            GameTooltip:SetItemByID(item.itemID)
-            verb = "show on the bar"
-        else
-            GameTooltip:SetBagItem(item.bag, item.bagSlot)
-        end
-        GameTooltip:AddLine(Fighting() and ("Click: " .. verb .. " when combat ends") or ("Click: " .. verb), MUTED[1], MUTED[2], MUTED[3])
-        GameTooltip:Show()
-    end)
-    button:SetScript("OnLeave", HideTip)
-    flyout.buttons[index] = button
-    return button
+function TrinketMenu:CreateList()
+    local list = CreateFrame("Frame", FLYOUT_NAME, UIParent, "BackdropTemplate")
+    list:SetFrameStrata("DIALOG")
+    list:SetClampedToScreen(true)
+    list:EnableMouse(true)
+    BarUtils:CreateBackdrop(list, LIST_EDGE[1], LIST_EDGE[2], LIST_EDGE[3], 1, BarUtils.BACKDROP_TEXTURES.Solid, 0.059, 0.071, 0.094, 0.92, 8, 2)
+    list.notch = list:CreateTexture(nil, "BACKGROUND", nil, -8)
+    list.notch:SetColorTexture(LIST_EDGE[1], LIST_EDGE[2], LIST_EDGE[3], 1)
+    list.notch:SetSize(NOTCH_SIZE, NOTCH_SIZE)
+    list.notch:SetRotation(math.rad(45))
+    list:Hide()
+    return list
 end
 
 function TrinketMenu:FillTrinket(button, item)
@@ -1190,10 +1104,13 @@ function TrinketMenu:FillTrinket(button, item)
     face.texture:SetTexture(item.icon or UNKNOWN_ICON)
     face.texture:SetDesaturated(false)
     SetLabel(face, "")
-    SetBase(face, TRINKET_COLOR)
-    local start, duration = Model.Cooldown(COMPAT.ItemCooldown(item.id))
-    ApplyCooldown(face, start, duration)
-    PaintCharges(face, item.id, "GetBagItem", item.bag, item.slot)
+    button.plain = TRINKET_COLOR
+end
+
+function TrinketMenu:CoolTrinket(button)
+    local face = button.face
+    ApplyCooldown(face, Model.Cooldown(COMPAT.ItemCooldown(button.itemID)))
+    PaintCharges(face, button.itemID, "GetBagItem", button.bag, button.bagSlot)
 end
 
 function TrinketMenu:FillGear(button, set)
@@ -1202,7 +1119,7 @@ function TrinketMenu:FillGear(button, set)
     face.texture:SetTexture(set.icon or UNKNOWN_ICON)
     face.texture:SetDesaturated(set.missing > 0)
     SetLabel(face, Model.GearLabel(set.name))
-    SetBase(face, set.equipped and GEAR_COLOR or TRINKET_COLOR)
+    button.plain = TRINKET_COLOR
     ApplyCooldown(face, nil)
     PaintCharges(face, nil)
 end
@@ -1245,6 +1162,7 @@ function TrinketMenu:ArmConsumables()
                 button:SetAttribute("cons-index", start)
                 state.shown = count > 0 and list[start] or chosen
                 button:SetAttribute("*macrotext1", Model.ConsumableMacro(state.shown, key))
+                self.controls:Wheel(button)
             end
         end
     end
@@ -1312,16 +1230,16 @@ function TrinketMenu:SettlePending()
     end
 end
 
-local function OnConsumablePostClick(button, mouse)
-    if mouse ~= "RightButton" then return end
+local function TurnConsumable(button)
     local menu = TrinketMenu
     local state = menu:ConsumableState(button.consKey)
+    state.pending = false
     local id = state.list[button:GetAttribute("cons-index") or 1]
     if not id or id == state.shown then return end
     state.shown = id
+    menu.db.consumableActive[button.consKey] = id
     Pop(button.face)
-    menu:SetSetting("consumableActive." .. button.consKey, id)
-    if GameTooltip:IsOwned(button) then menu:ConsumableTip(button) end
+    ApplyCooldown(button.face, Model.Cooldown(COMPAT.ItemCooldown(id)))
 end
 
 function TrinketMenu:ConsumableTip(button)
@@ -1337,28 +1255,17 @@ function TrinketMenu:ConsumableTip(button)
     if state.pending then
         GameTooltip:AddLine("Switches to " .. (COMPAT.ItemName(state.pending) or "your pick") .. " when combat ends", WAIT_COLOR[1], WAIT_COLOR[2], WAIT_COLOR[3])
     end
-    GameTooltip:AddLine("Click: use · Right-click: next carried", MUTED[1], MUTED[2], MUTED[3])
+    GameTooltip:AddLine(self.controls:Hint(button), MUTED[1], MUTED[2], MUTED[3], true)
     GameTooltip:Show()
 end
 
-function TrinketMenu:OpenConsumableFlyout(owner)
-    if not self.db.flyout or not self.db.enabled then
-        self.flyout:Hide()
-        return
-    end
-    local state = self:ConsumableState(owner.consKey)
+function TrinketMenu:ConsumableChoices(key)
+    local state = self:ConsumableState(key)
     if not state.fresh then
         Model.ConsumableFlyout(state.ids, self:ConsumableCounts(), state.flyout)
         state.fresh = true
     end
-    self:ShowFlyout(owner, "consumable", state.flyout)
-end
-
-local function OnConsumableEnter(button)
-    Hover(button, true)
-    TrinketMenu:Wake()
-    TrinketMenu:ConsumableTip(button)
-    TrinketMenu:OpenConsumableFlyout(button)
+    return state.flyout
 end
 
 function TrinketMenu:CreateConsumableButton(key)
@@ -1370,10 +1277,8 @@ function TrinketMenu:CreateConsumableButton(key)
     local face = self:Dress(button, CONSUMABLE_COLOR)
     face.slot = key
     face.cooldown:SetScript("OnCooldownDone", OnCooldownDone)
-    SecureHandlerWrapScript(button, "OnClick", self.bar, CONSUMABLE_SNIPPET)
-    button:SetScript("PostClick", OnConsumablePostClick)
-    button:HookScript("OnEnter", OnConsumableEnter)
-    button:HookScript("OnLeave", HideTip)
+    self.controls:Attach(button, Kinds.consumable)
+    SecureHandlerWrapScript(button, "OnMouseWheel", self.bar, CONSUMABLE_WHEEL)
     return button
 end
 
@@ -1384,115 +1289,51 @@ function TrinketMenu:FillConsumable(button, entry)
     face.texture:SetTexture(icon or UNKNOWN_ICON)
     face.texture:SetDesaturated(entry.missing)
     SetLabel(face, "")
-    SetBase(face, CONSUMABLE_COLOR)
+    button.plain = CONSUMABLE_COLOR
     face.chargeID = nil
     SetCharges(face, entry.missing and nil or tostring(entry.count), "plenty")
-    if entry.missing then
-        ApplyCooldown(face, nil)
-    else
-        ApplyCooldown(face, Model.Cooldown(COMPAT.ItemCooldown(entry.id)))
-    end
+    if entry.missing then ApplyCooldown(face, nil) end
 end
 
-function TrinketMenu:OpenFlyout(owner)
-    if not self.db.flyout or not self.db.enabled then
-        self.flyout:Hide()
-        return
-    end
-    self:ShowFlyout(owner, "trinket", self:FlyoutItems())
+function TrinketMenu:PaintSetFace(face, index)
+    local set = self.db.sets[index]
+    local filled = Model.SetFilled(set)
+    face.texture:SetTexture(filled and (ItemIcon(set[13]) or EMPTY_ICON) or UNKNOWN_ICON)
+    face.half:SetTexture(filled and (ItemIcon(set[14]) or EMPTY_ICON) or UNKNOWN_ICON)
+    face.texture:SetDesaturated(not filled)
+    face.half:SetDesaturated(not filled)
+    SetLabel(face, Model.SetLabel(index))
 end
 
-function TrinketMenu:OpenGearFlyout(owner)
-    if not self:GearShown() or not self.db.enabled then
-        self.flyout:Hide()
-        return
-    end
-    local sets = self:GearSets()
-    if #sets == 0 then self.addon:Print("You have no equipment sets yet. Make them in the character panel.") end
-    self:ShowFlyout(owner, "gear", sets)
+function TrinketMenu:FillSet(button, entry)
+    local face = button.face
+    button.itemID, button.gearName, button.missing, button.plain = nil, nil, false, TRINKET_COLOR
+    self:PaintSetFace(face, entry.index)
+    ApplyCooldown(face, nil)
+    PaintCharges(face, nil)
 end
 
-function TrinketMenu:OpenWeaponFlyout(owner)
-    if not self.db.flyout or not self.db.enabled or Fighting() then
-        self.flyout:Hide()
-        return
+function TrinketMenu:FillWeapon(button, entry, locked)
+    self:FillTrinket(button, entry)
+    local face = button.face
+    if entry.pair then
+        face.texture:SetTexture(ItemIcon(entry.id) or WEAPON_ICON)
+        SetLabel(face, Model.WeaponLabel(entry.pair, face.size or 0))
+        button.plain = WEAPON_COLORS[entry.pair]
     end
+    face.texture:SetDesaturated(locked)
+    ApplyCooldown(face, nil)
+    PaintCharges(face, nil)
+end
+
+function TrinketMenu:WeaponChoices()
     local list = self.weaponFlyout
     if not list then
         self:BagTrinkets()
-        list = { Model.WeaponFlyout(self.bagWeapons) }
+        list = { Model.WeaponFlyout(self.bagWeapons, self.db.weapons) }
         self.weaponFlyout = list
     end
-    self:ShowFlyout(owner, "weapon", list[1], list[2], list[3])
-end
-
-function TrinketMenu:RefreshFlyout()
-    local flyout = self.flyout
-    if not flyout:IsShown() then return end
-    if flyout.mode == "gear" then
-        self:OpenGearFlyout(flyout.owner)
-    elseif flyout.mode == "weapon" then
-        self:OpenWeaponFlyout(flyout.owner)
-    elseif flyout.mode == "consumable" then
-        self:OpenConsumableFlyout(flyout.owner)
-    else
-        self:OpenFlyout(flyout.owner)
-    end
-end
-
-function TrinketMenu:ShowFlyout(owner, mode, entries, lanes, longest)
-    local flyout = self.flyout
-    lanes = lanes or 1
-    local count = lanes > 1 and #entries or math.min(#entries, Model.FLYOUT_MAX)
-    if count == 0 then
-        flyout:Hide()
-        return
-    end
-
-    local holder = owner.holder or self.bar
-    local size = math.floor((holder.size or self.db.iconSize) * FLYOUT_RATIO + 0.5)
-    local step = size + FLYOUT_PAD
-    local vertical = (holder.orientation or self.db.orientation) ~= "horizontal"
-    for index = 1, count do
-        local entry = entries[index]
-        local button = self:FlyoutButton(index)
-        local offset = FLYOUT_PAD + ((entry.along or index) - 1) * step
-        local across = ((lanes - 1) / 2 - ((entry.lane or 1) - 1)) * step
-        button:SetSize(size, size)
-        SizeFace(button.face, size)
-        button:ClearAllPoints()
-        if vertical then
-            button:SetPoint("LEFT", flyout, "LEFT", offset, across)
-        else
-            button:SetPoint("BOTTOM", flyout, "BOTTOM", -across, offset)
-        end
-        button:Show()
-        if mode == "gear" then
-            self:FillGear(button, entries[index])
-        elseif mode == "consumable" then
-            self:FillConsumable(button, entries[index])
-        else
-            self:FillTrinket(button, entries[index])
-        end
-    end
-    for index = count + 1, #flyout.buttons do flyout.buttons[index]:Hide() end
-
-    local span = FLYOUT_PAD + (longest or count) * step
-    local thick = lanes * step + FLYOUT_PAD
-    local scale = owner:GetEffectiveScale() / UIParent:GetEffectiveScale()
-    local left, bottom, width, height = owner:GetRect()
-    flyout:ClearAllPoints()
-    flyout.notch:ClearAllPoints()
-    flyout.notch:SetPoint("CENTER", flyout, vertical and "LEFT" or "BOTTOM")
-    if vertical then
-        flyout:SetSize(span, thick)
-        flyout:SetPoint("LEFT", UIParent, "BOTTOMLEFT", (left + width) * scale + FLYOUT_GAP, (bottom + height / 2) * scale)
-    else
-        flyout:SetSize(thick, span)
-        flyout:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", (left + width / 2) * scale, (bottom + height) * scale + FLYOUT_GAP)
-    end
-    flyout.owner, flyout.slot, flyout.mode, flyout.idle, flyout.consKey = owner, owner.slot, mode, 0, owner.consKey
-    flyout:Show()
+    return list[1], list[2], list[3]
 end
 
 function TrinketMenu:TrinketTip(button)
@@ -1503,7 +1344,11 @@ function TrinketMenu:TrinketTip(button)
     if incoming and incoming ~= self:Equipped()[button.slot] then
         GameTooltip:AddLine("Equips " .. (COMPAT.ItemName(incoming) or "a trinket") .. " when combat ends", WAIT_COLOR[1], WAIT_COLOR[2], WAIT_COLOR[3])
     end
-    GameTooltip:AddLine("Click: use · Right-click: swap top and bottom", MUTED[1], MUTED[2], MUTED[3])
+    local picked = self.controls:Picked(button)
+    if picked then
+        GameTooltip:AddLine((COMPAT.ItemName(picked) or "Your pick") .. " goes on when you stop scrolling", WAIT_COLOR[1], WAIT_COLOR[2], WAIT_COLOR[3], true)
+    end
+    GameTooltip:AddLine(self.controls:Hint(button), MUTED[1], MUTED[2], MUTED[3], true)
     GameTooltip:Show()
 end
 
@@ -1524,18 +1369,15 @@ function TrinketMenu:WeaponTip(button)
     GameTooltip:AddLine("Weapons")
     GameTooltip:AddLine(WeaponPairLine(1, pairList[1], worn), 1, 1, 1)
     GameTooltip:AddLine(WeaponPairLine(2, pairList[2], worn), 1, 1, 1)
-    GameTooltip:AddLine("Click: switch · Right-click: use the main-hand effect · Shift-click: save what you wear", MUTED[1], MUTED[2], MUTED[3], true)
+    GameTooltip:AddLine(self.controls:Hint(button), MUTED[1], MUTED[2], MUTED[3], true)
     if Fighting() then
         GameTooltip:AddLine("Pairs can only change out of combat", WAIT_COLOR[1], WAIT_COLOR[2], WAIT_COLOR[3], true)
     end
     GameTooltip:Show()
 end
 
-function TrinketMenu:SetTip(button)
-    if not self.db.tooltips then return end
-    local index = self.db.activeSet
+function TrinketMenu:SetLines(index)
     local set = self.db.sets[index]
-    GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
     GameTooltip:AddLine("Trinket set " .. index)
     if Model.SetFilled(set) then
         GameTooltip:AddLine("Top: " .. (set[13] and COMPAT.ItemName(set[13]) or "empty"), 1, 1, 1)
@@ -1543,11 +1385,17 @@ function TrinketMenu:SetTip(button)
     else
         GameTooltip:AddLine("Empty", MUTED[1], MUTED[2], MUTED[3])
     end
+end
+
+function TrinketMenu:SetTip(button)
+    if not self.db.tooltips then return end
+    GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+    self:SetLines(self.db.activeSet)
     local waitingSet = self.swap:WaitingSet()
     if waitingSet then
         GameTooltip:AddLine("Equips set " .. waitingSet .. " when combat ends", WAIT_COLOR[1], WAIT_COLOR[2], WAIT_COLOR[3])
     end
-    GameTooltip:AddLine("Click: equip · Right-click or wheel: next set · Shift-click: save current", MUTED[1], MUTED[2], MUTED[3], true)
+    GameTooltip:AddLine(self.controls:Hint(button), MUTED[1], MUTED[2], MUTED[3], true)
     GameTooltip:Show()
 end
 
@@ -1587,10 +1435,12 @@ function TrinketMenu:GearTip(button)
     if not main then
         GameTooltip:AddLine("Pick the sets in the Trinket Menu options", WAIT_COLOR[1], WAIT_COLOR[2], WAIT_COLOR[3])
     end
+    local picked = self.controls:Picked(button)
+    if picked then GameTooltip:AddLine("Picked: " .. picked, 1, 1, 1) end
     if self:GearQueued() then
         GameTooltip:AddLine("Equips " .. self.swap:WaitingGear() .. " when combat ends", WAIT_COLOR[1], WAIT_COLOR[2], WAIT_COLOR[3])
     end
-    GameTooltip:AddLine("Click: switch main and alternate · Right-click: all sets", MUTED[1], MUTED[2], MUTED[3], true)
+    GameTooltip:AddLine(self.controls:Hint(button), MUTED[1], MUTED[2], MUTED[3], true)
     GameTooltip:Show()
 end
 
@@ -1713,7 +1563,6 @@ function TrinketMenu:Build()
     }
     if template and SecureHandlerWrapScript then self.buttons.weapon = self:CreateWeaponButton() end
     self.spot = self.screen:Add(self.bar, { name = "Trinket Menu", store = BarUtils.Keys(function() return TrinketMenu.db end, ""), x = DEFAULT_X, y = DEFAULT_Y })
-    self:CreateFlyout()
     if template then self:CreateDiamond() end
 
     self.driver = CreateFrame("Frame")
@@ -1931,7 +1780,7 @@ function TrinketMenu:DriveCombat(open, needed)
 end
 
 local function Busy(menu)
-    if menu.flyout:IsShown() then return true end
+    if menu.controls.shown then return true end
     local holders = menu.holders
     for index = 1, #holders do
         local holder = holders[index]
@@ -2008,39 +1857,49 @@ function TrinketMenu:ApplyFade()
     end
 end
 
+local function TintBadge(face, tint)
+    if face.badgeTint == tint then return end
+    face.badgeTint = tint
+    face.badge:SetBackdropBorderColor(tint[1], tint[2], tint[3], 1)
+end
+
+function TrinketMenu:PaintTrinket(slot)
+    local button = self.buttons[slot]
+    local face = button.face
+    local id, icon = COMPAT.InventoryItem(slot)
+    face.texture:SetTexture(icon or EMPTY_ICON)
+    local empty = icon == nil
+    if face.empty ~= empty then
+        face.empty = empty
+        SetBase(face, empty and EMPTY_COLOR or TRINKET_COLOR)
+        Shade(face)
+    end
+    local incoming = self.swap:Incoming(slot)
+    local waiting = incoming ~= nil and incoming ~= id
+    local picked = self.controls:Picked(button)
+    local badge = picked or waiting and incoming
+    face.badge:SetShown(badge and true or false)
+    if badge then
+        face.badge.icon:SetTexture(ItemIcon(badge) or UNKNOWN_ICON)
+        TintBadge(face, picked and WHITE or WAIT_COLOR)
+    end
+    SetWaiting(face, waiting)
+    return waiting
+end
+
+function TrinketMenu:PaintSet()
+    local face = self.buttons.set.face
+    self:PaintSetFace(face, self.db.activeSet)
+    SetWaiting(face, self:SetQueued())
+end
+
 function TrinketMenu:Paint()
     if not self.bar then return end
-    local equipped = self:Equipped()
-    local swap = self.swap
     local anyWaiting = false
     for _, slot in ipairs(Model.SLOTS) do
-        local face = self.buttons[slot].face
-        local _, icon = COMPAT.InventoryItem(slot)
-        face.texture:SetTexture(icon or EMPTY_ICON)
-        local empty = icon == nil
-        if face.empty ~= empty then
-            face.empty = empty
-            SetBase(face, empty and EMPTY_COLOR or TRINKET_COLOR)
-            Shade(face)
-        end
-        local incoming = swap:Incoming(slot)
-        local waiting = incoming ~= nil and incoming ~= equipped[slot]
-        if waiting then anyWaiting = true end
-        face.badge:SetShown(waiting)
-        if waiting then face.badge.icon:SetTexture(ItemIcon(incoming) or UNKNOWN_ICON) end
-        SetWaiting(face, waiting)
+        if self:PaintTrinket(slot) then anyWaiting = true end
     end
-
-    local db = self.db
-    local face = self.buttons.set.face
-    local set = db.sets[db.activeSet]
-    local filled = Model.SetFilled(set)
-    face.texture:SetTexture(filled and (ItemIcon(set[13]) or EMPTY_ICON) or UNKNOWN_ICON)
-    face.half:SetTexture(filled and (ItemIcon(set[14]) or EMPTY_ICON) or UNKNOWN_ICON)
-    face.texture:SetDesaturated(not filled)
-    face.half:SetDesaturated(not filled)
-    SetLabel(face, Model.SetLabel(db.activeSet))
-    SetWaiting(face, self:SetQueued())
+    self:PaintSet()
 
     if self:GearShown() then self:PaintGear() else self.gearLast = nil end
     if self:WeaponShown() then self:PaintWeapon() else self.weaponLast = nil end
@@ -2059,7 +1918,7 @@ end
 
 function TrinketMenu:PaintGear()
     local face = self.buttons.gear.face
-    local _, byName = self:GearSets()
+    local sets, byName = self:GearSets()
     local db, waiting, wearing = self.db, self.swap:WaitingGear(), self:WearingGear()
     if wearing then
         local notices = self.gearLast and self.gearLast ~= wearing and SwapNotices()
@@ -2069,12 +1928,22 @@ function TrinketMenu:PaintGear()
         end
         self.gearLast = wearing
     end
-    local shown = waiting or Model.GearTarget(db.gearMain, db.gearAlt, wearing, waiting)
-    local set = shown and byName[shown]
+    local set = Model.GearWorn(sets, db.gearMain, db.gearAlt)
     face.texture:SetTexture(set and set.icon or UNKNOWN_ICON)
-    face.texture:SetDesaturated(set == nil)
-    SetLabel(face, Model.GearLabel(shown))
-    SetWaiting(face, self:GearQueued())
+    face.texture:SetDesaturated(not (set and set.equipped))
+    SetLabel(face, set and Model.GearLabel(set.name) or "?")
+
+    local queued = self:GearQueued()
+    local picked = self.controls:Picked(self.buttons.gear)
+    local target = picked or waiting or Model.GearTarget(db.gearMain, db.gearAlt, wearing, waiting)
+    local badged = picked ~= nil or (target ~= nil and not (set and set.equipped and set.name == target))
+    face.badge:SetShown(badged)
+    if badged then
+        local incoming = byName[target]
+        face.badge.icon:SetTexture(incoming and incoming.icon or UNKNOWN_ICON)
+        TintBadge(face, picked and WHITE or queued and WAIT_COLOR or GEAR_COLOR)
+    end
+    SetWaiting(face, queued)
 end
 
 local function Squeeze(face)
@@ -2122,14 +1991,14 @@ function TrinketMenu:PaintWeapon()
         SetBase(face, EMPTY_COLOR)
         SetLabel(face, saved and "?" or "SET")
     end
+    if state == "other" then
+        nextIndex = 3 - (self.buttons.weapon:GetAttribute("weapon-worn") or 2)
+        if not Model.PairFilled(pairList[nextIndex]) then nextIndex = nil end
+    end
     local badge = nextIndex and ItemIcon(pairList[nextIndex][16])
     face.badge:SetShown(badge ~= nil)
     if nextIndex then
-        local tint = WEAPON_COLORS[nextIndex]
-        if face.badgeTint ~= tint then
-            face.badgeTint = tint
-            face.badge:SetBackdropBorderColor(tint[1], tint[2], tint[3], 1)
-        end
+        TintBadge(face, WEAPON_COLORS[nextIndex])
         if badge then face.badge.icon:SetTexture(badge) end
     end
     Shade(face)
@@ -2171,22 +2040,7 @@ function TrinketMenu:PaintCooldowns()
             if state and state.shown and button then ApplyCooldown(button.face, Model.Cooldown(COMPAT.ItemCooldown(state.shown))) end
         end
     end
-    local flyout = self.flyout
-    if flyout:IsShown() and flyout.mode == "consumable" then
-        for _, button in ipairs(flyout.buttons) do
-            if button:IsShown() and not button.missing then
-                ApplyCooldown(button.face, Model.Cooldown(COMPAT.ItemCooldown(button.itemID)))
-            end
-        end
-    elseif flyout:IsShown() and flyout.mode == "trinket" then
-        for _, button in ipairs(flyout.buttons) do
-            if button:IsShown() then
-                local start, duration = Model.Cooldown(COMPAT.ItemCooldown(button.itemID))
-                ApplyCooldown(button.face, start, duration)
-                PaintCharges(button.face, button.itemID, "GetBagItem", button.bag, button.bagSlot)
-            end
-        end
-    end
+    self.controls:Cool()
 end
 
 function TrinketMenu:PaintHotkeys()
@@ -2213,12 +2067,292 @@ function TrinketMenu:PaintNumbers()
     for key, button in pairs(self.buttons) do
         if key ~= "set" and key ~= "gear" then HideNumbers(button.face, hide) end
     end
-    for _, button in ipairs(self.flyout.buttons) do HideNumbers(button.face, hide) end
+    for _, button in ipairs(self.controls.tiles) do HideNumbers(button.face, hide) end
 end
+
+local SET_ENTRIES = {}
+for index = 1, Model.SET_COUNT do SET_ENTRIES[index] = { index = index } end
+
+local function ItemKey(entry)
+    return entry.id
+end
+
+Kinds.trinket = {
+    secure = true, pause = true, key = ItemKey,
+    verb = "use", middleVerb = "swap top and bottom", tileVerb = "equip",
+    choices = function() return TrinketMenu:FlyoutItems() end,
+    home = function(button) return COMPAT.InventoryItemID(button.slot) end,
+    current = function(button) return TrinketMenu.swap:Incoming(button.slot) or COMPAT.InventoryItemID(button.slot) end,
+    choose = function(button, id)
+        local swap, slot = TrinketMenu.swap, button.slot
+        if id ~= COMPAT.InventoryItemID(slot) or swap:Incoming(slot) then swap:Pick(slot, id) end
+    end,
+    middle = function() TrinketMenu.swap:SwapSlots() end,
+    actions = { { text = "Swap top and bottom", run = function() TrinketMenu.swap:SwapSlots() end } },
+    fill = function(tile, entry)
+        TrinketMenu:FillTrinket(tile, entry)
+        TrinketMenu:CoolTrinket(tile)
+    end,
+    cool = function(tile) TrinketMenu:CoolTrinket(tile) end,
+    paint = function(button) TrinketMenu:PaintTrinket(button.slot) end,
+    tip = function(button) TrinketMenu:TrinketTip(button) end,
+    describe = function(tile) GameTooltip:SetBagItem(tile.bag, tile.bagSlot) end,
+}
+
+local function SaveActiveSet()
+    TrinketMenu:SaveSet(TrinketMenu.db.activeSet)
+end
+
+Kinds.set = {
+    verb = "equip", tileVerb = "equip", split = true,
+    key = function(entry) return entry.index end,
+    choices = function() return SET_ENTRIES end,
+    current = function() return TrinketMenu.db.activeSet end,
+    keep = function(_, index) TrinketMenu.db.activeSet = index end,
+    choose = function(_, index)
+        TrinketMenu.db.activeSet = index
+        TrinketMenu:ApplySet(index)
+    end,
+    click = function() TrinketMenu:ApplySet(TrinketMenu.db.activeSet) end,
+    save = SaveActiveSet,
+    actions = { { text = function() return "Save as set " .. TrinketMenu.db.activeSet end, run = SaveActiveSet } },
+    fill = function(tile, entry) TrinketMenu:FillSet(tile, entry) end,
+    paint = function() TrinketMenu:PaintSet() end,
+    tip = function(button) TrinketMenu:SetTip(button) end,
+    describe = function(tile) TrinketMenu:SetLines(tile.entry.index) end,
+}
+
+Kinds.gear = {
+    verb = "switch main and alternate", pickVerb = "wear the picked set", tileVerb = "equip",
+    key = function(entry) return entry.name end,
+    choices = function() return (TrinketMenu:GearSets()) end,
+    current = function()
+        local waiting = TrinketMenu.swap:WaitingGear()
+        if waiting then return waiting end
+        for _, set in ipairs((TrinketMenu:GearSets())) do
+            if set.equipped then return set.name end
+        end
+        return nil
+    end,
+    choose = function(_, name) TrinketMenu.swap:WearGear(name) end,
+    click = function(_, name)
+        if name then TrinketMenu.swap:WearGear(name) else TrinketMenu:ToggleGear() end
+    end,
+    none = function() TrinketMenu.addon:Print("You have no equipment sets yet. Make them in the character panel.") end,
+    fill = function(tile, entry) TrinketMenu:FillGear(tile, entry) end,
+    paint = function()
+        if TrinketMenu:GearShown() then TrinketMenu:PaintGear() end
+    end,
+    tip = function(button) TrinketMenu:GearTip(button) end,
+    describe = function(tile) TrinketMenu:GearSetLines(tile.gearName) end,
+}
+
+Kinds.weapon = {
+    secure = true, combatLock = true,
+    verb = "switch", middleVerb = "use the main-hand effect", tileVerb = "equip",
+    key = function(entry) return entry.pair and -entry.pair or entry.id end,
+    choices = function() return TrinketMenu:WeaponChoices() end,
+    rolls = function() return TrinketMenu:PairsSaved() end,
+    current = function()
+        local worn = Model.PairWorn(TrinketMenu.db.weapons, TrinketMenu:WornWeapons())
+        return worn and -worn or nil
+    end,
+    turned = function(button) Pop(button.face.badge) end,
+    choose = function(_, _, entry)
+        if entry.pair then TrinketMenu:WearPair(entry.pair) else COMPAT.EquipItem(entry.id, entry.equipSlot) end
+    end,
+    click = function() TrinketMenu:WeaponClicked() end,
+    save = function() TrinketMenu:SaveWeapon() end,
+    actions = {
+        { text = "Save as " .. Model.WEAPON_NAMES[1], run = function() TrinketMenu:SaveWeapon(1) end },
+        { text = "Save as " .. Model.WEAPON_NAMES[2], run = function() TrinketMenu:SaveWeapon(2) end },
+    },
+    refuse = function() TrinketMenu.addon:Print("In combat, click the weapon button itself to switch. This list works again after combat.") end,
+    fill = function(tile, entry, locked) TrinketMenu:FillWeapon(tile, entry, locked) end,
+    paint = function()
+        if TrinketMenu:WeaponShown() then TrinketMenu:PaintWeapon() end
+    end,
+    tip = function(button) TrinketMenu:WeaponTip(button) end,
+    describe = function(tile)
+        local pair = tile.entry.pair
+        if pair then
+            GameTooltip:AddLine(WeaponPairLine(pair, TrinketMenu.db.weapons[pair], nil))
+        else
+            GameTooltip:SetBagItem(tile.bag, tile.bagSlot)
+        end
+    end,
+}
+
+local function CoolConsumable(tile)
+    if not tile.missing then ApplyCooldown(tile.face, Model.Cooldown(COMPAT.ItemCooldown(tile.itemID))) end
+end
+
+Kinds.consumable = {
+    secure = true, key = ItemKey, verb = "use", tileVerb = "show on the bar",
+    choices = function(button) return TrinketMenu:ConsumableChoices(button.consKey) end,
+    rolls = function(button) return (button:GetAttribute("cons-count") or 0) > 1 end,
+    current = function(button)
+        local state = TrinketMenu:ConsumableState(button.consKey)
+        return state.pending or state.shown
+    end,
+    turned = TurnConsumable,
+    choose = function(button, id) TrinketMenu:PickConsumable(button.consKey, id) end,
+    fill = function(tile, entry)
+        TrinketMenu:FillConsumable(tile, entry)
+        CoolConsumable(tile)
+    end,
+    cool = CoolConsumable,
+    paint = function(button) TrinketMenu:PaintConsumable(button.consKey) end,
+    tip = function(button) TrinketMenu:ConsumableTip(button) end,
+    describe = function(tile) GameTooltip:SetItemByID(tile.itemID) end,
+}
+
+local Host = {
+    fighting = Fighting,
+    now = GetTime,
+    after = function(delay, fn) C_Timer.After(delay, fn) end,
+}
+
+function Host.hovers()
+    return TrinketMenu.db.enabled and TrinketMenu.db.flyout
+end
+
+function Host.enter(button)
+    Hover(button, true)
+    TrinketMenu:Wake()
+end
+
+function Host.leave(button)
+    Hover(button, false)
+    if GameTooltip:IsOwned(button) then GameTooltip:Hide() end
+    TrinketMenu:Rest()
+end
+
+function Host.rest()
+    TrinketMenu:Rest()
+end
+
+function Host.retip(button)
+    if GameTooltip:IsOwned(button) then button.kind.tip(button) end
+end
+
+function Host.size(button)
+    local holder = button.holder or TrinketMenu.bar
+    return holder.size or TrinketMenu.db.iconSize, (holder.orientation or TrinketMenu.db.orientation) ~= "horizontal"
+end
+
+function Host.list()
+    return TrinketMenu:CreateList()
+end
+
+function Host.pinned(list, on)
+    local edge = on and WHITE or LIST_EDGE
+    list:SetBackdropBorderColor(edge[1], edge[2], edge[3], 1)
+end
+
+local function OnTileEnter(tile)
+    local menu = TrinketMenu
+    Host.enter(tile)
+    if not menu.db.tooltips then return end
+    local controls = menu.controls
+    local kind = controls.owner.kind
+    GameTooltip:SetOwner(tile, "ANCHOR_RIGHT")
+    kind.describe(tile)
+    local hint = "Click: " .. kind.tileVerb
+    if controls.locked then
+        hint = "Locked in combat. Click the weapon button itself to switch."
+    elseif Fighting() then
+        hint = hint .. " when combat ends"
+    end
+    GameTooltip:AddLine(hint, MUTED[1], MUTED[2], MUTED[3], true)
+    GameTooltip:Show()
+end
+
+function Host.tile(list)
+    local tile = CreateFrame("Button", nil, list)
+    tile:RegisterForClicks("LeftButtonUp")
+    TrinketMenu:Dress(tile, TRINKET_COLOR)
+    if not TrinketMenu.db.cooldownNumbers then HideNumbers(tile.face, true) end
+    tile:SetScript("OnEnter", OnTileEnter)
+    tile:SetScript("OnLeave", Host.leave)
+    return tile
+end
+
+function Host.resize(tile, size, split)
+    tile:SetSize(size, size)
+    SizeFace(tile.face, size)
+    Split(tile.face, split)
+end
+
+function Host.mark(tile, on)
+    SetBase(tile.face, on and MARK_COLOR or tile.plain)
+end
+
+local function OnActionEnter(action)
+    action.text:SetTextColor(MARK_COLOR[1], MARK_COLOR[2], MARK_COLOR[3], 1)
+    TrinketMenu:Wake()
+end
+
+local function OnActionLeave(action)
+    action.text:SetTextColor(1, 1, 1, 1)
+    TrinketMenu:Rest()
+end
+
+function Host.action(list)
+    local action = CreateFrame("Button", nil, list)
+    local fill = action:CreateTexture(nil, "BACKGROUND")
+    fill:SetAllPoints(action)
+    fill:SetColorTexture(1, 1, 1, 0.08)
+    action.text = action:CreateFontString(nil, "OVERLAY")
+    TrinketMenu:Crisp(action.text, LABEL_SIZE, "LEFT", action, "LEFT", ACTION_PAD, 0, false)
+    action.text:SetTextColor(1, 1, 1, 1)
+    action.label, action.wide = false, 0
+    action:SetScript("OnEnter", OnActionEnter)
+    action:SetScript("OnLeave", OnActionLeave)
+    return action
+end
+
+function Host.actionText(action, text)
+    if action.label ~= text then
+        action.label = text
+        action.text:SetText(text)
+        action.wide = action.text:GetStringWidth() + ACTION_PAD * 2
+        action:SetSize(action.wide, SA_TrinketControls.ACTION_HEIGHT - ACTION_INSET)
+    end
+    return action.wide
+end
+
+function Host.pause(button, on)
+    local face = button.face
+    local bar = face.pauseBar
+    if not bar then
+        if not on then return end
+        bar = face.over:CreateTexture(nil, "OVERLAY")
+        bar:SetColorTexture(1, 1, 1, 0.9)
+        bar:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 3, 3)
+        bar:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT", -3, 3)
+        bar:SetHeight(PAUSE_HEIGHT)
+        local group = bar:CreateAnimationGroup()
+        local grow = group:CreateAnimation("Scale")
+        grow:SetOrder(1)
+        grow:SetDuration(SA_TrinketControls.PAUSE)
+        grow:SetOrigin("LEFT", 0, 0)
+        grow:SetScaleFrom(PAUSE_FROM, 1)
+        grow:SetScaleTo(1, 1)
+        bar.grow = group
+        face.pauseBar = bar
+    end
+    bar.grow:Stop()
+    bar:SetShown(on)
+    if on then bar.grow:Play() end
+end
+
+TrinketMenu.controls = SA_TrinketControls.New(Host)
 
 function TrinketMenu:OnEvent(event, arg)
     if event == "PLAYER_REGEN_ENABLED" then
         self:Flush()
+        self.controls:Combat(false)
         if not self.bar then return end
         self:ArmWeapon()
         self:SettlePending()
@@ -2229,7 +2363,7 @@ function TrinketMenu:OnEvent(event, arg)
     end
     if not self.bar then return end
     if event == "PLAYER_REGEN_DISABLED" then
-        if self.flyout.mode == "weapon" then self.flyout:Hide() end
+        self.controls:Combat(true)
         self:Paint()
     elseif event == "PLAYER_EQUIPMENT_CHANGED" then
         local trinket = arg == 13 or arg == 14
@@ -2247,7 +2381,7 @@ function TrinketMenu:OnEvent(event, arg)
         if not self:GearLive() then return end
         self:ForgetGear()
         self:QueuePaint()
-        if self.flyout.mode == "gear" then self:RefreshFlyout() end
+        self.controls:Refresh()
     elseif event == "EQUIPMENT_SWAP_FINISHED" then
         if not self:GearLive() then return end
         self:ForgetGear()
@@ -2256,7 +2390,7 @@ function TrinketMenu:OnEvent(event, arg)
     elseif event == "BAG_UPDATE_DELAYED" then
         self:ForgetBags()
         self:ForgetGear()
-        self:RefreshFlyout()
+        self.controls:Refresh()
         if self:WeaponShown() or self:ConsumablesShown() then self:QueuePaint() end
     elseif event == "BAG_UPDATE_COOLDOWN" then
         self:PaintCooldowns()
@@ -2308,7 +2442,11 @@ function TrinketMenu:Apply(changedKey)
         if db.enabled then self:Run("create", BuildNow) end
         return
     end
-    if not (db.enabled and db.flyout) then self.flyout:Hide() end
+    if not db.enabled then
+        self.controls:Reset()
+    elseif not db.flyout then
+        self.controls:CloseHover()
+    end
     if not db.readyGlow then
         for _, slot in ipairs(Model.SLOTS) do StopComet(self.buttons[slot].face) end
         if self.buttons.weapon then StopComet(self.buttons.weapon.face) end
@@ -2366,6 +2504,7 @@ SoundAlerter.TrinketMenu = TrinketMenu
 local function SwitchProfile(module)
     module.weaponLast, module.gearLast = nil, nil
     module.swap:Cancel()
+    if module.bar then module.controls:Reset() end
     for _, state in pairs(module.consumableStates) do state.pending, state.signature, state.shown = false, false, false end
     module:ForgetGear()
     module:Apply(nil)

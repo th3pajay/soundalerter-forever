@@ -17,7 +17,7 @@ local MAX_FLASHES = 4
 local COMBO = 4
 local HEALTH_EVENTS = { "UNIT_HEALTH", "UNIT_MAXHEALTH" }
 local POWER_EVENTS = { "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER" }
-local GLOBAL_EVENTS = { "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED", "UNIT_PET" }
+local GLOBAL_EVENTS = { "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED", "UNIT_PET" }
 local ROOTS = "roots"
 local ITEMS = "items"
 local ITEM_EVENTS = { "BAG_UPDATE_DELAYED", "BAG_UPDATE_COOLDOWN" }
@@ -735,6 +735,7 @@ function CustomAlerts:Initialize()
     self.screen = BarUtils:Anchors()
     self.anchor = self.screen:Add(holder, { name = "Custom alerts", tint = ANCHOR_TINT, store = BarUtils.Keys(function() return self.db end, "anchor"), x = 0, y = 200 })
     self.coalesce = SA_Coalesce.New(function(flush) After(0, flush) end, function(key) self:Flush(key) end)
+    SA_ZoneKind.OnChange(function() if #self.active > 0 or #self.sounders > 0 then self:Request(ROOTS) end end)
     self.frame = CreateFrame("Frame")
     self.frame:SetScript("OnEvent", function(_, event) self:OnEvent(event) end)
     if hooksecurefunc and self.addon.Snooze then

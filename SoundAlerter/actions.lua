@@ -1,7 +1,11 @@
 local SoundAlerter = SoundAlerter
 local Actions = {}
 
-local LOCKABLE = { "ResourceBar", "CastingBars", "SpellTracker", "CastFeed", "HitList" }
+local LOCKABLE = {
+    { "ResourceBar" }, { "CastingBars" }, { "SpellTracker" }, { "CustomAlerts" },
+    { "CastFeed", "enabled" }, { "TrinketMenu", "enabled" }, { "Notices", "enabled" }, { "DRTracker", "enabled" },
+    { "PulseDown", "enabled" }, { "DamageMeter", "enabled" }, { "SpeedMeter", "enabled" }, { "HitList", "watchlistEnabled" },
+}
 
 local function profile()
     return SoundAlerter.db1.profile
@@ -37,18 +41,28 @@ end
 
 function Actions.Lockable()
     local modules, states = {}, {}
-    for _, name in ipairs(LOCKABLE) do
-        local module = SoundAlerter[name]
-        if module and module.db and module.SetLocked then
+    for _, entry in ipairs(LOCKABLE) do
+        local module, switch = SoundAlerter[entry[1]], entry[2]
+        if module and module.db and not (switch and module.db[switch] == false) then
             modules[#modules + 1] = module
             if module.IsLocked then
                 states[#states + 1] = module:IsLocked()
             else
-                states[#states + 1] = module.db.locked
+                states[#states + 1] = module.db.locked ~= false
             end
         end
     end
     return modules, states
+end
+
+local function setLocked(lock)
+    local modules, states = Actions.Lockable()
+    for index, module in ipairs(modules) do
+        if states[index] ~= lock then
+            if module.SetLocked then module:SetLocked(lock) else module:SetSetting("locked", lock) end
+        end
+    end
+    say("Displays " .. (lock and "locked" or "unlocked, drag them now") .. ".")
 end
 
 local function cycleSet(delta)
@@ -117,9 +131,7 @@ end
 local function lockBars()
     local modules, states = Actions.Lockable()
     if #modules == 0 then return end
-    local lock = SoundAlerter.MinimapButtonModel.AnyUnlocked(states)
-    for _, module in ipairs(modules) do module:SetLocked(lock) end
-    say("Bars and trackers " .. (lock and "locked" or "unlocked, drag them now") .. ".")
+    setLocked(SoundAlerter.MinimapButtonModel.AnyUnlocked(states))
 end
 
 local function nextProfile()
@@ -154,7 +166,7 @@ local LIST = {
     { id = "hittarget", group = "Alerts", name = "Add or remove your target on your Hit List", run = function() if SoundAlerter.HitList then SoundAlerter.HitList:ToggleUnit() end end },
     { id = "hunt", group = "Alerts", name = "Hunt your target (or the top wanted player)", run = function() if SoundAlerter.HitList then SoundAlerter.HitList:HuntUnit() end end },
     { id = "test", group = "Alerts", name = "Play a test voice", run = testVoice },
-    { id = "lockbars", group = "Layout and profiles", name = "Lock or unlock bars and trackers", run = lockBars, outOfCombat = true },
+    { id = "lockbars", group = "Layout and profiles", name = "Lock or unlock all displays", run = lockBars, outOfCombat = true },
     { id = "profile", group = "Layout and profiles", name = "Switch to the next profile", run = nextProfile, outOfCombat = true },
 }
 
@@ -251,6 +263,29 @@ function Actions.Run(id)
     if action.outOfCombat and InCombatLockdown() then return queue(action) end
     action.run()
     return true
+end
+
+local LOCK_ALL = { id = "lockall", name = "Lock all displays", run = function() setLocked(true) end }
+
+function Actions.LockAll()
+    if InCombatLockdown() then return queue(LOCK_ALL) end
+    LOCK_ALL.run()
+    return true
+end
+
+local LOCK_Y = -60
+local lockButton
+
+function Actions.ShowLockButton(on)
+    if not lockButton then
+        if not on then return end
+        local Kit = SoundAlerter.Page.Kit
+        lockButton = Kit.MakeButton(UIParent, LOCK_ALL.name, Actions.LockAll).frame
+        lockButton:SetFrameStrata("FULLSCREEN_DIALOG")
+        lockButton:SetPoint("TOP", UIParent, "TOP", 0, LOCK_Y)
+        Kit.Outline(lockButton, Kit.COLOR.accent)
+    end
+    lockButton:SetShown(on)
 end
 
 SA_Actions = Actions

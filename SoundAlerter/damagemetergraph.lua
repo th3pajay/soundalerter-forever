@@ -820,7 +820,7 @@ local View = {}
 
 View.SOURCE_ROWS, View.ITEM_ROWS, View.QUEST_ROWS, View.ZONE_ROWS = 7, 3, 3, 2
 View.FRAMES = { { "session", "Session" }, { "today", "Today" }, { "week", "Week" } }
-View.LABELS = { coins = "Loot coins", quest = "Quest rewards", other = "Other income", grey = "Grey items", white = "White items", green = "Green and better" }
+View.LABELS = Gold.LABELS
 View.COLORS = {
     coins = { 0.902, 0.706, 0.133 }, quest = { 1, 0.49, 0.039 }, other = { 0.4, 0.62, 0.9 },
     grey = { 0.54, 0.56, 0.6 }, white = { 0.85, 0.87, 0.89 }, green = { 0.18, 0.75, 0.23 },
@@ -961,7 +961,8 @@ function View.Render(pane, session)
     local window = pane.window
     Buttons(pane)
     local book = View.Book(pane, session)
-    local cash, itemValue, net, all = Gold.Totals(book)
+    local cash, itemValue, net, all, unsold = Gold.Totals(book)
+    local keep = itemValue > 0 and unsold / itemValue or 0
     local has = book.touched == true
     pane.empty:SetShown(not has)
     pane.empty:SetText(View.EMPTY[pane.frame] or "")
@@ -978,8 +979,9 @@ function View.Render(pane, session)
     for i = #legend, 1, -1 do legend[i] = nil end
     for i = 1, #Gold.SOURCES do
         local key = Gold.SOURCES[i]
-        counts[i] = book[key]
-        if book[key] > 0 then legend[#legend + 1] = View.LABELS[key] .. " " .. Percent(book[key], all) end
+        local part = Gold.Kept(book, key, keep)
+        counts[i] = part
+        if part > 0 then legend[#legend + 1] = View.LABELS[key] .. " " .. Percent(part, all) end
     end
     window.SetSegments(pane.stack, counts)
     pane.legend:SetText(table.concat(legend, "  ·  "))
@@ -992,7 +994,7 @@ function View.Render(pane, session)
             SetRow(window, row, item, "Spent", -item.value, "", top, View.COLORS.spent, View.COLORS.spent)
             window.Fill(row, top > 0 and top or 1, item.value, window.counting)
         elseif item then
-            SetRow(window, row, item, View.LABELS[item.key], item.value, Percent(item.value, all), top, View.COLORS[item.key])
+            SetRow(window, row, item, View.LABELS[item.key], item.value, Percent(Gold.Kept(book, item.key, keep), all), top, View.COLORS[item.key])
         else
             row:Hide()
         end
@@ -1027,17 +1029,33 @@ function View.Render(pane, session)
     return book
 end
 
+function View.WeekRate(pane)
+    local meter = pane.window.meter
+    local week = meter and meter.GoldBook and meter:GoldBook("week", nil, pane.week)
+    if not week then return nil end
+    Gold.Complete(week)
+    local _, _, net = Gold.Totals(week)
+    return Gold.PerHour(week, net)
+end
+
+local heroes = { {}, {}, {}, {} }
+
 function View.Heroes(pane, session)
     local book = View.Book(pane, session)
-    local _, itemValue, net = Gold.Totals(book)
+    local _, _, net, _, unsold = Gold.Totals(book)
     local rate = Gold.PerHour(book, net)
     local has = book.touched == true
-    return {
-        { label = "Net", text = has and Gold.CoinText(net, true) or "-", note = "cash in minus spent" },
-        { label = "Gold per hour", text = rate and Gold.CoinText(rate, true) or "-", note = rate and (SA_MeterModel.Clock(book.seconds) .. " logged in") or "no time yet" },
-        { label = "Item value", text = has and Gold.CoinText(itemValue, true) or "-", note = "if you vendor it all" },
-        { label = "Spent", text = has and Gold.CoinText(-book.spent, true) or "-", note = "repairs, flights, buys" },
-    }
+    local change = rate and pane.frame ~= "week" and SA_MeterModel.Change(rate, View.WeekRate(pane)) or nil
+    local hero = heroes[1]
+    hero.label, hero.text, hero.note = "Net", has and Gold.CoinText(net, true) or "-", "cash in minus spent"
+    hero = heroes[2]
+    hero.label, hero.text, hero.change = "Gold per hour", rate and Gold.CoinText(rate, true) or "-", change
+    hero.note = rate and (SA_MeterModel.Clock(book.seconds) .. " active") or "no time yet"
+    hero = heroes[3]
+    hero.label, hero.text, hero.note = "Item value", has and Gold.CoinText(unsold, true) or "-", "what you have not sold yet"
+    hero = heroes[4]
+    hero.label, hero.text, hero.note = "Spent", has and Gold.CoinText(-book.spent, true) or "-", "repairs, flights, buys"
+    return heroes
 end
 
 local function Pair(left, right)
@@ -1047,13 +1065,14 @@ end
 
 function View.Tip(pane, row, item)
     local book = View.Book(pane, pane.window.session)
-    local _, _, _, all = Gold.Totals(book)
+    local _, itemValue, _, all, unsold = Gold.Totals(book)
     if item.kind == "source" then
         GameTooltip:AddLine(View.LABELS[item.key], 1, 1, 1)
         Pair("Total", Gold.CoinText(item.value))
         local rate = Gold.PerHour(book, item.value)
         if rate then Pair("Per hour", Gold.CoinText(rate)) end
-        Pair("Share", Percent(item.value, all))
+        Pair("Share", Percent(Gold.Kept(book, item.key, itemValue > 0 and unsold / itemValue or 0), all))
+        if item.key == "other" and book.sold > 0 then Pair("Of which vendor sales", Gold.CoinText(book.sold)) end
         return
     end
     if item.kind == "spent" then

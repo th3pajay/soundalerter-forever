@@ -465,6 +465,10 @@ local function newRow(p, hooks)
             hooks.rowTip(self)
         end
     end)
+    row:RegisterForClicks("RightButtonUp")
+    row:SetScript("OnClick", function(self)
+        if self.members and self.count > 0 and hooks.rowMenu then hooks.rowMenu(self) end
+    end)
     row:SetScript("OnLeave", function()
         leave(p)
         if hooks.rowLeave then hooks.rowLeave() end

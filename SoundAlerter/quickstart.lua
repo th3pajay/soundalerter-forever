@@ -320,35 +320,50 @@ local VERSION_COLOR = "|cffffd100"
 local DIM = "|cffa0a0a0"
 
 QuickStart.WHATS_NEW = {
-    version = "0.4.13",
-    headline = "The Italian Job",
+    version = "0.4.14",
+    headline = "Loose Ends",
+    summary = {
+        "Hit List: tells players with the same first name apart, and hunts survive a reload",
+        "Enemies: the same right-click menu on alerts, the zone card and the Hit List",
+        "Trinket Menu: every button now works the same way",
+        "Damage Meter: post any tab to chat, and compare gold per hour with your week",
+    },
     items = {
-        "Sky bolt strikes every combo point",
-        "Weld chain links each new point",
-        "Rain ripple drops on every point",
-        "New Hit List with faction wanted list",
-        "Vote players onto the wanted list",
-        "Right-click any enemy for the Hit List",
-        "Hunt a player with strip and waypoint",
-        "Wanted players get their own icons",
-        "Kill reports and a heat trail",
-        "Nemesis line and revenge offers",
-        "Takedowns and Hunters rankings",
-        "Weekly and monthly hunter champions",
-        "Hunter pages with titles and stats",
-        "Hunter ranks and a Hall of Fame",
-        "Three new Hit List key bindings",
-        "Combo celebrations do less work",
-        "Hit List rows show level, race, spot",
-        "Clearer enemy icons on the maps",
-        "PvP Kit: 18 more items, better sources",
-        "Same enemy can stay quiet 60 minutes",
-        "Options pages stop sliding on refresh",
-        "5-point effect returns after a toggle",
-        "On shift estimate counts every Furor point",
-        "Pounce Bleed stays on the Spell Tracker",
-        "Stun timers follow diminishing returns",
-        "Diminishing Returns rows work in combat",
+        "Gold tab compares your gold per hour",
+        "Post any meter tab to chat",
+        "Hit List shows if only you voted",
+        "Hit List chat lines show coordinates",
+        "Hit List tells same-name players apart",
+        "Hunts survive a reload",
+        "Same right-click menu on every enemy",
+        "Shared map spots name each enemy",
+        "Resetting options asks first",
+        "Lock or unlock all displays at once",
+        "Shorter help, and typos are named",
+        "General says where alerts play",
+        "First login sums up each update",
+        "Same controls on every trinket button",
+        "Gear button shows the set you wear",
+        "Met guild members show on the map",
+        "Party alerts tag Hit List players",
+        "Your own Hit List always comes first",
+        "Hunted players keep their frame",
+        "Votes you take back now reach everyone",
+        "Last seen always keeps the newest spot",
+        "Battleground hunts keep the enemy class",
+        "Hit List add key takes only enemies",
+        "Commas no longer split a player",
+        "Muting a reporter ignores capitals",
+        "Meter counts each fight only once",
+        "Meter starts when you switch it on",
+        "Quick pulls no longer lose meter damage",
+        "Gold no longer keeps old sessions open",
+        "Gold per hour leaves out idle time",
+        "Sold loot counts once in gold totals",
+        "Restock reminder only for new queues",
+        "DR rows no longer mix up enemies",
+        "Custom alerts follow inns and cities",
+        "No false fade voices for hidden buffs",
     },
 }
 
@@ -359,12 +374,17 @@ end
 function QuickStart.Welcome(input)
     local version = input.version
     if input.seen == nil and not input.existing then
-        return "install", NAME .. " " .. versionText(version) .. " installed. Quick Start opens in a moment, or type " .. WHITE .. "/sa|r."
+        return "install", NAME .. " " .. versionText(version) .. " installed. Hear enemy spells, see who is near. Setup opens in a moment, or type " .. WHITE .. "/sa setup|r."
     end
     if input.seen ~= version then
         local news = QuickStart.WHATS_NEW
-        local headline = news.version == version and (": " .. news.headline .. ".") or "."
-        return "update", NAME .. " updated to " .. versionText(version) .. headline .. " Type " .. WHITE .. "/sa whatsnew|r for more."
+        local title = NAME .. " updated to " .. versionText(version)
+        local more = "Type " .. WHITE .. "/sa whatsnew|r for "
+        if news.version ~= version then return "update", title .. ". " .. more .. "more." end
+        local lines = { title .. ": " .. news.headline }
+        for _, item in ipairs(news.summary) do lines[#lines + 1] = DIM .. "- |r" .. item end
+        lines[#lines + 1] = DIM .. "- |rPlus many fixes. " .. more .. "the full list."
+        return "update", table.concat(lines, "\n")
     end
     if not input.showLine then return nil end
     return "normal", NAME .. " " .. versionText(version) .. " by " .. CREDIT .. " " .. DIM .. "· type|r " .. WHITE .. "/sa|r " .. DIM .. "for options|r"

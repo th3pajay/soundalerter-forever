@@ -32,7 +32,7 @@ Model.PERIODS = PERIODS
 
 local CLASSES = Model.CLASSES
 local Cell = Model.Cell
-local string_sub, string_match = string.sub, string.match
+local string_match = string.match
 local type, pairs, ipairs, tonumber, math_abs, math_floor = type, pairs, ipairs, tonumber, math.abs, math.floor
 local table_sort, table_remove = table.sort, table.remove
 
@@ -203,7 +203,7 @@ function Model.EncodeClaim(name, class, minute, mapID, x, y, guild, me)
     if type(x) == "number" and type(y) == "number" and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
         spot = "|" .. Cell(x) .. "|" .. Cell(y) .. "|"
     end
-    local head = "W1|T|" .. display .. ":" .. (CLASSES[class] and class or "") .. "|" .. math_floor(minute) .. "|" .. mapID .. spot
+    local head = Model.Head("T", display) .. display .. ":" .. (CLASSES[class] and class or "") .. "|" .. math_floor(minute) .. "|" .. mapID .. spot
     local target = type(guild) == "string" and Model.Valid("g", guild) and guild or ""
     local tail = ""
     local hclass, hrace, hlevel, hguild = Person(me)
@@ -216,8 +216,8 @@ function Model.EncodeClaim(name, class, minute, mapID, x, y, guild, me)
 end
 
 function Model.DecodeClaim(text, out)
-    if type(text) ~= "string" or #text > Model.MAX_LENGTH or string_sub(text, 1, 5) ~= "W1|T|" then return nil end
-    local name, class, minute, mapID, cx, cy, guild, rest = string_match(text, "^W1|T|([^:|]+):(%u*)|(%d+)|(%d+)|(%d*)|(%d*)|([^|]*)(.*)$")
+    if type(text) ~= "string" or #text > Model.MAX_LENGTH or Model.Letter(text) ~= "T" then return nil end
+    local name, class, minute, mapID, cx, cy, guild, rest = string_match(text, "^W[12]|T|([^:|]+):(%u*)|(%d+)|(%d+)|(%d*)|(%d*)|([^|]*)(.*)$")
     if not name or not Model.Valid("p", name) or (class ~= "" and not CLASSES[class]) then return nil end
     if guild ~= "" and not Model.Valid("g", guild) then return nil end
     local hclass, hrace, hlevel, hguild = "", "", "", ""
@@ -255,6 +255,34 @@ function Model.ClaimAdmit(limits, hunter, day)
     end
     if limit.claims >= Model.CLAIM_DAILY then return false end
     limit.claims = limit.claims + 1
+    return true
+end
+
+local function Move(map, main, key, name)
+    local item = map[main]
+    if not item or map[key] then return end
+    item.name = name
+    map[key], map[main] = item, nil
+end
+
+function Model.AdoptHunter(data, name, own)
+    local key = type(name) == "string" and name:lower()
+    local main = key and Model.Main(key)
+    if not main then return false end
+    local board = Model.Board(data)
+    local known = board.all.hunters[main]
+    if not known and not data.people[main] then return false end
+    if known and known.me and not own then return false end
+    for _, period in ipairs(PERIODS) do
+        Move(board[period].hunters, main, key, name)
+        local prev = board[period .. "Prev"]
+        if prev then Move(prev.hunters, main, key, name) end
+    end
+    Move(data.people, main, key, name)
+    Move(data.hall.ranks, main, key, name)
+    for _, row in ipairs(data.takedowns.rows) do
+        if row.hk == main then row.h, row.hk = name, key end
+    end
     return true
 end
 
@@ -409,18 +437,23 @@ function Model.Roll(board, period, key)
     return bucket
 end
 
+local function SameTarget(a, b)
+    return a == b or Model.Main(a) == b or Model.Main(b) == a
+end
+
 function Model.AddTakedown(data, claim)
     local board = Model.Board(data)
     local name = Model.Display("p", claim.target)
     local hunter = claim.hunter
     if not name or not Model.Valid("p", name) or type(hunter) ~= "string" or hunter == "" then return nil end
     if type(claim.minute) ~= "number" or type(claim.week) ~= "number" or type(claim.month) ~= "number" then return nil end
+    Model.AdoptHunter(data, hunter, claim.own)
     local key, hk, minute, mapID = name:lower(), hunter:lower(), claim.minute, claim.map
     local rows = data.takedowns.rows
     local confirm = false
     for index = 1, #rows do
         local row = rows[index]
-        if row.k == key and math_abs(row.m - minute) <= Model.CLAIM_REPEAT then
+        if math_abs(row.m - minute) <= Model.CLAIM_REPEAT and SameTarget(row.k, key) then
             if row.hk == hk then return nil end
             if math_abs(row.m - minute) <= Model.CONFIRM and row.map == mapID then confirm = true end
         end
@@ -428,7 +461,7 @@ function Model.AddTakedown(data, claim)
     if confirm then
         for index = 1, #rows do
             local row = rows[index]
-            if row.k == key and math_abs(row.m - minute) <= Model.CONFIRM and row.map == mapID and not row.ok then
+            if math_abs(row.m - minute) <= Model.CONFIRM and SameTarget(row.k, key) and row.map == mapID and not row.ok then
                 row.ok = true
                 if not row.u then Confirmed(board, row) end
             end
@@ -487,7 +520,7 @@ end
 
 function Model.HunterOf(data, period, key, name)
     local bucket = Current(Model.Board(data), period, key)
-    return bucket and type(name) == "string" and bucket.hunters[name:lower()] or nil
+    return bucket and type(name) == "string" and Model.Find(bucket.hunters, name:lower()) or nil
 end
 
 function Model.Recent(data, out, limit, field, value, hunter)
@@ -517,9 +550,11 @@ function Model.Taken(data, season, field, value)
     local rows = data.takedowns.rows
     for index = 1, #rows do
         local row = rows[index]
-        local key = row.k
-        if field == "g" then key = row.g and row.g:lower() end
-        if row.s == season and key == want then
+        local hit = false
+        if row.s == season then
+            if field == "g" then hit = row.g ~= nil and row.g:lower() == want else hit = Model.Covers(want, row.k) end
+        end
+        if hit then
             count = count + 1
             if not newest or row.m > newest.m then newest = row end
         end
@@ -608,10 +643,11 @@ function Model.TitlesOf(data, name, months)
     Model.Board(data)
     local key = name:lower()
     for _, item in ipairs(data.titleLog) do
-        if item.hk == key and item.kind == "month" then months[#months + 1] = item.key end
+        if item.kind == "month" and Model.Covers(item.hk, key) then months[#months + 1] = item.key end
     end
-    local win = data.hall.wins[key]
-    return win and win.n or 0
+    local win, main = data.hall.wins[key], Model.Main(key)
+    local early = main and data.hall.wins[main]
+    return (win and win.n or 0) + (early and early.n or 0)
 end
 
 function Model.Champions(data, kind, out)

@@ -355,7 +355,9 @@ function SoundAlerter:OnInitialize()
     local version = AddonVersion()
     local global = self.db1.global
     local _, welcome = SA_QuickStart.Welcome({ version = version, seen = global.welcomeVersion, existing = existingInstall, showLine = self.db1.profile.welcomeLine ~= false })
-    if welcome then DEFAULT_CHAT_FRAME:AddMessage(welcome) end
+    if welcome then
+        for line in welcome:gmatch("[^\n]+") do DEFAULT_CHAT_FRAME:AddMessage(line) end
+    end
     global.welcomeVersion = version
 	self:CreateMinimapButton()
 end
@@ -365,9 +367,6 @@ local ENEMY_ON_YOU_KEEP = 60
 
 function SoundAlerter:OnEnable()
     self:RegisterEvent("PLAYER_ENTERING_WORLD")
-    self:RegisterEvent("ZONE_CHANGED_NEW_AREA")
-    self:RegisterEvent("ZONE_CHANGED")
-    self:RegisterEvent("ZONE_CHANGED_INDOORS", "ZONE_CHANGED")
     self:RegisterEvent("NAME_PLATE_UNIT_ADDED")
     self:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
     self:RegisterEvent("UNIT_AURA")
@@ -376,14 +375,15 @@ function SoundAlerter:OnEnable()
     self:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
     self:RegisterEvent("UNIT_NAME_UPDATE")
     self:RegisterEvent("UNIT_FACTION")
-    self:RegisterEvent("PLAYER_UPDATE_RESTING")
     self:RegisterEvent("PLAYER_REGEN_ENABLED")
     self:RegisterEvent("UNIT_TARGET")
     self:RegisterEvent("UPDATE_BATTLEFIELD_SCORE")
     pcall(self.RegisterEvent, self, "LOSS_OF_CONTROL_ADDED")
     self:RegisterEvent("PLAYER_LOGOUT")
 
-    self:RefreshZoneState()
+    SA_ZoneKind.OnChange(function() self:ApplyZoneState() end)
+    SA_ZoneKind.Refresh()
+    self:ApplyZoneState()
 
     if not self.SA_LANGUAGE[sadb.path] then sadb.path = self.SA_LOCALEPATH.enUS end
 
@@ -489,7 +489,7 @@ function SoundAlerter:SendChat(message, channels)
         return nil
     end
     local sent = false
-    local inInstance = IsInInstance()
+    local inInstance = SA_ZoneKind.InInstance()
     for index = #chatTargets, 1, -1 do chatTargets[index] = nil end
     for _, channel in ipairs(channels) do
         local target, reason = ResolveChatChannel(channel, inInstance)
@@ -512,6 +512,30 @@ function SoundAlerter:SendChat(message, channels)
         RecordAlert("chatAlerts")
     end
     return sent
+end
+
+local POST_INTERVAL = 5
+local POST_TYPE = { INSTANCE = "INSTANCE_CHAT" }
+local postedAt
+
+function SoundAlerter:PostChat(lines, channel, target)
+    if InCombatLockdown() then return "combat" end
+    if channel == "ME" then
+        for index = 1, #lines do self:Print(lines[index]) end
+        return "shown"
+    end
+    if IsChatBlocked() then return "blocked" end
+    local now = GetTime()
+    if postedAt and now - postedAt < POST_INTERVAL then return "wait" end
+    postedAt = now
+    if channel ~= "WHISPER" then target = nil end
+    for index = 1, #lines do
+        if not pcall(SendChatMessage, lines[index], POST_TYPE[channel] or channel, nil, target) then
+            self:Debug("Chat", "post to %s failed at line %d", channel, index)
+            return "failed"
+        end
+    end
+    return "sent"
 end
 
 local LOCAL_PREFIX = "|cff33ff99SoundAlerter|r: "
@@ -550,7 +574,7 @@ local function HiddenSpellIcon(hiddenSpellID)
     return piece
 end
 
-SoundAlerter.scoreboardClasses = {}
+SoundAlerter.scoreboardClasses = SA_EnemyUnit.board
 local lastScoreboardRefresh = 0
 
 local function ScoreboardRow(index)
@@ -588,11 +612,6 @@ function SoundAlerter:UpdateScoreboardTracking()
         self.scoreboardTimer = nil
         SA_Scoreboard.Clear(self.scoreboardClasses)
     end
-end
-
-function SoundAlerter:RefreshZoneState()
-    SA_ZoneKind.Refresh()
-    self:ApplyZoneState()
 end
 
 function SoundAlerter:ApplyZoneState()
@@ -708,22 +727,9 @@ function SoundAlerter:PLAYER_ENTERING_WORLD(_, isInitialLogin, isReloadingUi)
         self.Footsteps:OnEnterWorld(isInitialLogin, isReloadingUi)
     end
     self.enterWorldTime = GetTime()
-    self:RefreshZoneState()
     if self:BlizzardAudioAlertsEnabled() then
         self:Debug("Audio", "Blizzard combat audio alerts are on; spoken alerts may be doubled")
     end
-end
-
-function SoundAlerter:PLAYER_UPDATE_RESTING()
-    if SA_ZoneKind.Refresh() then self:ApplyZoneState() end
-end
-
-function SoundAlerter:ZONE_CHANGED_NEW_AREA()
-    self:RefreshZoneState()
-end
-
-function SoundAlerter:ZONE_CHANGED()
-    if SA_ZoneKind.Refresh() then self:ApplyZoneState() end
 end
 
 function SoundAlerter:PLAYER_LOGOUT()
@@ -741,6 +747,39 @@ function SoundAlerter:SecretsCommand()
     self:Print("|cffFFD700=== Hidden-spell display ===|r")
     for _, line in ipairs(SA_Secret.Report()) do
         self:Print("  " .. line)
+    end
+end
+
+local HELP = {
+    "/sa|r - Open the options; |cffFFFFFF/sa setup|r runs the Quick Start setup; |cffFFFFFF/sa whatsnew|r lists what changed",
+    "/sa snooze [minutes]|r / |cffFFFFFF/sa unsnooze|r - Silence proximity and enemy awareness alerts for a while",
+    "/sa hit|r - Open the Hit List; |cffFFFFFF/sa hit [guild] <name>|r adds, |cffFFFFFF/sa unwatch [guild] <name>|r removes, |cffFFFFFF/sa watchlist|r lists your own",
+    "/sa hit up||down||clear <name>|r - Vote on the global list",
+    "/sa global|r - Is sharing working: channel, messages, enemies; |cffFFFFFF/sa global mute <name>|r or |cffFFFFFFunmute <name>|r",
+    "/sa debrief [run||bg]|r - Open your latest battleground or dungeon debrief",
+    "/sa footsteps clear|r - Erase the footsteps trail",
+    "/sa help more|r - Commands for testing and troubleshooting",
+}
+local HELP_MORE = {
+    "/sa stats [reset]|r - Alert diagnostics (duplicate alerts, aura resyncs)",
+    "/sa speed|r - Print the raw speed values and what the Speed Meter would show (stand in the water, then run it)",
+    "/sa fxstats [reset]|r - Show how often the casting bars and spell tracker icons update at the current animation quality",
+    "/sa probe|r - Print what the client lets the addon read (turn on Debug Mode first to record events)",
+    "/sa meter|r - Check what the game's damage meter reports for match results",
+    "/sa perf|r - Show how much frame time and memory SoundAlerter uses",
+    "/sa procs|r - List the procs seen since login and which have a voice",
+    "/sa updates|r - Show what the update notice knows",
+    "/sa secrets|r - Show whether the hidden-spell display routes work on this client",
+    "/sa aurasound|r - Test engine aura sounds; |cffFFFFFF/sa aurasound play <spellID> [unit]|r listens for 30 s",
+}
+local HELP_MODULES = { "ProximityToasts", "FlagAlerts", "Footsteps", "SpellTest", "Notices" }
+
+function SoundAlerter:PrintHelp(more)
+    self:Print("|cffFFD700=== SoundAlerter Commands" .. (more and ": testing and troubleshooting" or "") .. " ===|r")
+    for _, line in ipairs(more and HELP_MORE or HELP) do self:Print("  |cffFFFFFF" .. line) end
+    if not more then return end
+    for _, key in ipairs(HELP_MODULES) do
+        if self[key] then self[key]:PrintHelp() end
     end
 end
 
@@ -765,39 +804,7 @@ function SoundAlerter:HandleCommand(input)
             DEFAULT_CHAT_FRAME:AddMessage(line)
         end
     elseif command == "help" then
-        self:Print("|cffFFD700=== SoundAlerter Commands ===|r")
-        self:Print("|cff00FFFF[General]|r")
-        self:Print("  |cffFFFFFF/sa|r - Open options panel; |cffFFFFFF/sa setup|r runs the Quick Start setup; |cffFFFFFF/sa whatsnew|r lists what changed in this version")
-        self:Print("  |cffFFFFFF/sa stats|r - Show alert diagnostics (duplicate alerts, aura resyncs); |cffFFFFFF/sa stats reset|r clears them")
-        self:Print("  |cffFFFFFF/sa speed|r - Print the raw speed values and what the Speed Meter would show (stand in the water, then run it)")
-        self:Print("  |cffFFFFFF/sa fxstats [reset]|r - Show how often the casting bars and spell tracker icons update at the current animation quality")
-        self:Print("  |cffFFFFFF/sa probe|r - Print what the client lets the addon read (turn on Debug Mode first to record events)")
-        self:Print("  |cffFFFFFF/sa meter|r - Check what the game's damage meter reports for match results")
-        self:Print("  |cffFFFFFF/sa perf|r - Show how much frame time and memory SoundAlerter uses")
-        self:Print("  |cffFFFFFF/sa procs|r - List the procs seen since login and which have a voice")
-        self:Print("  |cffFFFFFF/sa debrief [run||bg]|r - Open your latest battleground or dungeon debrief")
-        self:Print("  |cffFFFFFF/sa updates|r - Show what the update notice knows")
-        self:Print("  |cffFFFFFF/sa global|r - Global sightings status: channel, messages, tracked enemies, ignored senders; |cffFFFFFF/sa global mute <name>|r or |cffFFFFFFunmute <name>|r (saved for all your characters)")
-        self:Print("  |cffFFFFFF/sa snooze [minutes]|r / |cffFFFFFF/sa unsnooze|r - Silence proximity and enemy awareness alerts for a while")
-        self:Print("  |cffFFFFFF/sa hit|r opens the Hit List; |cffFFFFFF/sa hit [guild] <name>|r / |cffFFFFFF/sa unwatch [guild] <name>|r / |cffFFFFFF/sa watchlist|r manage your own list; |cffFFFFFF/sa hit up||down||clear <name>|r votes on the global list. Right-click a toast, map icon or Enemy Finder row for the Hit List menu")
-        self:Print("  |cffFFFFFF/sa secrets|r - Show whether the hidden-spell display routes work on this client")
-        self:Print("  |cffFFFFFF/sa aurasound|r - Test engine aura sounds; |cffFFFFFF/sa aurasound play <spellID> [unit]|r listens for 30 s")
-        self:Print("  |cffFFFFFF/sa help|r - Show this command list")
-        if self.ProximityToasts then
-            self.ProximityToasts:PrintHelp()
-        end
-        if self.FlagAlerts then
-            self.FlagAlerts:PrintHelp()
-        end
-        if self.Footsteps then
-            self.Footsteps:PrintHelp()
-        end
-        if self.SpellTest then
-            self.SpellTest:PrintHelp()
-        end
-        if self.Notices then
-            self.Notices:PrintHelp()
-        end
+        self:PrintHelp(rest:lower() == "more")
     elseif command == "toast" then
         if self.ProximityToasts then
             self.ProximityToasts:HandleCommand(rest)
@@ -859,8 +866,10 @@ function SoundAlerter:HandleCommand(input)
         self:Snooze(tonumber(rest))
     elseif command == "unsnooze" then
         self:Unsnooze()
-    else
+    elseif command == "" or command == "options" or command == "config" then
         self:ShowConfig()
+    else
+        self:Print("Unknown command: /sa " .. command:gsub("|", "||") .. ". Type |cffFFFFFF/sa help|r for the list.")
     end
 end
 
@@ -974,6 +983,7 @@ function SoundAlerter:ResetDiagnostics()
         resyncFirstOrUnreadable = 0,
         resyncSecretAdded = 0,
         resyncProbes = 0,
+        resyncHidden = 0,
         zoningSkips = 0,
         chatSent = 0,
         chatMerged = 0,
@@ -1001,7 +1011,7 @@ function SoundAlerter:ShowPerformanceStats(argument)
     end
 
     self:Print("Aura resyncs: |cffFFFFFF" .. (diag.resyncFirstOrUnreadable + diag.resyncSecretAdded) .. "|r (first sight or unreadable update " ..
-        diag.resyncFirstOrUnreadable .. ", hidden added auras " .. diag.resyncSecretAdded .. "), spell lookups |cffFFFFFF" .. diag.resyncProbes .. "|r")
+        diag.resyncFirstOrUnreadable .. ", hidden added auras " .. diag.resyncSecretAdded .. "), skipped while auras are hidden |cffFFFFFF" .. diag.resyncHidden .. "|r, spell lookups |cffFFFFFF" .. diag.resyncProbes .. "|r")
     self:Print("Proximity checks skipped just after loading a zone: |cffFFFFFF" .. diag.zoningSkips .. "|r")
     self:Print("Proximity alerts by name (enemy ID hidden): |cffFFFFFF" .. diag.nameKeyed .. "|r, hidden levels |cffFFFFFF" .. diag.levelHidden .. "|r")
     self:Print("Enemy-on-you checks blocked (target compare hidden): |cffFFFFFF" .. diag.compareHidden .. "|r")
@@ -1105,22 +1115,7 @@ function SoundAlerter:AnnounceSelfInterrupted(announcement)
 end
 
 local unitKindCache = {}
-local hostileCache = {}
-
-local function ReadHostilePlayer(unit)
-    return UnitExists(unit) and Plain(UnitIsPlayer(unit)) == true and Plain(UnitIsEnemy("player", unit)) == true or false
-end
-
-local function HostilePlayer(unit)
-    local cached = hostileCache[unit]
-    if cached ~= nil then return cached end
-    return ReadHostilePlayer(unit)
-end
-SoundAlerter.HostilePlayer = HostilePlayer
-
-local function HostilePet(unit)
-    return Plain(UnitIsEnemy("player", unit)) == true and Plain(UnitPlayerControlled(unit)) == true and Plain(UnitIsPlayer(unit)) == false
-end
+local HostilePlayer, HostilePet = SA_EnemyUnit.IsEnemyPlayer, SA_EnemyUnit.IsEnemyPet
 
 local function UnitKind(unit)
     local kind = unitKindCache[unit]
@@ -1476,6 +1471,19 @@ local CLASS_AUDIO_MAP = {
 }
 SoundAlerter.CLASS_AUDIO_MAP = CLASS_AUDIO_MAP
 
+local function AurasHidden()
+    if not (C_Secrets and C_Secrets.ShouldAurasBeSecret) then return false end
+    local ok, hidden = pcall(C_Secrets.ShouldAurasBeSecret)
+    return ok and Plain(hidden) ~= false
+end
+
+local function NeverHidden(spellID)
+    local never = Enum and Enum.SecrecyLevel and Enum.SecrecyLevel.NeverSecret
+    if not never or not C_Secrets.GetSpellAuraSecrecy then return false end
+    local ok, level = pcall(C_Secrets.GetSpellAuraSecrecy, spellID)
+    return ok and Plain(level) == never
+end
+
 spellAlerts = SA_SpellAlerts.New({
     Play = function(list, spellID, unit, guid, name) return emitter:Spell(list, spellID, unit, guid, name) end,
     Ready = SA_AlertText.Ready,
@@ -1521,9 +1529,10 @@ spellAlerts = SA_SpellAlerts.New({
             SoundAlerter:PlayTrinket(guid, name)
         end
     end,
-    Probed = function(count, secretAdded)
+    Probed = function(count, secretAdded, hidden)
         local diag = SoundAlerter.diag
         diag.resyncProbes = diag.resyncProbes + count
+        if hidden then diag.resyncHidden = diag.resyncHidden + 1 end
         if secretAdded then
             diag.resyncSecretAdded = diag.resyncSecretAdded + 1
         else
@@ -1532,11 +1541,14 @@ spellAlerts = SA_SpellAlerts.New({
     end,
 }, {
     Name = SafeUnitName,
+    Full = SA_EnemyUnit.Name,
     GUID = function(unit) return Plain(UnitGUID(unit)) end,
     Link = function(spellID) return GetSpellLink(spellID) or GetSpellInfo(spellID) end,
     SpellName = function(spellID) return (GetSpellInfo(spellID)) end,
     Secret = issecretvalue,
     Now = GetTime,
+    Hidden = AurasHidden,
+    Exempt = NeverHidden,
     Engine = function(unit, trigger, spellID) return SoundAlerter:HasEngineAuraSound(unit, trigger, spellID) end,
     BattleVoices = function() return SoundAlerter.battleVoiceList ~= nil end,
     Range = function(unit) return SoundAlerter:GetApproxRange(unit) end,
@@ -1679,12 +1691,12 @@ function SoundAlerter:UNIT_NAME_UPDATE(event, unit)
 end
 
 function SoundAlerter:UNIT_FACTION(event, unit)
-    if unit == "target" or unit == "focus" then hostileCache[unit] = ReadHostilePlayer(unit) end
+    if unit == "target" or unit == "focus" then SA_EnemyUnit.Refresh(unit) end
     self:UNIT_NAME_UPDATE(event, unit)
 end
 
 function SoundAlerter:PLAYER_TARGET_CHANGED()
-    hostileCache.target = ReadHostilePlayer("target")
+    SA_EnemyUnit.Refresh("target")
     ClearCastState("target")
     self:ClearAuraTracking("target")
     self:RefreshEnemyAuraUnits()
@@ -1693,7 +1705,7 @@ function SoundAlerter:PLAYER_TARGET_CHANGED()
 end
 
 function SoundAlerter:PLAYER_FOCUS_CHANGED()
-    hostileCache.focus = ReadHostilePlayer("focus")
+    SA_EnemyUnit.Refresh("focus")
     ClearCastState("focus")
     self:ClearAuraTracking("focus")
     self:RefreshEnemyAuraUnits()

@@ -1410,6 +1410,38 @@ function Methods:Reveal(custom, above)
     return false
 end
 
+local CONFIRM_SECONDS = 5
+
+local function ConfirmLink(button, label, run)
+    local text, armed = label:GetText(), nil
+    local function disarm()
+        armed = nil
+        label:SetText(text)
+        label:SetTextColor(COLOR.muted[1], COLOR.muted[2], COLOR.muted[3])
+    end
+    button:SetScript("OnClick", function()
+        if armed then
+            disarm()
+            run()
+            return
+        end
+        local ticket = {}
+        armed = ticket
+        label:SetText("Click to confirm")
+        label:SetTextColor(COLOR.accent[1], COLOR.accent[2], COLOR.accent[3])
+        C_Timer.After(CONFIRM_SECONDS, function()
+            if armed == ticket then disarm() end
+        end)
+    end)
+    button:SetScript("OnEnter", function() label:SetTextColor(COLOR.accent[1], COLOR.accent[2], COLOR.accent[3]) end)
+    button:SetScript("OnLeave", function()
+        if not armed then label:SetTextColor(COLOR.muted[1], COLOR.muted[2], COLOR.muted[3]) end
+    end)
+    button:SetScript("OnHide", function()
+        if armed then disarm() end
+    end)
+end
+
 local function BuildPage(spec)
     local frame = CreateFrame("Frame", nil, UIParent)
     frame:Hide()
@@ -1445,9 +1477,8 @@ local function BuildPage(spec)
     local resetLabel = Text(reset, 11, COLOR.muted, "RIGHT")
     resetLabel:SetAllPoints(reset)
     resetLabel:SetText("Reset to defaults")
-    reset:SetScript("OnClick", function() page:Reset() end)
-    reset:SetScript("OnEnter", function() resetLabel:SetTextColor(COLOR.accent[1], COLOR.accent[2], COLOR.accent[3]) end)
-    reset:SetScript("OnLeave", function() resetLabel:SetTextColor(COLOR.muted[1], COLOR.muted[2], COLOR.muted[3]) end)
+    ConfirmLink(reset, resetLabel, function() page:Reset() end)
+    page.resetLink = { frame = reset, label = resetLabel }
 
     local lock = spec.lock
     if lock then
@@ -1474,12 +1505,11 @@ local function BuildPage(spec)
             local whereLabel = Text(where, 11, COLOR.muted, "RIGHT")
             whereLabel:SetAllPoints(where)
             whereLabel:SetText("Reset position")
-            where:SetScript("OnClick", function()
+            ConfirmLink(where, whereLabel, function()
                 local group = lock.screen()
                 if group then group:Reset() end
             end)
-            where:SetScript("OnEnter", function() whereLabel:SetTextColor(COLOR.accent[1], COLOR.accent[2], COLOR.accent[3]) end)
-            where:SetScript("OnLeave", function() whereLabel:SetTextColor(COLOR.muted[1], COLOR.muted[2], COLOR.muted[3]) end)
+            page.whereLink = { frame = where, label = whereLabel }
         end
     end
 

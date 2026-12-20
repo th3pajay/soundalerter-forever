@@ -23,7 +23,7 @@ local held = false
 local ids, masks = {}, {}
 local known = nil
 local nextReport, lastSent, nextSweep = 0, 0, 0
-local ownKey
+local ownKey, ownName
 local counters = {}
 local cache = { version = -1 }
 
@@ -93,7 +93,7 @@ local MAX_SENDER_KEYS = 2000
 local function senderKey(sender)
     local key = senderKeys[sender]
     if key then return key end
-    key = Model.SenderKey(hash, Messaging.MainName(sender) or sender)
+    key = Model.SenderKey(hash, Messaging.FullName(sender) or sender)
     if not key then return nil end
     if senderKeyCount >= MAX_SENDER_KEYS then
         senderKeys, senderKeyCount = {}, 0
@@ -101,6 +101,12 @@ local function senderKey(sender)
     senderKeys[sender] = key
     senderKeyCount = senderKeyCount + 1
     return key
+end
+
+local function adoptEarly(store, key, name)
+    if store.senders[key] then return end
+    local main = Messaging.MainName(name)
+    if main and main ~= Messaging.FullName(name) then Model.Adopt(store, key, Model.SenderKey(hash, main)) end
 end
 
 local function storeFor(data, key)
@@ -137,8 +143,8 @@ end
 
 local function ownSenderKey()
     if not ownKey then
-        local name = Plain(UnitName and UnitName("player"))
-        ownKey = Model.SenderKey(hash, Messaging.MainName(name) or name)
+        ownName = SA_EnemyUnit.Name("player")
+        ownKey = Model.SenderKey(hash, ownName)
     end
     return ownKey
 end
@@ -172,6 +178,7 @@ local function report(now)
     if not mine.dirty and now - lastSent < Stats.REFRESH then return end
     local spells = Model.Report(mine.e)
     local store, sender = storeFor(data, key), ownSenderKey()
+    if sender then adoptEarly(store, sender, ownName) end
     local parts = {}
     for part = 1, Stats.MAX_PARTS do
         local first = (part - 1) * Model.MAX_ENTRIES + 1
@@ -208,7 +215,9 @@ local function onMessage(text, sender)
     local key = senderKey(sender)
     local data = root()
     if not key or not data then return true end
-    if Model.Merge(storeFor(data, realmKey()), key, day, ids, masks, count) then counters.merged = counters.merged + 1 end
+    local store = storeFor(data, realmKey())
+    adoptEarly(store, key, sender)
+    if Model.Merge(store, key, day, ids, masks, count) then counters.merged = counters.merged + 1 end
     return true
 end
 

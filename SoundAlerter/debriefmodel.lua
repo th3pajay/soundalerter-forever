@@ -18,12 +18,6 @@ local DRAW = 255
 local RESULT_TEXT = { won = "Won", lost = "Lost", draw = "Draw" }
 local RESULT_COLOR = { won = "|cff3ddc84", lost = "|cffff5a4a", draw = GREY }
 
-function Model.KindOf(instanceType)
-    if instanceType == "arena" then return "arena" end
-    if instanceType == "pvp" then return "battleground" end
-    return nil
-end
-
 function Model.Open(kind, zone, now, build)
     return {
         kind = kind,
