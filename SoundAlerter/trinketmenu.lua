@@ -49,6 +49,11 @@ local WAIT_COLOR = { 1, 0.49, 0.04 }
 local CONSUMABLE_COLOR = { 0.86, 0.69, 0.38 }
 local MARK_COLOR = { 1, 0.82, 0 }
 local LIST_EDGE = { 0.227, 0.263, 0.322 }
+local SLOT_NAMES = { [13] = "Top trinket", [14] = "Bottom trinket" }
+local SLOT_EDGES = { [13] = "TOP", [14] = "BOTTOM" }
+local SLOT_MARK_COLOR = { 0.79, 0.88, 1 }
+local SLOT_MARK_RATIO = 0.1
+local SLOT_MARK_MIN = 3
 local EMPTY_COLOR = { 0.29, 0.32, 0.38 }
 local MUTED = { 0.588, 0.627, 0.698 }
 local WHITE = { 1, 1, 1 }
@@ -126,11 +131,14 @@ local NUMBER_RATIO = 0.5
 local NUMBER_COLOR = { 1, 0.231, 0.188 }
 local NUMBER_PLATE_ALPHA = 0.55
 local HOTKEY_SIZE = 9
+local HOTKEY_DROP = -2
 local LABEL_SIZE = 10
 local CHARGE_SIZE = 9
+local CHARGE_RISE = 3
 local CHARGE_COLORS = { plenty = WHITE, low = WARN_COLOR, last = HOT_COLOR, spent = MUTED }
 local BADGE_RATIO = 0.42
 local PAUSE_HEIGHT = 2
+local PAUSE_RISE = 3
 local PAUSE_FROM = 0.01
 local ACTION_PAD = 5
 local ACTION_INSET = 2
@@ -586,6 +594,45 @@ function TrinketMenu:RefreshCrisp()
         CrispFont(text, ppu)
         PlaceText(text, ppu)
     end
+    self:MarkSlots()
+end
+
+local function MarkEdge(face, edge, thick, pixel)
+    local mark = face.mark
+    if not mark then
+        if thick == 0 then return end
+        mark = { back = face.over:CreateTexture(nil, "BORDER"), bar = face.over:CreateTexture(nil, "ARTWORK") }
+        mark.back:SetColorTexture(0, 0, 0, 0.75)
+        mark.bar:SetColorTexture(SLOT_MARK_COLOR[1], SLOT_MARK_COLOR[2], SLOT_MARK_COLOR[3], 1)
+        for _, texture in pairs(mark) do
+            texture:SetPoint(edge .. "LEFT", face, edge .. "LEFT", 0, 0)
+            texture:SetPoint(edge .. "RIGHT", face, edge .. "RIGHT", 0, 0)
+        end
+        face.mark = mark
+    end
+    if thick > 0 then
+        mark.bar:SetHeight(thick)
+        mark.back:SetHeight(thick + pixel)
+    end
+    mark.bar:SetShown(thick > 0)
+    mark.back:SetShown(thick > 0)
+end
+
+local function Nudge(text, dy, ppu)
+    if text.crisp.dy == dy then return end
+    text.crisp.dy = dy
+    PlaceText(text, ppu)
+end
+
+function TrinketMenu:MarkSlots()
+    local bar, ppu = self.bar, self:PixelScale()
+    local thick = 0
+    if self.db.slotMarks and bar.orientation == "horizontal" then thick = Snap(math.max(SLOT_MARK_MIN, bar.size * SLOT_MARK_RATIO), ppu) end
+    for _, slot in ipairs(Model.SLOTS) do MarkEdge(self.buttons[slot].face, SLOT_EDGES[slot], thick, 1 / ppu) end
+    Nudge(self.buttons[13].face.hotkey, HOTKEY_DROP - thick, ppu)
+    local bottom = self.buttons[14].face
+    bottom.rise = thick
+    if bottom.chargeTab then Nudge(bottom.chargeTab.text, CHARGE_RISE + thick, ppu) end
 end
 
 local function SetLabel(face, text)
@@ -604,7 +651,7 @@ local function ChargeTab(face)
     tab:SetBackdrop({ bgFile = FLAT_TEXTURE, edgeFile = FLAT_TEXTURE, edgeSize = edge, insets = { left = edge, right = edge, top = edge, bottom = edge } })
     tab:SetBackdropColor(0, 0, 0, 0.72)
     tab.text = tab:CreateFontString(nil, "OVERLAY")
-    TrinketMenu:Crisp(tab.text, CHARGE_SIZE, "BOTTOMRIGHT", face, "BOTTOMRIGHT", -4, 3, false)
+    TrinketMenu:Crisp(tab.text, CHARGE_SIZE, "BOTTOMRIGHT", face, "BOTTOMRIGHT", -4, CHARGE_RISE + face.rise, false)
     tab:SetPoint("TOPLEFT", tab.text, "TOPLEFT", -3, 2)
     tab:SetPoint("BOTTOMRIGHT", tab.text, "BOTTOMRIGHT", 3, -2)
     face.chargeTab = tab
@@ -702,6 +749,7 @@ function TrinketMenu:Dress(button, color, split)
     face.pulse = Pulse(face.glow, GLOW_ALPHA)
     face.waiting, face.cdStart, face.cdDuration = false, 0, 0
     face.spent = false
+    face.rise = 0
     face.hovered, face.empty, face.dim, face.slot, face.size, face.comet, face.readyFor, face.unfold = false, false, false, false, false, false, false, false
     face.faded, face.squeeze, face.badgeTint = false, false, false
 
@@ -748,7 +796,7 @@ function TrinketMenu:Dress(button, color, split)
     face.over = over
 
     face.hotkey = over:CreateFontString(nil, "OVERLAY")
-    self:Crisp(face.hotkey, HOTKEY_SIZE, "TOPLEFT", face, "TOPLEFT", 3, -2, false)
+    self:Crisp(face.hotkey, HOTKEY_SIZE, "TOPLEFT", face, "TOPLEFT", 3, HOTKEY_DROP, false)
     face.hotkey:SetTextColor(HOTKEY_COLOR[1], HOTKEY_COLOR[2], HOTKEY_COLOR[3], 1)
 
     face.badge = CreateFrame("Frame", nil, over, "BackdropTemplate")
@@ -1340,6 +1388,7 @@ function TrinketMenu:TrinketTip(button)
     if not self.db.tooltips then return end
     GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
     GameTooltip:SetInventoryItem("player", button.slot)
+    GameTooltip:AddLine(SLOT_NAMES[button.slot], SLOT_MARK_COLOR[1], SLOT_MARK_COLOR[2], SLOT_MARK_COLOR[3])
     local incoming = self.swap:Incoming(button.slot)
     if incoming and incoming ~= self:Equipped()[button.slot] then
         GameTooltip:AddLine("Equips " .. (COMPAT.ItemName(incoming) or "a trinket") .. " when combat ends", WAIT_COLOR[1], WAIT_COLOR[2], WAIT_COLOR[3])
@@ -1734,6 +1783,7 @@ function TrinketMenu:ApplyLayout()
     end
     wipe(self.placed)
     local offsets, width, height = self:LayoutHolder(bar, main, db.orientation, size)
+    self:MarkSlots()
     self.layout = { offsets = offsets, width = width, height = height, size = size, spacing = db.spacing }
     local split = diamond ~= nil and self:ApplyDocks(own)
     for key, button in pairs(self.buttons) do
@@ -2080,6 +2130,7 @@ end
 Kinds.trinket = {
     secure = true, pause = true, key = ItemKey,
     verb = "use", middleVerb = "swap top and bottom", tileVerb = "equip",
+    title = function(button) return SLOT_NAMES[button.slot] end,
     choices = function() return TrinketMenu:FlyoutItems() end,
     home = function(button) return COMPAT.InventoryItemID(button.slot) end,
     current = function(button) return TrinketMenu.swap:Incoming(button.slot) or COMPAT.InventoryItemID(button.slot) end,
@@ -2312,6 +2363,15 @@ function Host.action(list)
     return action
 end
 
+function Host.title(list)
+    local title = CreateFrame("Frame", nil, list)
+    title.text = title:CreateFontString(nil, "OVERLAY")
+    TrinketMenu:Crisp(title.text, LABEL_SIZE, "LEFT", title, "LEFT", ACTION_PAD, 0, false)
+    title.text:SetTextColor(SLOT_MARK_COLOR[1], SLOT_MARK_COLOR[2], SLOT_MARK_COLOR[3], 1)
+    title.label, title.wide = false, 0
+    return title
+end
+
 function Host.actionText(action, text)
     if action.label ~= text then
         action.label = text
@@ -2329,8 +2389,6 @@ function Host.pause(button, on)
         if not on then return end
         bar = face.over:CreateTexture(nil, "OVERLAY")
         bar:SetColorTexture(1, 1, 1, 0.9)
-        bar:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 3, 3)
-        bar:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT", -3, 3)
         bar:SetHeight(PAUSE_HEIGHT)
         local group = bar:CreateAnimationGroup()
         local grow = group:CreateAnimation("Scale")
@@ -2344,7 +2402,10 @@ function Host.pause(button, on)
     end
     bar.grow:Stop()
     bar:SetShown(on)
-    if on then bar.grow:Play() end
+    if not on then return end
+    bar:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT", 3, PAUSE_RISE + face.rise)
+    bar:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT", -3, PAUSE_RISE + face.rise)
+    bar.grow:Play()
 end
 
 TrinketMenu.controls = SA_TrinketControls.New(Host)

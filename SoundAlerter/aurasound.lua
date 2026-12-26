@@ -15,12 +15,16 @@ local STATE_WORDS = { [0] = "inactive", "activating", "active" }
 local playIDs = {}
 
 local BATTLE_UNITS = SA_AuraSound.BATTLE_UNITS
-local battleRegistered = {}
-for _, unit in ipairs(BATTLE_UNITS) do battleRegistered[unit] = {} end
-local battleFiles = {}
-local battleWide = {}
-local PLATE_UNIT, FOCUS_UNITS = SA_AuraSound.PLATE_UNIT, SA_AuraSound.FOCUS_UNITS
-local battleParams = { throttleSeconds = BATTLE_THROTTLE }
+local battleRegistered, battleFileOf, battleKeys = {}, {}, {}
+for _, unit in ipairs(BATTLE_UNITS) do battleRegistered[unit], battleFileOf[unit], battleKeys[unit] = {}, {}, {} end
+local battleFiles, battleWide = {}, {}
+local nextFiles, nextWide = {}, {}
+local battleList, plateList = {}, {}
+local battleGen, unitGen, unitFoe = 0, {}, {}
+local battleArmed, battleAccepted = false, false
+local PLATE_UNIT = SA_AuraSound.PLATE_UNIT
+local BATTLE_CHANNEL = "Master"
+local battleParams = { throttleSeconds = BATTLE_THROTTLE, outputChannel = BATTLE_CHANNEL }
 local battleState = { count = 0, failed = 0, lastError = nil, spells = 0, waiting = nil, at = nil, match = nil, restriction = nil }
 local restrictionNames
 
@@ -100,12 +104,19 @@ function SoundAlerter:ClearStaleAuraSounds()
 end
 
 local function BattleKey(unit, spellID)
-    return "B:" .. SA_AuraSound.Key(unit, "Added", spellID)
+    local keys = battleKeys[unit]
+    local key = keys[spellID]
+    if not key then
+        key = "B:" .. SA_AuraSound.Key(unit, "Added", spellID)
+        keys[spellID] = key
+    end
+    return key
 end
 
-local function DropBattleVoice(ids, unit, spellID, entry)
-    pcall(C_UnitAuras.RemoveAuraSound, entry.id)
+local function DropBattleVoice(ids, unit, spellID, id)
+    pcall(C_UnitAuras.RemoveAuraSound, id)
     battleRegistered[unit][spellID] = nil
+    battleFileOf[unit][spellID] = nil
     ids[BattleKey(unit, spellID)] = nil
     battleState.count = battleState.count - 1
 end
@@ -120,8 +131,11 @@ function SoundAlerter:RemoveAllAuraSounds()
         ids[key] = nil
     end
     for unit, map in pairs(battleRegistered) do
-        for spellID, entry in pairs(map) do DropBattleVoice(ids, unit, spellID, entry) end
+        for spellID, id in pairs(map) do DropBattleVoice(ids, unit, spellID, id) end
+        unitGen[unit], unitFoe[unit] = nil, nil
     end
+    battleArmed, battleAccepted = false, false
+    battleParams.outputChannel = BATTLE_CHANNEL
     self.battleVoiceList = nil
 end
 
@@ -176,69 +190,134 @@ function SoundAlerter:BattleVoiceZone()
     return (kind == "battleground" or kind == "arena") and self:IsAlertZoneAllowed() and true or false
 end
 
-function SoundAlerter:SyncBattleVoices()
-    if not self:EngineAuraSoundSupported() then return end
-    local profile = self.db1.profile
-    local active = profile.battleVoices and self:BattleVoiceZone()
-    if not active and battleState.count == 0 then
-        battleState.waiting = nil
-        return
+local function ReadFoe(unit)
+    return Plain(UnitExists(unit)) == true and Plain(UnitCanAttack("player", unit)) == true
+end
+
+local function AddBattleVoice(spellID, file)
+    battleParams.spellID, battleParams.soundFileName = spellID, file
+    local ok, id = pcall(C_UnitAuras.AddAuraSound, Enum.UnitAuraSoundTrigger.Added, battleParams)
+    if ok and type(id) == "number" then
+        battleAccepted = true
+        return id
     end
-    if self:AuraSoundRegistrationBlocked() then
-        battleState.waiting = "combat"
-        return
+    if battleParams.outputChannel and not battleAccepted then
+        battleParams.outputChannel = nil
+        ok, id = pcall(C_UnitAuras.AddAuraSound, Enum.UnitAuraSoundTrigger.Added, battleParams)
+        if ok and type(id) == "number" then
+            battleAccepted = true
+            return id
+        end
+        battleParams.outputChannel = BATTLE_CHANNEL
     end
-    local files = SA_AuraSound.BattleFiles(self.spellList.auraApplied, profile, active, battleFiles, battleWide)
-    local ids = SavedIDs(self)
-    local before = battleState.count
-    for unit, map in pairs(battleRegistered) do
-        local plate = PLATE_UNIT[unit]
-        for spellID, entry in pairs(map) do
-            if files[spellID] ~= entry.file or (plate and not battleWide[spellID]) then DropBattleVoice(ids, unit, spellID, entry) end
+    return nil, ok and "no id returned" or tostring(id)
+end
+
+local function SyncBattleUnit(unit, ids)
+    local foe = battleArmed and ReadFoe(unit)
+    if foe == unitFoe[unit] and unitGen[unit] == battleGen then return 0, 0, 0 end
+    unitFoe[unit] = foe
+    local map, fileOf, plate = battleRegistered[unit], battleFileOf[unit], PLATE_UNIT[unit]
+    local removed = 0
+    for spellID, id in pairs(map) do
+        if not foe or battleFiles[spellID] ~= fileOf[spellID] or (plate and not battleWide[spellID]) then
+            DropBattleVoice(ids, unit, spellID, id)
+            removed = removed + 1
         end
     end
-    local removed = before - battleState.count
-    local addSound, trigger = C_UnitAuras.AddAuraSound, Enum.UnitAuraSoundTrigger.Added
-    local added, failed, spells = 0, 0, 0
-    local refused = false
-    battleParams.spellID, battleParams.unitToken, battleParams.soundFileName = nil, nil, nil
-    for spellID, file in pairs(files) do
-        spells = spells + 1
-        if not refused then
-            battleParams.spellID, battleParams.soundFileName = spellID, file
-            for index = 1, battleWide[spellID] and #BATTLE_UNITS or FOCUS_UNITS do
-                local unit = BATTLE_UNITS[index]
-                local map = battleRegistered[unit]
-                if not map[spellID] then
-                    battleParams.unitToken = unit
-                    local ok, id = pcall(addSound, trigger, battleParams)
-                    if ok and type(id) == "number" then
-                        map[spellID] = { id = id, file = file }
-                        ids[BattleKey(unit, spellID)] = id
-                        added = added + 1
-                    else
-                        failed = failed + 1
-                        battleState.lastError = ok and "no id returned" or tostring(id)
-                        if added == 0 and battleState.count == 0 then
-                            refused = true
-                            break
-                        end
+    local added, failed = 0, 0
+    if foe then
+        local list = plate and plateList or battleList
+        battleParams.unitToken = unit
+        for index = 1, #list do
+            local spellID = list[index]
+            if not map[spellID] then
+                local file = battleFiles[spellID]
+                local id, err = AddBattleVoice(spellID, file)
+                if id then
+                    map[spellID], fileOf[spellID] = id, file
+                    ids[BattleKey(unit, spellID)] = id
+                    added = added + 1
+                else
+                    failed = failed + 1
+                    battleState.lastError = err
+                    if not battleAccepted then
+                        battleState.waiting = "refused"
+                        break
                     end
                 end
             end
         end
     end
     battleState.count = battleState.count + added
+    unitGen[unit] = failed == 0 and battleGen or nil
+    if failed > 0 and battleAccepted and InCombatLockdown() then
+        battleState.waiting = "combat"
+        SoundAlerter.auraSoundsAfterCombat = true
+    end
+    return added, removed, failed
+end
+
+local function Rebuild()
+    battleGen = battleGen + 1
+    wipe(battleList)
+    wipe(plateList)
+    for spellID in pairs(battleFiles) do
+        battleList[#battleList + 1] = spellID
+        if battleWide[spellID] then plateList[#plateList + 1] = spellID end
+    end
+    table.sort(battleList)
+    table.sort(plateList)
+end
+
+function SoundAlerter:SyncBattleVoices()
+    if not self:EngineAuraSoundSupported() then return end
+    local profile = self.db1.profile
+    local active = profile.battleVoices and self:BattleVoiceZone() or false
+    if not active and not battleArmed and battleState.count == 0 then
+        battleState.waiting = nil
+        return
+    end
+    SA_AuraSound.BattleFiles(self.spellList.auraApplied, profile, active, nextFiles, nextWide)
+    if not (SA_AuraSound.SameMap(nextFiles, battleFiles) and SA_AuraSound.SameMap(nextWide, battleWide)) then
+        battleFiles, nextFiles = nextFiles, battleFiles
+        battleWide, nextWide = nextWide, battleWide
+        Rebuild()
+    end
+    if not active then
+        battleAccepted = false
+        battleParams.outputChannel = BATTLE_CHANNEL
+    end
+    battleArmed = active and battleList[1] ~= nil
+    battleState.waiting = nil
+    local ids = SavedIDs(self)
+    local added, removed, failed = 0, 0, 0
+    for index = 1, #BATTLE_UNITS do
+        local a, r, f = SyncBattleUnit(BATTLE_UNITS[index], ids)
+        added, removed, failed = added + a, removed + r, failed + f
+        if battleState.waiting == "refused" then break end
+    end
     battleState.failed = failed
-    battleState.spells = spells
+    battleState.spells = #battleList
     if added > 0 or failed > 0 then
         battleState.at, battleState.match = time(), MatchState()
     end
-    battleState.waiting = refused and "refused" or nil
-    self.battleVoiceList = battleState.count > 0 and self.spellList.auraApplied or nil
+    self.battleVoiceList = battleArmed and battleState.waiting ~= "refused" and self.spellList.auraApplied or nil
     if added > 0 or removed > 0 or failed > 0 then
         self:Debug("AuraSound", "battle voices: %d added, %d removed, %d failed, %d active", added, removed, failed, battleState.count)
     end
+end
+
+function SoundAlerter:BattleUnitChanged(unit)
+    if not battleArmed or battleState.waiting == "refused" or not battleRegistered[unit] then return end
+    local added, removed, failed = SyncBattleUnit(unit, SavedIDs(self))
+    if added > 0 or removed > 0 or failed > 0 then
+        self:Debug("AuraSound", "battle %s: %d added, %d removed, %d failed", unit, added, removed, failed)
+    end
+end
+
+function SoundAlerter:BattleVoiceUnits()
+    return battleArmed, unitFoe.target and true or false, unitFoe.focus and true or false, battleParams.outputChannel or "default"
 end
 
 function SoundAlerter:BattleVoiceSummary()
@@ -255,7 +334,7 @@ function SoundAlerter:ADDON_RESTRICTION_STATE_CHANGED(_, kind, state)
     kind, state = Plain(kind), Plain(state)
     battleState.restriction = RestrictionName(kind) .. " " .. (STATE_WORDS[state] or tostring(state))
     if state ~= RESTRICTION_ACTIVATING and state ~= RESTRICTION_INACTIVE then return end
-    if battleState.waiting == nil and (battleState.count > 0 or not self.db1.profile.battleVoices or not self:BattleVoiceZone()) then return end
+    if battleState.waiting == nil and (battleAccepted or not self.db1.profile.battleVoices or not self:BattleVoiceZone()) then return end
     self:SyncBattleVoices()
 end
 
@@ -306,7 +385,7 @@ function SoundAlerter:OnConfigTableChange(event, appName)
     if self.auraSoundSyncTimer then return end
     local profile = self.db1.profile
     if not profile.engineAuraSounds and next(registered) == nil
-        and not (profile.battleVoices and self:BattleVoiceZone()) and battleState.count == 0 then
+        and not (profile.battleVoices and self:BattleVoiceZone()) and not battleArmed and battleState.count == 0 then
         return
     end
     self.auraSoundSyncTimer = self:ScheduleTimer("RunAuraSoundSync", 0.5)

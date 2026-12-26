@@ -762,7 +762,6 @@ local HELP = {
 }
 local HELP_MORE = {
     "/sa stats [reset]|r - Alert diagnostics (duplicate alerts, aura resyncs)",
-    "/sa speed|r - Print the raw speed values and what the Speed Meter would show (stand in the water, then run it)",
     "/sa fxstats [reset]|r - Show how often the casting bars and spell tracker icons update at the current animation quality",
     "/sa probe|r - Print what the client lets the addon read (turn on Debug Mode first to record events)",
     "/sa meter|r - Check what the game's damage meter reports for match results",
@@ -789,12 +788,6 @@ function SoundAlerter:HandleCommand(input)
 
     if command == "stats" then
         self:ShowPerformanceStats(rest:lower())
-    elseif command == "speed" then
-        if self.SpeedMeter and self.SpeedMeter.Probe and self.SpeedMeter.addon then
-            self.SpeedMeter:Probe()
-        else
-            self:Print("|cffFF0000SpeedMeter module not loaded.|r")
-        end
     elseif command == "fxstats" then
         self:ShowFxStats(rest:lower())
     elseif command == "setup" then
@@ -1285,6 +1278,7 @@ function SoundAlerter:PrintProbeReport()
         line("battle voices registered/spells/units/failed", count, spells, units, failed, lastError)
         local waiting, at, match, restriction = self:BattleVoiceStatus()
         line("battle voices state/last change/match then", waiting, at, match)
+        line("battle voices armed/target foe/focus foe/channel", self:BattleVoiceUnits())
         line("now combat/restrictions/match", InCombatLockdown() and true or false, self:ActiveRestrictions(), self:MatchStateName())
         line("last restriction change", restriction)
     end
@@ -1691,12 +1685,14 @@ function SoundAlerter:UNIT_NAME_UPDATE(event, unit)
 end
 
 function SoundAlerter:UNIT_FACTION(event, unit)
+    self:BattleUnitChanged(unit)
     if unit == "target" or unit == "focus" then SA_EnemyUnit.Refresh(unit) end
     self:UNIT_NAME_UPDATE(event, unit)
 end
 
 function SoundAlerter:PLAYER_TARGET_CHANGED()
     SA_EnemyUnit.Refresh("target")
+    self:BattleUnitChanged("target")
     ClearCastState("target")
     self:ClearAuraTracking("target")
     self:RefreshEnemyAuraUnits()
@@ -1706,6 +1702,7 @@ end
 
 function SoundAlerter:PLAYER_FOCUS_CHANGED()
     SA_EnemyUnit.Refresh("focus")
+    self:BattleUnitChanged("focus")
     ClearCastState("focus")
     self:ClearAuraTracking("focus")
     self:RefreshEnemyAuraUnits()
@@ -1717,6 +1714,7 @@ function SoundAlerter:UPDATE_MOUSEOVER_UNIT()
 end
 
 function SoundAlerter:NAME_PLATE_UNIT_ADDED(event, unit)
+    self:BattleUnitChanged(unit)
     if sadb.debugmode then self:ProbeNameplate(unit) end
     SA_Plates.Remove(unit)
     if not HostilePlayer(unit) then return end

@@ -18,6 +18,7 @@ local VOTE_MIN_STEP = 1
 local MAP_POOL_SIZE = 400
 local MAP_RENDER_EVERY = 2
 local MAP_LAYER_LEVELS = 4000
+local MAP_CACHE_TIME = 1
 local PLAYER_PIN_PATTERNS = { "GroupMembers", "UnitPosition", "PlayerArrow" }
 local DOT_TEXTURE = "Interface\\AddOns\\SoundAlerter\\Textures\\circle.tga"
 local ZOOM_EVENTS = { "MINIMAP_UPDATE_ZOOM", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED" }
@@ -115,11 +116,25 @@ local function PlayerPinLevel(canvas)
     return level
 end
 
+local recentMap, recentMapAt
+
+local function RecentMap()
+    local now = GetTime()
+    if recentMapAt and now - recentMapAt < MAP_CACHE_TIME then return recentMap end
+    recentMap, recentMapAt = BestMap(), now
+    return recentMap
+end
+
 local function ReadPosition(withMap)
     local mapID = withMap and BestMap() or nil
     local u, v, world = PositionFromUnit()
     if not u then
-        u, v, world = PositionFromMap(mapID or BestMap())
+        if withMap then
+            u, v, world = PositionFromMap(mapID or BestMap())
+        else
+            u, v, world = PositionFromMap(RecentMap())
+            if not u then recentMapAt = nil end
+        end
     end
     if not u then return nil end
     return u, v, world, mapID or 0

@@ -1061,15 +1061,15 @@ function DamageMeter:ToggleWindow()
 end
 
 function DamageMeter:NewSession(shown)
-    local store = self:Store()
-    local kind
-    if shown and shown.kind and store.current[shown.kind] == shown then
-        kind = shown.kind
-    else
-        local _, here = self:CurrentSession()
-        kind = here
+    local store, now = self:Store(), time()
+    local here, kind = self:CurrentSession()
+    local picked = shown and shown.kind and store.current[shown.kind] == shown and shown ~= here
+    if picked then kind = shown.kind end
+    Model.Close(store, kind, now)
+    if not picked then
+        local _, fallback = self:CurrentSession()
+        if store.current[fallback] then Model.Close(store, fallback, now) end
     end
-    Model.Close(store, kind, time())
     self:Notify("reset", kind)
 end
 

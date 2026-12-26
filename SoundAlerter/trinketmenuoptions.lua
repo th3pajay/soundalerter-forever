@@ -91,6 +91,15 @@ function TrinketPreview.build(stage)
         local color = BUTTON_COLORS[index]
         edge:SetColorTexture(color[1], color[2], color[3], 1)
         state.icons[index] = { edge = edge, icon = icon }
+        if index <= 2 then
+            local side = index == 1 and "TOP" or "BOTTOM"
+            local mark = stage:CreateTexture(nil, "OVERLAY")
+            mark:SetColorTexture(0.79, 0.88, 1, 1)
+            mark:SetPoint(side .. "LEFT", edge, side .. "LEFT", 0, 0)
+            mark:SetPoint(side .. "RIGHT", edge, side .. "RIGHT", 0, 0)
+            mark:SetHeight(3)
+            state.icons[index].mark = mark
+        end
     end
     state.consumables = {}
     for index, category in ipairs(SA_ConsumableData.CATEGORIES) do
@@ -142,6 +151,7 @@ function TrinketPreview.update(state, settings)
             parts.icon:Hide()
         end
     end
+    for index = 1, 2 do state.icons[index].mark:SetShown(settings.slotMarks and settings.orientation == "horizontal") end
     local own = ownBars(settings)
     state.caption:SetText((settings.orientation == "horizontal" and "Horizontal" or "Vertical") .. (settings.showSet and ", set button" or "") .. (settings.showGear and ", gear button" or "") .. (settings.showWeapon and ", weapon button" or "") .. (settings.consumables and ", consumables row" or "") .. (#own > 0 and ("; own bar: " .. table.concat(own, ", ")) or ""))
 end
@@ -250,6 +260,7 @@ function SoundAlerter:BuildTrinketMenuOptions()
         end, false, "General"),
         Page.Select("orientation", "Orientation", "Stack the buttons top to bottom or left to right.", SA_TrinketModel.ORIENTATIONS, false, "Look"),
         Page.Toggle("swapOrder", "Bottom trinket first", "Put the bottom trinket slot first on the bar.", false, "Look"),
+        Page.Toggle("slotMarks", "Mark top and bottom", "On a side by side bar, a light blue edge marks the top trinket along its top and the bottom trinket along its bottom.", false, "Look"),
         Page.Toggle("showSet", "Set button", "A third button in its own colour that equips one of your three saved sets.", false, "Look"),
         Page.Toggle("readyGlow", "Ready glow", "A soft spark runs twice round a trinket when a cooldown longer than 30 seconds ends. Stays off while the bar is faded or collapsed.", false, "Look"),
         Page.When("showWeapon", Page.Toggle("weaponHue", "Weapon colour", "Tints the weapon swap button red while your DPS weapons are on and green while your Healing weapons are on. Only the weapon button, never the trinkets.", false, "Look")),

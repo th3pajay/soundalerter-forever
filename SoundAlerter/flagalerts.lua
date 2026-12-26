@@ -496,6 +496,8 @@ function FlagAlerts:ProcessFlagEvent(message, eventTeam)
     end
     local side = FlagAlerts.Side(carrierTeam, self:GetMyTeam())
     SoundAlerter:Debug("FlagAlerts", "CHAT PATTERN MATCHED - Player: %s | Event: %s | Flag: %s | Team: %s | Side: %s", playerName, eventType, faction or "N/A", carrierTeam or "UNKNOWN", side)
+    local meter = SoundAlerter.SpeedMeter
+    if meter and meter.OnFlag then meter:OnFlag(eventType, playerName) end
 
     if eventType == "PICKUP" and not sadb.flagPickupAudio then return end
     if eventType == "DROP" and not sadb.flagDropAudio then return end

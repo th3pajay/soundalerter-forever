@@ -69,13 +69,17 @@ end
 function SoundAlerter:ShowStatisticsBG()
 	local statistics = self:GetModule("Statistics", true)
 	if statistics then statistics:SetSetting("overviewMode", "bg") end
+	self:ShowConfigPage("Statistics")
+end
+
+function SoundAlerter:ShowConfigPage(page)
 	initOptions()
 	local widget = AceConfigDialog.OpenFrames[CONFIG]
 	if not (widget and widget.frame and widget.frame:IsVisible()) then
-		if sadb and sadb.ui then sadb.ui.lastPage = "Statistics" end
+		if sadb and sadb.ui then sadb.ui.lastPage = page end
 		self:ShowConfig()
 	end
-	pcall(AceConfigDialog.SelectGroup, AceConfigDialog, CONFIG, "Statistics")
+	pcall(AceConfigDialog.SelectGroup, AceConfigDialog, CONFIG, page)
 	local registry = LibStub("AceConfigRegistry-3.0", true)
 	if registry then registry:NotifyChange(CONFIG) end
 end

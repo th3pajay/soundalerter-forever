@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.4.15
+
+## This Side Up
+
+### Improved
+
+Trinket Menu
+- **A horizontal bar now shows which trinket is the top one and which the bottom one.** The top trinket has a light blue bar along its top edge, the bottom trinket along its bottom edge. The marks stay correct with "Bottom trinket first" on.
+  - The tooltip and the trinket list also say "Top trinket" or "Bottom trinket", on a vertical bar too.
+  - "Mark top and bottom" under Look switches the marks off.
+
+Speed meter
+- **Blink, Charge and knockbacks no longer flash a huge number in combat.** A jump faster than three times your normal speed is left out of the measurement, so the meter no longer shows 600% and bumps twice.
+- **The number in combat is steadier and more exact.** It measures the path you ran instead of a straight line, so circling and juking a target no longer read low.
+  - Small wobbles no longer flip the number back and forth.
+  - It stays bright when combat starts while you run, and a quick stop to cast no longer makes the next value read low.
+  - Backpedalling just before a pull no longer spoils the in-combat value.
+  - Equipping speed gear or entering a vehicle updates the number at once, and a reload while running no longer leaves the meter unsure whether you move.
+- **Where nothing can be measured, the meter shows `--`.** Inside dungeons in combat and in battlegrounds the game hides both your speed and your position. The meter now shows a dimmed `--` there instead of an old `~132`, and stops trying until you change zone.
+- **Choose when the meter shows.** A new Show setting: Always, Not at normal speed, On change then fade (it shows for 4 seconds after the number changes), In combat, or In PvP (battlegrounds and arenas). If you had Hide at base speed on, it becomes Not at normal speed.
+- **An optional slow/boost arrow and a mode icon.** An up or down arrow beside the number helps when the colours are hard to tell apart, and a small icon shows whether you are on foot, swimming, mounted, flying or on a flight path. Both are off until you turn them on.
+- **A crisper number, in the format you like.** The number and the % sign are now sharp at every size instead of slightly blurred. The new Number setting shows the percent (130%), the change from base (+30, -40, 0 at normal) or the number alone.
+- **Hover the meter for details.** Out of combat, hovering it shows your run, swim and flight speeds and your top speed this session. Right-click it for Unlock, Open options and Reset top speed. In combat it lets every click through.
+- **Optional exact speed where the game hides it.** Turn on Exact speed where hidden and, in dungeon combat and all through a battleground, the meter shows your speed in yards per second (7.0 yd/s is a normal run) instead of `--`. In open-world combat it keeps the measured percent.
+- **A lock while you lose control.** While you are stunned, rooted, feared or otherwise lose control, the meter shows 0% with a lock instead of your last speed. On by default; the game does not say which control it is or how long it lasts.
+- **The meter shows while you carry the flag.** In a battleground it stays on screen with a flag icon while you carry a flag, whatever the Show setting says. Needs Battleground Alerts on.
+- **Changing Scale keeps the meter where you put it.** It used to drift across the screen as you moved the slider. It now grows and shrinks around its own centre, and a spot you saved at another scale stays where it was on screen.
+- **An optional bold number.** Turn on Bold number under Look for a thicker number and % sign. It stays sharp at every size and keeps its shadow.
+- **The options page has General, Look and Behaviour tabs.** Buttons under the preview show the meter normal, slowed, boosted, hidden in combat, controlled and with no reading.
+  - The `/sa speed` troubleshooting command was removed.
+
+Voice alerts
+- **Battleground and arena voices now play only for enemies.** Targeting or focusing a friend no longer voices their shields and buffs. The voices switch the moment you target or focus an enemy, in combat too, and a unit the game won't identify stays quiet.
+  - With friendly nameplates on, only enemy nameplates carry voices, so a friendly rogue or druid going stealth stays quiet.
+  - Invisibility now counts as stealth there, next to Stealth, Prowl, Vanish and Shadowmeld.
+
+### Fixed
+
+Damage meter
+- **New session now clears the meter.** In the open world, an earlier world PvP session used to show up again as soon as you reset. Now both are saved to the history and the meter starts empty. A session you picked from the list still resets on its own.
+
+Voice alerts
+- **Battleground stealth voices follow "Stealth from any enemy in range".** With it off, nameplates used to carry them anyway. Now they stay on your target and focus.
+- **Battleground and arena voices play with Sound Effects off.** They now use the Master channel like every other SoundAlerter voice, so "Addon sounds only" no longer silences them.
+
 ## 0.4.14
 
 ## Loose Ends

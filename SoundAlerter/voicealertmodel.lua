@@ -643,7 +643,7 @@ Model.LOSS_ROWS = {
 Model.INTERRUPT_MIN = { key = "interruptMinCast", label = "Minimum cast time", hint = "Ignore interrupts of shorter casts. 0 announces all.", min = 0, max = 3, step = 0.1, unit = " s" }
 Model.INTERRUPT_PETS = { key = "interruptPets", label = "Count pet interrupts" }
 Model.PROC_ROW = { key = "procVoices", label = "Say my procs", hint = "Says the spell when one of yours lights up. /sa procs lists which have a voice." }
-Model.BATTLE_ROW = { key = "battleVoices", label = "Let the game voice enemy buffs in BGs and arenas", hint = "The game hides enemy spells there, so it plays these voices itself on target, focus and nameplates. Not counted in Statistics." }
+Model.BATTLE_ROW = { key = "battleVoices", label = "Let the game voice enemy buffs in BGs and arenas", hint = "The game hides enemy spells there, so it plays these voices itself, and only for an enemy: your target or focus when it is an enemy, and enemy nameplates for stealth (or every voice with All enemies in range). Friends stay quiet. Not counted in Statistics." }
 Model.ENGINE_ROW = { key = "engineAuraSounds", label = "Let the game play debuff alerts", hint = "Experimental. Covers you and an enemy target or focus. Skips Statistics. /sa aurasound tests it." }
 
 Model.CHANNELS = {

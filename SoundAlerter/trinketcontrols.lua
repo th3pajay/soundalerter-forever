@@ -334,12 +334,36 @@ function Job:Action(index)
     return action
 end
 
+function Job:Title(kind, button)
+    local title = self.title
+    local text = kind.title and kind.title(button)
+    if not text then
+        if title then title:Hide() end
+        return 0, 0
+    end
+    if not title then
+        title = self.host.title(self.list)
+        self.title = title
+    end
+    local wide = self.host.actionText(title, text)
+    title:ClearAllPoints()
+    if self.vertical then
+        title:SetPoint("TOPLEFT", self.list, "TOPLEFT", Controls.PAD, -Controls.PAD / 2)
+    else
+        title:SetPoint("TOP", self.list, "TOP", 0, -Controls.PAD / 2)
+    end
+    title:Show()
+    return Controls.ACTION_HEIGHT, wide
+end
+
 function Job:Lay(button, entries, lanes, longest)
     local kind, host, list = button.kind, self.host, self.list
     local size, vertical, locked, pad = self.size, self.vertical, self.locked, Controls.PAD
     local count, step = self.count, size + pad
     local actions = not locked and kind.actions or NONE
-    local foot, widest = #actions * Controls.ACTION_HEIGHT, 0
+    local head, widest = self:Title(kind, button)
+    local foot = #actions * Controls.ACTION_HEIGHT
+    local shift = vertical and (foot - head) / 2 or 0
     for index, spec in ipairs(actions) do
         local action = self:Action(index)
         action.run = spec.run
@@ -348,7 +372,7 @@ function Job:Lay(button, entries, lanes, longest)
         if vertical then
             action:SetPoint("BOTTOMLEFT", list, "BOTTOMLEFT", pad, pad / 2 + (#actions - index) * Controls.ACTION_HEIGHT)
         else
-            action:SetPoint("TOP", list, "TOP", 0, -pad / 2 - (index - 1) * Controls.ACTION_HEIGHT)
+            action:SetPoint("TOP", list, "TOP", 0, -pad / 2 - head - (index - 1) * Controls.ACTION_HEIGHT)
         end
         action:Show()
     end
@@ -362,7 +386,7 @@ function Job:Lay(button, entries, lanes, longest)
         host.resize(tile, size, kind.split == true)
         tile:ClearAllPoints()
         if vertical then
-            tile:SetPoint("LEFT", list, "LEFT", offset, across + foot / 2)
+            tile:SetPoint("LEFT", list, "LEFT", offset, across + shift)
         else
             tile:SetPoint("BOTTOM", list, "BOTTOM", -across, offset)
         end
@@ -374,13 +398,13 @@ function Job:Lay(button, entries, lanes, longest)
     local along = count > 0 and pad + (longest or count) * step or pad
     local thick = count > 0 and lanes * step + pad or pad
     if vertical then
-        list:SetSize(math_max(along, widest + pad * 2), thick + foot)
+        list:SetSize(math_max(along, widest + pad * 2), thick + foot + head)
     else
-        list:SetSize(math_max(thick, widest + pad * 2), along + foot)
+        list:SetSize(math_max(thick, widest + pad * 2), along + foot + head)
     end
     list.notch:ClearAllPoints()
-    list.notch:SetPoint("CENTER", list, vertical and "LEFT" or "BOTTOM", 0, vertical and foot / 2 or 0)
-    self.foot = vertical and foot / 2 or 0
+    list.notch:SetPoint("CENTER", list, vertical and "LEFT" or "BOTTOM", 0, shift)
+    self.foot = shift
 end
 
 function Job:Place(button)

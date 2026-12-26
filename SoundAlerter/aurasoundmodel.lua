@@ -11,7 +11,16 @@ for index = 1, SA_AuraSound.BATTLE_PLATES do
     SA_AuraSound.BATTLE_UNITS[#SA_AuraSound.BATTLE_UNITS + 1] = unit
     SA_AuraSound.PLATE_UNIT[unit] = true
 end
-SA_AuraSound.STEALTH_KEYS = { prowl = true, stealth = true, vanish = true, shadowmeld = true }
+SA_AuraSound.STEALTH_KEYS = { prowl = true, stealth = true, vanish = true, shadowmeld = true, invisibility = true }
+SA_AuraSound.BATTLE_EXTRA = { [66] = "invisibility", [885] = "invisibility", [3680] = "invisibility", [32612] = "invisibility" }
+
+local STEALTH_KEYS, BATTLE_EXTRA = SA_AuraSound.STEALTH_KEYS, SA_AuraSound.BATTLE_EXTRA
+
+local function putFile(out, wide, path, settings, spellID, key, everyone, stealthWide)
+    if not settings[key] then return end
+    out[spellID] = path .. key .. ".mp3"
+    if wide and (everyone or (stealthWide and STEALTH_KEYS[key])) then wide[spellID] = true end
+end
 
 function SA_AuraSound.BattleFiles(list, settings, active, out, wide)
     for spellID in pairs(out) do out[spellID] = nil end
@@ -22,14 +31,22 @@ function SA_AuraSound.BattleFiles(list, settings, active, out, wide)
     local path = settings.sapath
     if not path then return out end
     local everyone = settings.enemyinrange and true or false
-    local stealth = SA_AuraSound.STEALTH_KEYS
-    for spellID, key in pairs(list) do
-        if settings[key] then
-            out[spellID] = path .. key .. ".mp3"
-            if wide and (everyone or stealth[key]) then wide[spellID] = true end
-        end
+    local stealthWide = settings.stealthAnyEnemy and true or false
+    for spellID, key in pairs(list) do putFile(out, wide, path, settings, spellID, key, everyone, stealthWide) end
+    for spellID, key in pairs(BATTLE_EXTRA) do
+        if list[spellID] == nil then putFile(out, wide, path, settings, spellID, key, everyone, stealthWide) end
     end
     return out
+end
+
+function SA_AuraSound.SameMap(a, b)
+    for key, value in pairs(a) do
+        if b[key] ~= value then return false end
+    end
+    for key in pairs(b) do
+        if a[key] == nil then return false end
+    end
+    return true
 end
 
 function SA_AuraSound.Key(unit, trigger, spellID)
