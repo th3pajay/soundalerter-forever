@@ -417,10 +417,18 @@ function Footsteps:RenderMinimap()
 
     local rotate = MinimapRotates(db.rotation)
     local facing = rotate and Plain(GetPlayerFacing()) or nil
-    local out = self.out
-    local found = Model.Gather(self.trail, u, v, world, facing, rotate and facing ~= nil, radiusYards * EDGE_MARGIN, POOL_SIZE, db.ageFade, out, self.mapping)
-
     local scale = (Minimap:GetWidth() / 2) / radiusYards
+    local rev, mapping, fade, last = self.trail.rev, self.mapping, db.ageFade, self.drawn
+    if self.shown > 0 and last.u == u and last.v == v and last.facing == facing and last.rev == rev and last.world == world
+        and last.scale == scale and last.radius == radiusYards and last.mapping == mapping and last.fade == fade then
+        return
+    end
+    last.u, last.v, last.facing, last.rev, last.world = u, v, facing, rev, world
+    last.scale, last.radius, last.mapping, last.fade = scale, radiusYards, mapping, fade
+
+    local out = self.out
+    local found = Model.Gather(self.trail, u, v, world, facing, rotate and facing ~= nil, radiusYards * EDGE_MARGIN, POOL_SIZE, fade, out, mapping)
+
     local xs, ys, alphas = out.x, out.y, out.a
     local canvas = self.canvas
     for index = 1, found do
@@ -583,6 +591,7 @@ function Footsteps:Initialize()
 
     self.dots = {}
     self.shown = 0
+    self.drawn = {}
     self.out = { x = {}, y = {}, a = {} }
     self.mapOut = { x = {}, y = {}, a = {} }
     self.mapDots = {}
@@ -710,4 +719,4 @@ function SoundAlerter:BuildFootstepsOptions()
 end
 
 SoundAlerter.Footsteps = Footsteps
-SA_Modules.Register({ key = "Footsteps", module = Footsteps, db = "footsteps", title = "Footsteps", nav = { section = "Displays", order = 26 }, options = "BuildFootstepsOptions", enabled = { "enabled" } })
+SA_Modules.Register({ key = "Footsteps", module = Footsteps, db = "footsteps", whole = true, title = "Footsteps", nav = { section = "Displays", order = 26 }, options = "BuildFootstepsOptions", enabled = { "enabled" } })

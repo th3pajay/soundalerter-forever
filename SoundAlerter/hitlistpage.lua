@@ -49,15 +49,7 @@ local function write(key, value)
     if scope == "p" then active:SetSetting(name, value) end
 end
 
-local function Safe(text)
-    return (tostring(text or ""):gsub("|", "||"))
-end
-
-local function ClassRGB(class)
-    local color = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
-    if color then return color.r, color.g, color.b end
-    return nil
-end
+local Safe, ClassRGB, Ago = SA_EnemyRow.Safe, SA_EnemyRow.ClassRGB, SA_EnemyRow.Ago
 
 local function Seen(entry)
     if not SoundAlerter.WatchSeen then return nil end
@@ -186,7 +178,7 @@ local function FillRow(state, row, entry, now)
     row.mine:SetText(vote > 0 and "+" or vote < 0 and "-" or "")
     K.Tint(row.mine, vote > 0 and UP or DOWN)
     local seen = Seen(entry)
-    row.ago:SetText(seen and seen.at and SA_WatchlistView.Ago(math.max(0, now - seen.at)) or "")
+    row.ago:SetText(seen and seen.at and Ago(now - seen.at) or "")
     row.pick:SetShown(state.selected == entry.id)
     row.frame:Show()
 end
@@ -442,7 +434,7 @@ local function FillDossier(state, entry, width, now, mode)
     end
     if seen and seen.at then
         local where = seen.zone and SA_WatchlistView.Where(seen, false)
-        state.where:SetText("Last seen " .. SA_WatchlistView.Ago(math.max(0, now - seen.at)) .. (where and ("  ·  " .. Safe(where)) or "") .. (seen.spotter and ("  ·  spotted by " .. Safe(seen.spotter)) or ""))
+        state.where:SetText("Last seen " .. Ago(now - seen.at) .. (where and ("  ·  " .. Safe(where)) or "") .. (seen.spotter and ("  ·  spotted by " .. Safe(seen.spotter)) or ""))
     else
         state.where:SetText("Not seen by you or your faction yet.")
     end
@@ -668,7 +660,7 @@ local function NemesisText()
     local class = killer.class and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[killer.class]
     local zone = killer.mapID and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(killer.mapID)
     zone = zone and zone.name ~= "" and zone.name or nil
-    return string.format("%s%s killed you %d times this week%s, last %s%s.", Safe(killer.name), class and (" (" .. class .. ")") or "", week, killer.likely and " (some likely)" or "", SA_WatchlistView.Ago(math.max(0, time() - (killer.last or time()))), zone and (" in " .. Safe(zone)) or "")
+    return string.format("%s%s killed you %d times this week%s, last %s%s.", Safe(killer.name), class and (" (" .. class .. ")") or "", week, killer.likely and " (some likely)" or "", Ago(time() - (killer.last or time())), zone and (" in " .. Safe(zone)) or "")
 end
 
 local function NemesisLabel()

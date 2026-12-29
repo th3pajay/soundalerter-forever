@@ -14,6 +14,7 @@ local ROW_PLAIN = 28
 local SCROLL_STEP = 48
 local TAB_HEIGHT = 30
 local BANNER_HEIGHT = 30
+local TAB_PAD, TAB_PAD_TIGHT, TABS_ROOMY = 24, 12, 6
 
 local COLOR = {
     card = { 0.09, 0.11, 0.145 },
@@ -32,6 +33,8 @@ local COLOR = {
 }
 
 local cache = setmetatable({}, { __mode = "k" })
+
+local CONFIRM_SECONDS = 5
 
 local function Paint(frame, color, alpha, layer)
     local texture = frame:CreateTexture(nil, layer or "BACKGROUND")
@@ -938,22 +941,37 @@ function Methods:Change(key, value)
     end
 end
 
-function Methods:Reset()
-    local defaults = self.spec.defaults and self.spec.defaults()
-    if not defaults then return end
-    local rows = self.spec.rows
+local function Same(value, other)
+    if value == other then return true end
+    if type(value) ~= "table" or type(other) ~= "table" then return false end
+    return value.r ~= nil and value.r == other.r and value.g == other.g and value.b == other.b
+end
+
+local function ResetRows(spec, defaults, settings)
+    local function put(key, value)
+        if not Same(value, Resolve(settings, key)) then spec.set(key, value) end
+    end
+    local rows = spec.rows
     for index = 1, #rows do
         local row = rows[index]
         local value = row.key and Resolve(defaults, row.key)
         if value ~= nil then
             if type(value) == "table" then value = { r = value.r, g = value.g, b = value.b } end
-            self.spec.set(row.key, value)
+            put(row.key, value)
         end
+        for at = 1, row.keys and #row.keys or 0 do put(row.keys[at], Resolve(defaults, row.keys[at])) end
     end
-    if self.spec.lock then
-        local value = Resolve(defaults, self.spec.lock.key)
-        if value ~= nil then self.spec.set(self.spec.lock.key, value) end
+    if spec.lock then
+        local value = Resolve(defaults, spec.lock.key)
+        if value ~= nil then put(spec.lock.key, value) end
     end
+end
+
+function Methods:Reset()
+    local spec = self.spec
+    local defaults = spec.defaults and spec.defaults()
+    if not defaults then return end
+    SA_Modules.Batch(function() ResetRows(spec, defaults, spec.get() or {}) end, true)
     self:Refresh()
 end
 
@@ -1169,10 +1187,12 @@ function Methods:PlacePreview()
     local preview = self.spec.preview
     if not preview or not self.previewCard then return end
     local shown = not preview.tabs or preview.tabs[self.tab] == true
-    if shown == self.previewShown then return end
-    self.previewShown = shown
+    local height = preview.heights and preview.heights[self.tab] or preview.height
+    if shown == self.previewShown and height == self.previewHeight then return end
+    self.previewShown, self.previewHeight = shown, height
     self.previewCard:SetShown(shown)
-    local offset = shown and -(preview.height + 42) or 0
+    self.previewCard:SetHeight(height + 30)
+    local offset = shown and -(height + 42) or 0
     self.infoCard:SetPoint("TOPLEFT", self.infoCard:GetParent(), "TOPLEFT", 0, offset)
     self.infoCard:SetPoint("TOPRIGHT", self.infoCard:GetParent(), "TOPRIGHT", 0, offset)
 end
@@ -1226,40 +1246,27 @@ function Methods:AddRow(row, advanced)
             control = MakeSelect(frame, row, function(value) page:Change(row.key, value) end)
         end
     else
-        local armed = false
+        local question, confirm
         local function labelNow()
             if type(row.label) == "function" then return row.label(page.settings or {}) end
             return row.label
         end
         control = MakeButton(frame, type(row.label) == "function" and "" or row.label, function()
-            local question = row.confirm
+            question = row.confirm
             if type(question) == "function" then question = question(page.settings or {}) end
-            if question and not armed then
-                armed = true
-                control.armed = true
-                control.label:SetText(question)
-                control.frame:SetWidth(math.max(control.frame:GetWidth(), control.label:GetStringWidth() + 24))
-                if row.danger then DangerLook(control, true) end
-                if C_Timer and C_Timer.After then
-                    C_Timer.After(5, function()
-                        if armed then
-                            armed = false
-                            control.armed = false
-                            control.label:SetText(labelNow())
-                            if row.danger then DangerLook(control, false) end
-                        end
-                    end)
-                end
-                return
-            end
-            if armed then
-                armed = false
-                control.armed = false
-                control.label:SetText(labelNow())
-                if row.danger then DangerLook(control, false) end
+            if question then
+                if not confirm:Press() then return end
+            elseif confirm then
+                confirm:Disarm()
             end
             if row.onClick and row.onClick() == false then SA_MenuFX.Shake(control.frame) end
             page:Refresh()
+        end)
+        confirm = row.confirm and SA_ConfirmClick.New(CONFIRM_SECONDS, function(armed)
+            control.armed = armed or false
+            control.label:SetText(armed and question or labelNow())
+            if armed then control.frame:SetWidth(math.max(control.frame:GetWidth(), control.label:GetStringWidth() + 24)) end
+            if row.danger then DangerLook(control, armed or false) end
         end)
         if row.danger then DangerLook(control, false) end
     end
@@ -1410,36 +1417,21 @@ function Methods:Reveal(custom, above)
     return false
 end
 
-local CONFIRM_SECONDS = 5
-
 local function ConfirmLink(button, label, run)
-    local text, armed = label:GetText(), nil
-    local function disarm()
-        armed = nil
-        label:SetText(text)
-        label:SetTextColor(COLOR.muted[1], COLOR.muted[2], COLOR.muted[3])
-    end
+    local text = label:GetText()
+    local confirm = SA_ConfirmClick.New(CONFIRM_SECONDS, function(armed)
+        local color = armed and COLOR.accent or COLOR.muted
+        label:SetText(armed and "Click to confirm" or text)
+        label:SetTextColor(color[1], color[2], color[3])
+    end)
     button:SetScript("OnClick", function()
-        if armed then
-            disarm()
-            run()
-            return
-        end
-        local ticket = {}
-        armed = ticket
-        label:SetText("Click to confirm")
-        label:SetTextColor(COLOR.accent[1], COLOR.accent[2], COLOR.accent[3])
-        C_Timer.After(CONFIRM_SECONDS, function()
-            if armed == ticket then disarm() end
-        end)
+        if confirm:Press() then run() end
     end)
     button:SetScript("OnEnter", function() label:SetTextColor(COLOR.accent[1], COLOR.accent[2], COLOR.accent[3]) end)
     button:SetScript("OnLeave", function()
-        if not armed then label:SetTextColor(COLOR.muted[1], COLOR.muted[2], COLOR.muted[3]) end
+        if not confirm:Is() then label:SetTextColor(COLOR.muted[1], COLOR.muted[2], COLOR.muted[3]) end
     end)
-    button:SetScript("OnHide", function()
-        if armed then disarm() end
-    end)
+    button:SetScript("OnHide", function() confirm:Disarm() end)
 end
 
 local function BuildPage(spec)
@@ -1551,7 +1543,8 @@ local function BuildPage(spec)
     end)
 
     local right = CreateFrame("Frame", nil, frame)
-    right:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -HEADER_HEIGHT)
+    local crowded = spec.tabs ~= nil and #spec.tabs > TABS_ROOMY
+    right:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -(HEADER_HEIGHT + (crowded and TAB_HEIGHT or 0)))
     right:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
     right:SetWidth(RIGHT_WIDTH)
 
@@ -1613,7 +1606,7 @@ local function BuildPage(spec)
     if spec.tabs then
         local track = CreateFrame("Frame", nil, frame)
         track:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -HEADER_HEIGHT)
-        track:SetPoint("RIGHT", scroll, "RIGHT", 0, 0)
+        track:SetPoint("RIGHT", crowded and frame or scroll, "RIGHT", 0, 0)
         track:SetHeight(TAB_HEIGHT - 6)
         local base = Paint(track, COLOR.line, 1, "BORDER")
         base:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", 0, 0)
@@ -1628,6 +1621,7 @@ local function BuildPage(spec)
         page.tabTrack = rail
         page.tabOfGroup, page.tabButtons, page.groupRank = {}, {}, {}
         local x = 0
+        local pad = crowded and TAB_PAD_TIGHT or TAB_PAD
         for _, tab in ipairs(spec.tabs) do
             for rank, group in ipairs(tab.groups or {}) do
                 page.tabOfGroup[group] = tab.key
@@ -1637,7 +1631,7 @@ local function BuildPage(spec)
             local label = Text(button, 12, COLOR.muted, "CENTER")
             label:SetPoint("CENTER", button, "CENTER", 0, 1)
             label:SetText(tab.label)
-            local width = math.floor(label:GetStringWidth() + 24 + 0.5)
+            local width = math.floor(label:GetStringWidth() + pad + 0.5)
             button:SetSize(width, TAB_HEIGHT - 8)
             button:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", x, 2)
             local key = tab.key
@@ -2031,22 +2025,6 @@ local function AddRow(card, row, after)
     return entry
 end
 
-local function FlattenSlider(bar)
-    for _, child in ipairs({ bar:GetChildren() }) do child:Hide() end
-    for _, region in ipairs({ bar:GetRegions() }) do
-        if region.IsObjectType and region:IsObjectType("Texture") then region:SetAlpha(0) end
-    end
-    bar:SetThumbTexture(FLAT)
-    local thumb = bar:GetThumbTexture()
-    thumb:SetVertexColor(COLOR.track[1], COLOR.track[2], COLOR.track[3], 1)
-    thumb:SetSize(6, 28)
-    local back = Paint(bar, COLOR.line, 0.4)
-    back:SetPoint("TOP", bar, "TOP", 0, 0)
-    back:SetPoint("BOTTOM", bar, "BOTTOM", 0, 0)
-    back:SetWidth(2)
-end
-
-local flattened = setmetatable({}, { __mode = "k" })
 local FitNow
 
 local function RefitOnResize(scroll)
@@ -2073,12 +2051,7 @@ FitNow = function(widget)
         frame:SetHeight(target)
         if widget.parent and widget.parent.DoLayout then widget.parent:DoLayout() end
     end
-    local ace = scroll and scroll.obj
-    local bar = ace and ace.scrollbar
-    if bar and not flattened[bar] then
-        flattened[bar] = true
-        pcall(FlattenSlider, bar)
-    end
+    if scroll and scroll.obj then SA_WindowSkin.Slider(scroll.obj) end
 end
 
 local function FitWidget(widget)
@@ -2090,7 +2063,30 @@ local function FitWidget(widget)
     end
 end
 
+local function Box(parent)
+    local box = CreateFrame("Frame", nil, parent)
+    Paint(box, COLOR.card, 1):SetAllPoints(box)
+    Outline(box, COLOR.line)
+    return box
+end
+
+local function WatchWidth(state, frame, page)
+    local function redraw()
+        state.pending = false
+        page:Refresh()
+    end
+    frame:HookScript("OnSizeChanged", function(_, width)
+        if not state.built or state.pending or not frame:IsVisible() then return end
+        if math.abs((width or 0) - state.width) < 1 then return end
+        state.pending = true
+        C_Timer.After(0, redraw)
+    end)
+    return state
+end
+
 Page.Kit = {
+    Box = Box,
+    WatchWidth = WatchWidth,
     COLOR = COLOR,
     FLAT = FLAT,
     FONT = FONT,

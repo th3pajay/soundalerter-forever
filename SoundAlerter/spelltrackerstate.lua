@@ -588,8 +588,7 @@ function Lethal.Rate(rates, name, slot, fallback)
 end
 
 function Lethal.MeterByName(spells, nameOf, out)
-    for name in pairs(out) do out[name] = nil end
-    if type(spells) ~= "table" then return out end
+    if issecretvalue(spells) or type(spells) ~= "table" then return out end
     for index = 1, #spells do
         local spell = spells[index]
         local spellID, amount = spell and spell.spellID, spell and spell.totalAmount

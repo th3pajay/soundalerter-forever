@@ -790,4 +790,4 @@ local function SwitchProfile(module)
     wipe(records)
     module:Apply(nil)
 end
-SA_Modules.Register({ key = "DRTracker", module = DRTracker, db = "drTracker", title = "DR tracker", nav = { section = "Displays", order = 29 }, options = "BuildDRTrackerOptions", enabled = { "enabled" }, profile = SwitchProfile })
+SA_Modules.Register({ key = "DRTracker", module = DRTracker, db = "drTracker", whole = true, title = "DR tracker", nav = { section = "Displays", order = 29 }, options = "BuildDRTrackerOptions", enabled = { "enabled" }, profile = SwitchProfile })

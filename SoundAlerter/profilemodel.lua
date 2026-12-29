@@ -297,14 +297,14 @@ end
 do
 SA_ProfileCleanup = {}
 
-SA_ProfileCleanup.PASS = 7
+SA_ProfileCleanup.PASS = 8
 
 SA_ProfileCleanup.DEAD_KEYS = {
     "objectiveAlertsEnabled", "ArenaPartner", "prowlhenemy", "vanishalert", "enemyinterrupts",
     "PresenceofMind", "lavaburst", "sayspell", "saptextself", "blindtext", "blindtextfriend",
     "flagRainbowBorder", "persistentTeamCache", "cspell", "showAdvancedFlag", "showAdvancedProximity",
     "learnedClasses", "learnedClassesEnabled", "learnedClassesMaxSize", "negativeCacheEnabled", "negativeCacheTTL",
-    "combatTimer",
+    "combatTimer", "proximityTaxiRiders",
 }
 
 SA_ProfileCleanup.DEAD_RESOURCE_KEYS = {

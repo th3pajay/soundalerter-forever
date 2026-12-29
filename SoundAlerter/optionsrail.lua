@@ -91,12 +91,6 @@ function Rail.HideWhen(node, predicate)
     state.predicates[#state.predicates + 1] = predicate
 end
 
-function Rail.HiddenRule(node)
-    local state = hideState[node]
-    if state then return state.base end
-    return node.hidden
-end
-
 function Rail.Card(group, key, title, icon, defaultCollapsed)
     local card = { key = key, title = title, icon = icon, defaultCollapsed = defaultCollapsed }
     Rail.Cards[group] = card

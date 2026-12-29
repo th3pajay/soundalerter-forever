@@ -340,6 +340,10 @@ dbDefaults = {
 			windowScale = 1,
 			postRows = 5,
 			postChannel = "PARTY",
+			auctionPrices = true,
+			runLimit = 5,
+			runShared = false,
+			runChat = true,
 			debrief = true,
 			debriefPill = true,
 			dbTimeline = true,
@@ -434,6 +438,7 @@ dbDefaults = {
 			PositionX = -300,
 			PositionY = -120,
 			orientation = "vertical",
+			theme = "sapphire",
 			swapOrder = false,
 			slotMarks = true,
 			iconSize = 36,
@@ -518,6 +523,51 @@ dbDefaults = {
 			gearSwapScale = 100,
 			gearSwapPositionX = 0,
 			gearSwapPositionY = 280,
+			supplies = false,
+			supplyKinds = {
+				flask = "auto", elixir_attack = "auto", elixir_spell = "auto", elixir_defence = "auto", elixir_regen = "auto",
+				fed = "auto", stone_main = "auto", stone_off = "auto", scroll = "auto", special = "auto",
+			},
+			supplyWorldKinds = {
+				flask = "auto", elixir_attack = "auto", elixir_spell = "auto", elixir_defence = "auto", elixir_regen = "auto",
+				fed = "auto", stone_main = "auto", stone_off = "auto", scroll = "auto", special = "auto",
+			},
+			supplyMoments = {
+				flight = true, zone = true, resurrect = true, leave = true, queue = true, summon = true, group = true,
+				auction = true, bank = true, vendor = true, mail = true,
+			},
+			supplyPicks = {
+				flask = 0, elixir_attack = 0, elixir_spell = 0, elixir_defence = 0, elixir_regen = 0,
+				fed = 0, stone_main = 0, stone_off = 0, scroll = 0, special = 0,
+			},
+			supplyTargets = {
+				flask = 1, elixir_attack = 1, elixir_spell = 1, elixir_defence = 1, elixir_regen = 1,
+				fed = 1, stone = 1, scroll = 1, special = 1,
+			},
+			supplyWhere = "instances",
+			supplyReady = true,
+			supplyWarn = 5,
+			supplyTime = "seconds",
+			supplyCount = true,
+			supplyChime = true,
+			supplyList = true,
+			supplySize = 36,
+			supplyOrientation = "vertical",
+			supplyTheme = "tavern",
+			supplyPositionX = 260,
+			supplyPositionY = 40,
+			cleanse = false,
+			cleanseWatch = "both",
+			cleanseType = "word",
+			cleanseTime = "number",
+			cleansePop = true,
+			cleanseSound = true,
+			cleanseMuted = {},
+			cleanseSize = 36,
+			cleanseOrientation = "vertical",
+			cleanseTheme = "violet",
+			cleansePositionX = -300,
+			cleansePositionY = 60,
 			locked = true,
 		},
 
@@ -715,6 +765,7 @@ do
 	local profile, addon
 	local listeners, pending = {}, {}
 	local batching = 0
+	local careful = false
 
 	local function IsEnabledPath(entry, path)
 		local set = entry.enabledSet
@@ -792,7 +843,7 @@ do
 		end
 		node[parts[last]] = value
 		if entry.started then
-			if batching > 0 then
+			if batching > 0 and (entry.whole or not careful) then
 				pending[entry] = true
 			else
 				module:Apply(path)
@@ -807,10 +858,13 @@ do
 		return entry ~= nil and (entry.db ~= nil or entry.flat ~= nil) and Paths(entry)[path] ~= nil
 	end
 
-	function Modules.Batch(fn)
+	function Modules.Batch(fn, onlyWhole)
+		local before = careful
+		if batching == 0 then careful = onlyWhole == true end
 		batching = batching + 1
 		local ok, err = pcall(fn)
 		batching = batching - 1
+		careful = before
 		if batching == 0 then
 			for i = 1, #entries do
 				local entry = entries[i]

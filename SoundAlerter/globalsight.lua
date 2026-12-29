@@ -308,6 +308,11 @@ end
 
 function SA_GlobalSight.Sweep(store, now, recordAge, watcherAge)
     local removed = 0
+    local dirty = store.dirty
+    local kept = next(dirty)
+    for mapID in pairs(dirty) do
+        if mapID ~= kept then dirty[mapID] = nil end
+    end
     for guid, record in pairs(store.records) do
         if now - record.lastSeen > recordAge then
             store.dirty[record.mapID] = true
@@ -573,7 +578,7 @@ end
 local function Tell(record, sender)
     if not SA_HitMatch.Stamp(record) then return end
     counters.watched = counters.watched + 1
-    if record.mapID == TickCell() then
+    if record.mapID == PlayerCell() then
         SoundAlerter:AlertGlobalWatch(record, sender)
     else
         SoundAlerter:NoticeGlobalWatch(record, sender)

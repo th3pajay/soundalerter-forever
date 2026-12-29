@@ -115,6 +115,36 @@ function Model.Signature(info)
     }, "|")
 end
 
+local CAMERA_TOLERANCE = 0.1
+
+local function apart(first, second)
+    return first ~= nil and second ~= nil and math.abs(first - second) > CAMERA_TOLERANCE + 0.001
+end
+
+function Model.CameraRound(zoom)
+    return math.floor(zoom * 10 + 0.5) / 10
+end
+
+function Model.CameraText(zoom)
+    return string.format("%.1f yd", zoom)
+end
+
+function Model.CameraMoved(zoom, factor, saved)
+    if not saved then return false end
+    return apart(zoom, saved.zoom) or apart(factor, saved.factor)
+end
+
+function Model.CameraTip(factor, saved)
+    if not saved then return "Press Save first. It keeps your zoom and maximum camera distance for all your characters." end
+    local text = "Zoom " .. Model.CameraText(saved.zoom) .. "."
+    if saved.factor then
+        text = text .. string.format(" Maximum distance setting %.1f", saved.factor)
+        if apart(factor, saved.factor) then text = text .. string.format(", now %.1f", factor) end
+        text = text .. "."
+    end
+    return text
+end
+
 function Model.DatabaseRows(info)
     local rows = {}
     if info.isBuilding then

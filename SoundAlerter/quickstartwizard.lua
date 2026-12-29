@@ -499,11 +499,11 @@ function SoundAlerter:ShowStatsNotice()
     self:Print(QuickStart.STATS_NOTICE)
 end
 
+local MinimapPill = SoundAlerter.MinimapPill
 local pill
 
 local function ClearPill(frame)
-    frame:Hide()
-    frame:UnregisterAllEvents()
+    MinimapPill.Drop(frame)
     for _, region in ipairs(frame.scripted) do
         if region:HasScript("OnClick") then region:SetScript("OnClick", nil) end
         region:SetScript("OnEnter", nil)
@@ -564,11 +564,8 @@ local function BuildPill(spec)
     local frame = CreateFrame("Frame", nil, UIParent)
     frame.kind = spec.kind
     frame:SetSize(PILL_WIDTH, PILL_HEIGHT)
-    frame:SetPoint("TOPRIGHT", Minimap, "BOTTOMRIGHT", 0, -22)
-    frame:SetFrameStrata("HIGH")
+    MinimapPill.Place(frame)
     frame:EnableMouse(true)
-    frame:SetClampedToScreen(true)
-    frame:Hide()
     Paint(frame, PILL_FILL, 0.95):SetAllPoints(frame)
     Outline(frame, PILL_EDGE)
     local head = CreateFrame("Button", nil, frame)
@@ -622,11 +619,6 @@ local function BuildPill(spec)
     return frame
 end
 
-local function RevealPill(frame)
-    frame:Show()
-    FX.Appear(frame)
-end
-
 local SIGHTINGS_PILL = {
     kind = "sightings", title = QuickStart.CONSENT_TITLE, text = QuickStart.CONSENT_TEXT, keep = "Keep", off = "Turn off", closeKeeps = true,
     answer = function(keep) SoundAlerter:AnswerSightingsConsent(keep) end,
@@ -644,16 +636,7 @@ local VIEW_PILL = {
 
 local function OpenPill(spec)
     pill = BuildPill(spec)
-    if not InCombatLockdown() then
-        RevealPill(pill)
-        return
-    end
-    pill:RegisterEvent("PLAYER_REGEN_ENABLED")
-    pill:SetScript("OnEvent", function(frame)
-        frame:UnregisterEvent("PLAYER_REGEN_ENABLED")
-        frame:SetScript("OnEvent", nil)
-        RevealPill(frame)
-    end)
+    MinimapPill.Show(pill)
 end
 
 function SoundAlerter:ShowSightingsConsent()

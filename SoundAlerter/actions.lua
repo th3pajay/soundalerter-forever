@@ -1,4 +1,5 @@
 local SoundAlerter = SoundAlerter
+local AfterCombat = SA_AfterCombat
 local Actions = {}
 
 local LOCKABLE = {
@@ -166,6 +167,7 @@ local LIST = {
     { id = "hittarget", group = "Alerts", name = "Add or remove your target on your Hit List", run = function() if SoundAlerter.HitList then SoundAlerter.HitList:ToggleUnit() end end },
     { id = "hunt", group = "Alerts", name = "Hunt your target (or the top wanted player)", run = function() if SoundAlerter.HitList then SoundAlerter.HitList:HuntUnit() end end },
     { id = "test", group = "Alerts", name = "Play a test voice", run = testVoice },
+    { id = "supplynext", group = "Alerts", name = "Use next missing buff", click = "SA_SuppliesNext:LeftButton" },
     { id = "lockbars", group = "Layout and profiles", name = "Lock or unlock all displays", run = lockBars, outOfCombat = true },
     { id = "profile", group = "Layout and profiles", name = "Switch to the next profile", run = nextProfile, outOfCombat = true },
 }
@@ -220,40 +222,13 @@ function Actions.ShortKey(key)
     return short
 end
 
-local waiting, order = {}, {}
-local events
-
-local function flush()
-    events:UnregisterEvent("PLAYER_REGEN_ENABLED")
-    local due = order
-    order = {}
-    for index = 1, #due do
-        local action = due[index]
-        if waiting[action.id] then
-            waiting[action.id] = nil
-            action.run()
-        end
-    end
-end
-
 local function queue(action)
-    if waiting[action.id] then
-        waiting[action.id] = nil
-        for index = #order, 1, -1 do
-            if order[index] == action then table.remove(order, index) end
-        end
-        if #order == 0 then events:UnregisterEvent("PLAYER_REGEN_ENABLED") end
+    if AfterCombat.Cancel(action) then
         say(action.name .. ": cancelled.")
-        return false
+    else
+        AfterCombat.Hold(action, action.run)
+        say(action.name .. ": runs when combat ends. Press again to cancel.")
     end
-    if not events then
-        events = CreateFrame("Frame")
-        events:SetScript("OnEvent", flush)
-    end
-    waiting[action.id] = true
-    order[#order + 1] = action
-    events:RegisterEvent("PLAYER_REGEN_ENABLED")
-    say(action.name .. ": runs when combat ends. Press again to cancel.")
     return false
 end
 

@@ -79,3 +79,48 @@ function SA_EnemyUnit.Read(unit)
     who.name, who.second, who.class, who.fromBoard, who.level, who.levelHidden = name, second, class, fromBoard, level, levelHidden
     return who
 end
+
+SA_EnemyRow = {}
+
+do
+    local Row = SA_EnemyRow
+    local hexes = {}
+
+    function Row.Safe(text)
+        text = Plain(text)
+        if text == nil then return "" end
+        if type(text) ~= "string" then text = tostring(text) end
+        if not text:find("|", 1, true) then return text end
+        return (text:gsub("|", "||"))
+    end
+
+    function Row.ClassRGB(class)
+        local color = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+        if color then return color.r, color.g, color.b end
+        return nil
+    end
+
+    function Row.Hex(r, g, b)
+        return string.format("|cff%02x%02x%02x", math.floor(r * 255), math.floor(g * 255), math.floor(b * 255))
+    end
+
+    function Row.Colored(name, class)
+        name = Row.Safe(name)
+        local r, g, b = Row.ClassRGB(class)
+        if not r then return name end
+        local hex = hexes[class]
+        if not hex then
+            hex = Row.Hex(r, g, b)
+            hexes[class] = hex
+        end
+        return hex .. name .. "|r"
+    end
+
+    function Row.Ago(seconds, live)
+        seconds = math.max(0, math.floor(seconds))
+        if seconds < 60 then return live and seconds .. " s ago" or "just now" end
+        if seconds < 3600 then return math.floor(seconds / 60) .. " min ago" end
+        if seconds < 86400 then return math.floor(seconds / 3600) .. " h ago" end
+        return math.floor(seconds / 86400) .. " d ago"
+    end
+end

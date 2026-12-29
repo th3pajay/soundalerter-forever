@@ -7,11 +7,6 @@ local Format = SA_StatsFormat
 local Venn = SA_StatsVenn
 local Debrief = SA_DebriefModel
 local BGResult = SA_BGResult
-local Honor = SA_HonorModel
-local METER_DELAY = 0.5
-local honorVersion, honorPatterns, honorOffset, honorToday = 0, nil, nil, nil
-local honorListener, walletRead, lastKills
-local killTrack = Honor.NewKills()
 local activeMatch, activeStore
 local matchVersion = 0
 local buildNumber
@@ -658,33 +653,12 @@ local function spellNameOf(spellID)
 	return spell and spell.name or GetCachedSpellName(spellID)
 end
 
-local function meterSource(meterType)
-	local guid = Plain(UnitGUID("player"))
-	if not guid then return nil end
-	local ok, source = pcall(C_DamageMeter.GetCombatSessionSourceFromType, Enum.DamageMeterSessionType.Overall, meterType, guid)
-	if not ok then return nil end
-	source = Plain(source)
-	return type(source) == "table" and source or nil
-end
-
-local function meterAvailable()
-	if not (C_DamageMeter and C_DamageMeter.IsDamageMeterAvailable and C_DamageMeter.GetCombatSessionSourceFromType) then
-		return false, "this client has no damage meter"
-	end
-	if not (Enum and Enum.DamageMeterSessionType and Enum.DamageMeterType) then
-		return false, "this client has no damage meter"
-	end
-	local ok, available, reason = pcall(C_DamageMeter.IsDamageMeterAvailable)
-	if not ok then return false, "the check failed" end
-	return Plain(available) == true, Plain(reason)
-end
-
 local function readMeter()
-	if InCombatLockdown() or not meterAvailable() then return nil end
-	local damageSource = meterSource(Enum.DamageMeterType.DamageDone)
+	if InCombatLockdown() or not SA_FightTotals.Available() then return nil end
+	local damageSource = SA_FightTotals.Overall("DamageDone")
 	local damage = damageSource and Plain(damageSource.totalAmount)
 	if type(damage) ~= "number" then return nil end
-	local healingSource = meterSource(Enum.DamageMeterType.HealingDone)
+	local healingSource = SA_FightTotals.Overall("HealingDone")
 	local healing = healingSource and Plain(healingSource.totalAmount)
 	local reading = { damage = damage, healing = type(healing) == "number" and healing or 0, spells = {} }
 	local list = Plain(damageSource.combatSpells)
@@ -702,7 +676,7 @@ local function readMeter()
 end
 
 function Statistics:PrintMeter()
-	local available, reason = meterAvailable()
+	local available, reason = SA_FightTotals.Available()
 	if not available then
 		SoundAlerter:Print("Damage meter: not available" .. (reason and reason ~= "" and (" (" .. tostring(reason) .. ")") or ""))
 		return
@@ -722,13 +696,12 @@ function Statistics:PrintMeter()
 		" spells, healing " .. Debrief.Amount(reading.healing) .. " this session.")
 end
 
+local function noteMeter()
+	if activeMatch and Debrief.Meter(activeMatch, readMeter()) then matchVersion = matchVersion + 1 end
+end
+
 function Statistics:OnMeterCombatEnded()
-	if self.meterPending then return end
-	self.meterPending = true
-	C_Timer.After(METER_DELAY, function()
-		self.meterPending = false
-		if activeMatch and Debrief.Meter(activeMatch, readMeter()) then matchVersion = matchVersion + 1 end
-	end)
+	if activeMatch then SA_FightTotals.AfterFight(self, noteMeter) end
 end
 
 local SCORE_FIELDS = { "killingBlows", "honorableKills", "deaths", "honorGained", "damageDone", "healingDone" }
@@ -792,7 +765,6 @@ function Statistics:CaptureBG(match, winner, duration, retried)
 		return
 	end
 	match.bgCaptured = true
-	self:WatchKills(false)
 	Debrief.Meter(match, readMeter())
 	local totals = Debrief.MeterTotals(match.meter)
 	local record = BGResult.Build(rows, columns, meIndex, {
@@ -804,156 +776,15 @@ function Statistics:CaptureBG(match, winner, duration, retried)
 		spells = totals and BGResult.TopSpells(totals.spells, spellNameOf) or nil,
 	})
 	if not record then return end
-	record.split = Honor.SPLIT
-	if (match.honorKills or 0) > 0 then record.kills = match.honorKills end
 	BGResult.Push(bgStore(), record)
-	Honor.Settle(self:HonorStore(), self:HonorDay(record.at), record.me[BGResult.HONOR], match.honorSeen)
 	matchVersion = matchVersion + 1
-	self:BumpHonor()
+	SA_Honor.Settle(record, match)
 	if self:GetSettings().bgPill ~= false and SoundAlerter.ShowBGResult then SoundAlerter:ShowBGResult(record) end
 end
 
 function Statistics:GetBG()
 	local stats = GetDB().statistics
 	return stats and stats.bg
-end
-
-local function localOffset(now)
-	return now - time(date("!*t", now))
-end
-
-function Statistics:HonorDay(now)
-	now = now or time()
-	if honorOffset then
-		local day = Honor.DayOf(now, honorOffset)
-		if day == honorToday then return day, honorOffset end
-	end
-	honorOffset = localOffset(now)
-	honorToday = Honor.DayOf(now, honorOffset)
-	return honorToday, honorOffset
-end
-
-function Statistics:HonorStore()
-	local stats = GetDB().statistics
-	stats.honor = Honor.Store(stats.honor)
-	return stats.honor
-end
-
-function Statistics:GetHonor()
-	local stats = GetDB().statistics
-	local honor = stats and stats.honor
-	return honor and Honor.Store(honor) or nil
-end
-
-function Statistics:HonorVersion()
-	return honorVersion
-end
-
-function Statistics:SetHonorListener(listener)
-	honorListener = listener
-end
-
-function Statistics:BumpHonor()
-	honorVersion = honorVersion + 1
-	if honorListener then honorListener() end
-end
-
-function Statistics:AddHonorGoal(name, cost)
-	if not Honor.AddGoal(self:HonorStore(), name, cost) then return false end
-	self:BumpHonor()
-	return true
-end
-
-function Statistics:RemoveHonorGoal(index)
-	if not Honor.RemoveGoal(self:HonorStore(), index) then return false end
-	self:BumpHonor()
-	return true
-end
-
-function Statistics:OnHonorGain(_, message)
-	message = Plain(message)
-	if type(message) ~= "string" then return end
-	honorPatterns = honorPatterns or Honor.Patterns(COMBATLOG_HONORGAIN, COMBATLOG_HONORGAIN_NO_RANK, COMBATLOG_HONORAWARD)
-	local amount = Honor.Parse(honorPatterns, message)
-	if not amount or amount <= 0 then return end
-	local match = activeMatch
-	local battleground = match and match.kind == "battleground"
-	if battleground and match.bgCaptured then return end
-	if not Honor.Add(self:HonorStore(), self:HonorDay(time()), amount, not battleground) then return end
-	if battleground then
-		match.honorSeen = (match.honorSeen or 0) + amount
-		if Honor.KillLine(killTrack, GetTime(), amount) then match.honorKills = (match.honorKills or 0) + amount end
-	end
-	self:BumpHonor()
-end
-
-local function sessionKills()
-	if not GetPVPSessionStats then return nil end
-	local ok, kills = pcall(GetPVPSessionStats)
-	kills = ok and Plain(kills) or nil
-	return type(kills) == "number" and kills or nil
-end
-
-function Statistics:OnKillsChanged()
-	local kills = sessionKills()
-	if not kills then return end
-	local gained = lastKills and kills - lastKills or 0
-	lastKills = kills
-	if gained <= 0 then return end
-	local match = activeMatch
-	if not match or match.kind ~= "battleground" or match.bgCaptured then return end
-	local moved = Honor.KillCount(killTrack, GetTime(), gained)
-	if moved > 0 then
-		match.honorKills = (match.honorKills or 0) + moved
-		self:BumpHonor()
-	end
-end
-
-function Statistics:WatchKills(on)
-	if on == (self.watchingKills or false) then return end
-	self.watchingKills = on
-	if on then
-		killTrack = Honor.NewKills()
-		lastKills = sessionKills()
-		pcall(self.RegisterEvent, self, "PLAYER_PVP_KILLS_CHANGED", "OnKillsChanged")
-	else
-		pcall(self.UnregisterEvent, self, "PLAYER_PVP_KILLS_CHANGED")
-	end
-end
-
-function Statistics:OnCurrency(_, currency, quantity)
-	if Plain(currency) ~= Honor.CURRENCY then return end
-	quantity = Plain(quantity)
-	if type(quantity) ~= "number" then return end
-	local now = time()
-	if Honor.Record(self:HonorStore(), now, quantity, self:HonorDay(now)) then self:BumpHonor() end
-end
-
-function Statistics:ReadWallet()
-	if walletRead then return end
-	local api = C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo
-	if not api then return end
-	local ok, info = pcall(api, Honor.CURRENCY)
-	if not ok or type(info) ~= "table" then return end
-	local quantity, cap = Plain(info.quantity), Plain(info.maxQuantity)
-	if type(quantity) ~= "number" or type(cap) ~= "number" or cap <= 0 then return end
-	walletRead = true
-	local store = self:HonorStore()
-	store.wallet.cap = cap
-	local now = time()
-	if Honor.Record(store, now, quantity, self:HonorDay(now)) then self:BumpHonor() end
-end
-
-function Statistics:WatchHonor(on)
-	if on == (self.watchingHonor or false) then return end
-	self.watchingHonor = on
-	if on then
-		pcall(self.RegisterEvent, self, "CHAT_MSG_COMBAT_HONOR_GAIN", "OnHonorGain")
-		pcall(self.RegisterEvent, self, "CURRENCY_DISPLAY_UPDATE", "OnCurrency")
-	else
-		pcall(self.UnregisterEvent, self, "CHAT_MSG_COMBAT_HONOR_GAIN")
-		pcall(self.UnregisterEvent, self, "CURRENCY_DISPLAY_UPDATE")
-	end
 end
 
 function Statistics:OnMatchComplete(_, winner, duration)
@@ -1002,12 +833,10 @@ function Statistics:UpdateMatch()
 	end
 	activeMatch, activeStore = nil, nil
 	local tracked = trackedStatistics() ~= nil
-	self:WatchHonor(tracked)
-	if tracked then self:ReadWallet() end
 	if not tracked then
 		if stats and stats.matches then stats.matches.open = nil end
 		self:WatchControl(false)
-		self:WatchKills(false)
+		SA_Honor.Follow(false)
 		if previous then matchVersion = matchVersion + 1 end
 		return
 	end
@@ -1030,7 +859,7 @@ function Statistics:UpdateMatch()
 	end
 	activeMatch, activeStore = matches.open, matches
 	self:WatchControl(activeMatch ~= nil)
-	self:WatchKills(activeMatch ~= nil and activeMatch.kind == "battleground" and not activeMatch.bgCaptured)
+	SA_Honor.Follow(true, activeMatch)
 	if activeMatch ~= previous then matchVersion = matchVersion + 1 end
 end
 
@@ -1521,7 +1350,9 @@ function Statistics:SaveSessionHistory()
 		local currentCount = data.trend.currentSessionCount or 0
 		local lastCount = data.trend.lastSessionCount or 0
 
-		if currentCount > lastCount * STATS_CONSTANTS.TREND_INCREASE_THRESHOLD then
+		if not data.sessionHistory or #data.sessionHistory == 0 then
+			data.trend.direction = "stable"
+		elseif currentCount > lastCount * STATS_CONSTANTS.TREND_INCREASE_THRESHOLD then
 			data.trend.direction = "increasing"
 		elseif currentCount < lastCount * STATS_CONSTANTS.TREND_DECREASE_THRESHOLD and lastCount > 0 then
 			data.trend.direction = "decreasing"
@@ -1567,6 +1398,9 @@ function Statistics:InitializeStatistics()
 		sadb.statistics.allTime.totalSessions = (sadb.statistics.allTime.totalSessions or 0) + 1
 
 		sadb.statistics.session = newSession(sadb.statistics.allTime.totalSessions)
+		for _, spell in pairs(sadb.statistics.allTime.topSpells or {}) do
+			if spell.trend then spell.trend.currentSessionCount = 0 end
+		end
 		dataVersion = dataVersion + 1
 
 		if not sadb.statistics.allTime.playerTracking then

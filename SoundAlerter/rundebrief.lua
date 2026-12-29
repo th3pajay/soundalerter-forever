@@ -1,12 +1,11 @@
 local SoundAlerter = SoundAlerter
 local Meter = SA_MeterModel
 local Run = SA_RunDebrief
-local FX = SA_MenuFX
 local Kit = SoundAlerter.Page.Kit
 local COLOR = Kit.COLOR
 local Debrief = SoundAlerter.DebriefFrame
 local DK = Debrief.Kit
-local crisp, flat, shade, grow, sectionLabel, recessed, place = DK.crisp, DK.flat, DK.shade, DK.grow, DK.sectionLabel, DK.recessed, DK.place
+local crisp, flat, shade, grow, sectionLabel, recessed, place, refont = DK.crisp, DK.flat, DK.shade, DK.grow, DK.sectionLabel, DK.recessed, DK.place, DK.refont
 local Clock, Short = Meter.Clock, Meter.ShortNumber
 
 local View = {}
@@ -93,7 +92,7 @@ local function buildHero(content)
     content.new:SetText("NEW")
     local chips = {}
     local anchor
-    for index = 1, 4 do
+    for index = 1, 5 do
         local item = chip(content, content, 10.5, COLOR.text)
         if anchor then
             item:SetPoint("LEFT", anchor, "RIGHT", 13, 0)
@@ -126,6 +125,10 @@ local function fillHero(content, head)
     chips[3]:SetText(head.deaths .. (head.deaths == 1 and " death" or " deaths"))
     if head.deaths > 0 then paintChip(chips[3], LOSS, PLAIN_FILL) else paintChip(chips[3], COLOR.text, PLAIN_FILL) end
     chips[4]:SetText(Short(head.dps) .. " DPS")
+    local xp = head.xp > 0
+    chips[5]:SetText(xp and Short(head.xp) .. " XP" or "")
+    chips[5]:SetShown(xp)
+    chips[5].fill:SetShown(xp)
 end
 
 local function selectTab(button)
@@ -886,13 +889,12 @@ end
 
 Debrief.Register("run", { title = "DUNGEON DEBRIEF", Build = View.Build, Fill = View.Fill, Stamp = View.Stamp })
 
-local PILL_H, PILL_CREST, PILL_PIP, PILL_PIP_GAP, PILL_CLOSE, PILL_LINE = 24, 20, 6, 3, 20, 2
-local PILL_SECONDS, PILL_OFFSET_Y, PILL_DRAIN_END = 120, -22, 0.002
-local PILL_FILL, PILL_EDGE = { 0.082, 0.094, 0.118 }, { 0.54, 0.39, 0.13 }
+local PILL_H, PILL_CREST, PILL_PIP, PILL_PIP_GAP, PILL_SECONDS = 24, 20, 6, 3, 120
 local CIRCLE = "Interface\\AddOns\\SoundAlerter\\Textures\\circle"
 local CREST_INK = { 0.16, 0.11, 0 }
 
-local Pill = { frame = nil, session = nil, timer = nil }
+local MinimapPill = SoundAlerter.MinimapPill
+local Pill = { frame = nil, session = nil }
 View.Pill = Pill
 
 local function settingOn(key)
@@ -902,18 +904,8 @@ end
 View.SettingOn = settingOn
 
 local function dismissPill()
-    if Pill.timer then
-        Pill.timer:Cancel()
-        Pill.timer = nil
-    end
-    local frame = Pill.frame
-    if frame then
-        frame.drain:Stop()
-        frame:Hide()
-        frame:UnregisterEvent("PLAYER_REGEN_ENABLED")
-    end
+    MinimapPill.Drop(Pill.frame)
 end
-View.DismissPill = dismissPill
 
 local function openFromPill()
     if Pill.session then SoundAlerter:ShowRunDebrief(Pill.session, true) end
@@ -923,17 +915,20 @@ local function initial(name)
     return name and name:match("^[%z\1-\127\194-\244][\128-\191]*") or "?"
 end
 
+local function revealPill(frame)
+    refont(frame, SoundAlerter.BarUtils:PixelsPerUnit(UIParent))
+    local head = Run.Build(Pill.session, store()).head
+    frame.letter:SetText(initial(head.name))
+    frame.time:SetText(Clock(head.time))
+    local pips = math.min(head.bosses, MAX_BOSSES)
+    for index, pip in ipairs(frame.pips) do pip:SetShown(index <= pips) end
+    local width = 3 + PILL_CREST + 7 + frame.time:GetStringWidth() + 8 + pips * (PILL_PIP + PILL_PIP_GAP) + 4 + MinimapPill.CLOSE_WIDTH
+    frame:SetWidth(math.floor(width + 0.5))
+end
+
 local function buildPill()
-    local frame = CreateFrame("Button", nil, UIParent)
-    frame:SetHeight(PILL_H)
-    frame:SetPoint("TOPRIGHT", Minimap, "BOTTOMRIGHT", 0, PILL_OFFSET_Y)
-    frame:SetFrameStrata("HIGH")
-    frame:SetClampedToScreen(true)
-    frame.texts, frame.ppu = {}, SoundAlerter.BarUtils:PixelsPerUnit(UIParent)
-    local fill = flat(frame, "BACKGROUND")
-    fill:SetAllPoints(frame)
-    fill:SetVertexColor(PILL_FILL[1], PILL_FILL[2], PILL_FILL[3], 0.95)
-    Kit.Outline(frame, PILL_EDGE)
+    local frame = MinimapPill.New(PILL_H, PILL_SECONDS, openFromPill)
+    frame.line:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 0.7)
     local crest = frame:CreateTexture(nil, "ARTWORK")
     crest:SetTexture(CIRCLE)
     crest:SetSize(PILL_CREST, PILL_CREST)
@@ -955,71 +950,15 @@ local function buildPill()
         frame.pips[index] = pip
         anchor, gap = pip, PILL_PIP_GAP
     end
-    local close = CreateFrame("Button", nil, frame)
-    close:SetSize(PILL_CLOSE, PILL_H)
-    close:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
-    local cross = crisp(frame, close, 12, COLOR.muted, "CENTER")
-    cross:SetAllPoints(close)
-    cross:SetText("x")
-    close:SetScript("OnClick", dismissPill)
-    frame.close = close
-    local line = flat(frame, "OVERLAY")
-    line:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 0.7)
-    line:SetHeight(PILL_LINE)
-    line:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
-    line:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
-    local drain = line:CreateAnimationGroup()
-    local shrink = drain:CreateAnimation("Scale")
-    shrink:SetDuration(PILL_SECONDS)
-    shrink:SetScaleFrom(1, 1)
-    shrink:SetScaleTo(PILL_DRAIN_END, 1)
-    shrink:SetOrigin("LEFT", 0, 0)
-    frame.line, frame.drain = line, drain
-    frame:SetScript("OnClick", openFromPill)
-    frame:SetScript("OnEvent", function(self)
-        self:UnregisterEvent("PLAYER_REGEN_ENABLED")
-        View.RevealPill()
-    end)
-    frame:Hide()
+    frame.Reveal = revealPill
     return frame
-end
-
-local function refontPill(frame)
-    local ppu = SoundAlerter.BarUtils:PixelsPerUnit(UIParent)
-    if frame.ppu == ppu then return end
-    frame.ppu = ppu
-    for _, label in ipairs(frame.texts) do SoundAlerter.BarUtils:CrispFont(label, label.crispUnits, ppu, label.crispFont) end
-end
-
-function View.RevealPill()
-    local frame, session = Pill.frame, Pill.session
-    if not (frame and session) then return end
-    refontPill(frame)
-    local head = Run.Build(session, store()).head
-    frame.letter:SetText(initial(head.name))
-    frame.time:SetText(Clock(head.time))
-    local pips = math.min(head.bosses, MAX_BOSSES)
-    for index, pip in ipairs(frame.pips) do pip:SetShown(index <= pips) end
-    local width = 3 + PILL_CREST + 7 + frame.time:GetStringWidth() + 8 + pips * (PILL_PIP + PILL_PIP_GAP) + 4 + PILL_CLOSE
-    frame:SetWidth(math.floor(width + 0.5))
-    frame.drain:Stop()
-    frame.drain:Play()
-    frame:Show()
-    if FX and FX.Appear then FX.Appear(frame) end
-    if Pill.timer then Pill.timer:Cancel() end
-    Pill.timer = C_Timer.NewTimer(PILL_SECONDS, dismissPill)
 end
 
 function View.ShowPill(session)
     Pill.session = session
     Pill.frame = Pill.frame or buildPill()
     Debrief.Refill("run", session)
-    if InCombatLockdown() then
-        Pill.frame:Hide()
-        Pill.frame:RegisterEvent("PLAYER_REGEN_ENABLED")
-        return
-    end
-    View.RevealPill()
+    MinimapPill.Show(Pill.frame)
 end
 
 function View.OnMeter(reason, session)

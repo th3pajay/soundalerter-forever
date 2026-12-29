@@ -76,6 +76,7 @@ local function fillHead(head, session, runRow, bosses)
     head.deaths = session.deaths
     head.dps = Meter.Average(session)
     head.finish = session.lastAt
+    head.xp = session.gold and session.gold.xp or 0
 end
 
 local function priorOf(session, store, name)

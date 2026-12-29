@@ -821,15 +821,6 @@ function Model.Clock(seconds)
     return string.format("%d:%02d", minutes, seconds % 60)
 end
 
-function Model.Ago(seconds)
-    seconds = math.max(0, seconds or 0)
-    if seconds < 60 then return "just now" end
-    if seconds < 3600 then return math.floor(seconds / 60) .. " min ago" end
-    if seconds < 86400 then return math.floor(seconds / 3600) .. " h ago" end
-    local days = math.floor(seconds / 86400)
-    return days == 1 and "yesterday" or (days .. " days ago")
-end
-
 function Model.FightDps(fight)
     if not fight or fight.seconds <= 0 then return 0 end
     return fight.damage / fight.seconds
@@ -1187,18 +1178,21 @@ SA_MeterModel = Model
 do
 local Gold = {}
 
-Gold.ITEMS, Gold.REWARDS, Gold.ZONES, Gold.DAYS, Gold.WEEK = 30, 20, 12, 28, 7
+Gold.ITEMS, Gold.REWARDS, Gold.ZONES, Gold.DAYS, Gold.WEEK = 30, 20, 20, 28, 7
+Gold.RATE_MIN, Gold.XP_MIN = 600, 120
 Gold.SOURCES = { "coins", "quest", "other", "grey", "white", "green" }
 Gold.CASH = { coins = true, quest = true, other = true }
 Gold.LABELS = { coins = "Loot coins", quest = "Quest rewards", other = "Other income", grey = "Grey items", white = "White items", green = "Green and better" }
 
 function Gold.New()
-    return { coins = 0, quest = 0, other = 0, grey = 0, white = 0, green = 0, spent = 0, sold = 0, seconds = 0, items = {}, rewards = {}, zones = {} }
+    return { coins = 0, quest = 0, other = 0, grey = 0, white = 0, green = 0, best = 0, spent = 0, sold = 0, seconds = 0, xp = 0, xpQuest = 0, items = {}, rewards = {}, zones = {} }
 end
 
 function Gold.Complete(book)
     for i = 1, #Gold.SOURCES do book[Gold.SOURCES[i]] = book[Gold.SOURCES[i]] or 0 end
     book.spent, book.seconds, book.sold = book.spent or 0, book.seconds or 0, book.sold or 0
+    book.xp, book.xpQuest = book.xp or 0, book.xpQuest or 0
+    book.best = book.best or book.grey + book.white + book.green
     if type(book.items) ~= "table" then book.items = {} end
     if type(book.rewards) ~= "table" then book.rewards = {} end
     if type(book.zones) ~= "table" then book.zones = {} end
@@ -1211,34 +1205,39 @@ function Gold.Bucket(quality)
     return "green"
 end
 
-local function zoneOf(book, zone)
-    if type(zone) ~= "string" or zone == "" then return nil end
-    local entry = book.zones[zone]
-    if not entry then
-        entry = { coins = 0, quest = 0, other = 0, items = 0 }
-        book.zones[zone] = entry
-    end
-    return entry
-end
-
 local function total(entry) return entry.coins + entry.quest + entry.other + entry.items end
 
-local function cap(map, limit, value)
+local function cap(map, limit, value, keep)
     local size = 0
     for _ in pairs(map) do size = size + 1 end
     while size > limit do
         local low, lowValue
         for name, entry in pairs(map) do
             local v = value(entry)
-            if lowValue == nil or v < lowValue or (v == lowValue and name > low) then low, lowValue = name, v end
+            if name ~= keep and (lowValue == nil or v < lowValue or (v == lowValue and name > low)) then low, lowValue = name, v end
         end
         map[low] = nil
         size = size - 1
     end
 end
 
-local function itemValue(entry) return entry.value end
+local function itemBest(entry) return entry.best or entry.value end
 local function rewardValue(entry) return entry end
+
+local function newZone() return { coins = 0, quest = 0, other = 0, items = 0, farm = 0, seconds = 0 } end
+
+local function zoneOf(book, zone)
+    if type(zone) ~= "string" or zone == "" then return nil end
+    local entry = book.zones[zone]
+    if not entry then
+        entry = newZone()
+        book.zones[zone] = entry
+        cap(book.zones, Gold.ZONES, total, zone)
+    end
+    return entry
+end
+
+local function farm(entry, copper) entry.farm = (entry.farm or 0) + copper end
 
 function Gold.Add(book, source, copper, zone)
     if not Gold.CASH[source] or type(copper) ~= "number" or copper <= 0 then return false end
@@ -1246,7 +1245,7 @@ function Gold.Add(book, source, copper, zone)
     local entry = zoneOf(book, zone)
     if entry then
         entry[source] = entry[source] + copper
-        cap(book.zones, Gold.ZONES, total)
+        if source == "coins" then farm(entry, copper) end
     end
     book.touched = true
     return true
@@ -1261,6 +1260,7 @@ function Gold.Move(book, from, to, copper, zone)
     if entry then
         local moved = math.min(copper, entry[from])
         entry[from], entry[to] = entry[from] - moved, entry[to] + moved
+        if to == "coins" then farm(entry, moved) end
     end
     return true
 end
@@ -1273,28 +1273,33 @@ function Gold.Quest(book, name, copper, zone, moved)
         Gold.Add(book, "quest", copper, zone)
     end
     if type(name) == "string" and name ~= "" then
-        book.rewards[name] = (book.rewards[name] or 0) + copper
-        cap(book.rewards, Gold.REWARDS, rewardValue)
+        local before = book.rewards[name]
+        book.rewards[name] = (before or 0) + copper
+        if not before then cap(book.rewards, Gold.REWARDS, rewardValue) end
     end
     book.touched = true
     return true
 end
 
-function Gold.Item(book, name, quality, count, copper, zone)
-    if type(name) ~= "string" or type(copper) ~= "number" or copper <= 0 then return false end
+function Gold.Item(book, name, quality, count, copper, zone, best)
+    if type(name) ~= "string" or type(copper) ~= "number" or copper < 0 then return false end
+    best = math.max(best or copper, copper)
+    if best <= 0 then return false end
     local bucket = Gold.Bucket(quality)
-    book[bucket] = book[bucket] + copper
+    book[bucket], book.best = book[bucket] + copper, book.best + best
     local entry = book.items[name]
-    if not entry then
-        entry = { value = 0, count = 0, quality = quality }
+    local fresh = not entry
+    if fresh then
+        entry = { value = 0, best = 0, count = 0, quality = quality }
         book.items[name] = entry
     end
+    entry.best = itemBest(entry) + best
     entry.value, entry.count = entry.value + copper, entry.count + (count or 1)
-    cap(book.items, Gold.ITEMS, itemValue)
+    if fresh then cap(book.items, Gold.ITEMS, itemBest) end
     local zoneEntry = zoneOf(book, zone)
     if zoneEntry then
         zoneEntry.items = zoneEntry.items + copper
-        cap(book.zones, Gold.ZONES, total)
+        farm(zoneEntry, best)
     end
     book.touched = true
     return true
@@ -1313,10 +1318,36 @@ function Gold.Sell(book, copper)
     return true
 end
 
-function Gold.Time(book, seconds)
+function Gold.Time(book, seconds, zone)
     if type(seconds) ~= "number" or seconds <= 0 then return false end
     book.seconds = book.seconds + seconds
+    local entry = zoneOf(book, zone)
+    if entry then entry.seconds = (entry.seconds or 0) + seconds end
     return true
+end
+
+function Gold.XP(book, amount)
+    if type(amount) ~= "number" or amount <= 0 then return false end
+    book.xp = book.xp + amount
+    return true
+end
+
+function Gold.QuestXP(book, amount)
+    if type(amount) ~= "number" or amount <= 0 then return false end
+    book.xpQuest = book.xpQuest + amount
+    return true
+end
+
+function Gold.XPRate(book, waiting)
+    local seconds = book.seconds + (waiting or 0)
+    if book.xp <= 0 or seconds < Gold.XP_MIN then return nil end
+    return book.xp / seconds * 3600
+end
+
+function Gold.ZoneRate(entry)
+    local seconds = entry.seconds or 0
+    if seconds < Gold.RATE_MIN then return nil end
+    return (entry.farm or 0) / seconds * 3600
 end
 
 function Gold.Totals(book)
@@ -1340,7 +1371,8 @@ local LISTS = { "items", "rewards", "zones" }
 
 function Gold.Clear(book)
     for i = 1, #Gold.SOURCES do book[Gold.SOURCES[i]] = 0 end
-    book.spent, book.seconds, book.sold, book.touched = 0, 0, 0, nil
+    book.best, book.spent, book.seconds, book.sold, book.touched = 0, 0, 0, 0, nil
+    book.xp, book.xpQuest = 0, 0
     for i = 1, #LISTS do
         local map = book[LISTS[i]]
         for name in pairs(map) do map[name] = nil end
@@ -1353,23 +1385,26 @@ function Gold.Merge(into, from)
         local key = Gold.SOURCES[i]
         into[key] = into[key] + (from[key] or 0)
     end
+    into.xp, into.xpQuest = into.xp + (from.xp or 0), into.xpQuest + (from.xpQuest or 0)
+    into.best = into.best + (from.best or (from.grey or 0) + (from.white or 0) + (from.green or 0))
     into.spent, into.seconds, into.sold = into.spent + (from.spent or 0), into.seconds + (from.seconds or 0), into.sold + (from.sold or 0)
     for name, entry in pairs(from.items or {}) do
         local mine = into.items[name]
         if not mine then
-            mine = { value = 0, count = 0, quality = entry.quality }
+            mine = { value = 0, best = 0, count = 0, quality = entry.quality }
             into.items[name] = mine
         end
-        mine.value, mine.count = mine.value + entry.value, mine.count + entry.count
+        mine.value, mine.best, mine.count = mine.value + entry.value, mine.best + itemBest(entry), mine.count + entry.count
     end
     for name, copper in pairs(from.rewards or {}) do into.rewards[name] = (into.rewards[name] or 0) + copper end
     for name, entry in pairs(from.zones or {}) do
         local mine = into.zones[name]
         if not mine then
-            mine = { coins = 0, quest = 0, other = 0, items = 0 }
+            mine = newZone()
             into.zones[name] = mine
         end
         mine.coins, mine.quest, mine.other, mine.items = mine.coins + entry.coins, mine.quest + entry.quest, mine.other + entry.other, mine.items + entry.items
+        mine.farm, mine.seconds = mine.farm + (entry.farm or 0), mine.seconds + (entry.seconds or 0)
     end
     if from.touched then into.touched = true end
     return into
@@ -1401,6 +1436,29 @@ local function byValue(a, b)
     return a[1] < b[1]
 end
 
+local RANK = {
+    items = function(row, entry)
+        row[2], row[3], row[4] = entry.value, entry.quality, entry.count
+        return entry.value > 0
+    end,
+    best = function(row, entry)
+        row[2], row[3], row[4], row[5] = itemBest(entry), entry.quality, entry.count, entry.value
+        return true
+    end,
+    rewards = function(row, entry)
+        row[2] = entry
+        return true
+    end,
+    zones = function(row, entry)
+        row[2], row[3] = total(entry), entry
+        return row[2] > 0
+    end,
+    rates = function(row, entry)
+        row[2], row[3] = Gold.ZoneRate(entry) or -1, entry
+        return (entry.farm or 0) > 0
+    end,
+}
+
 function Gold.Ranked(map, kind, limit, out)
     for i = #out, 1, -1 do out[i] = nil end
     local pool = rankPool[kind]
@@ -1408,22 +1466,18 @@ function Gold.Ranked(map, kind, limit, out)
         pool = {}
         rankPool[kind] = pool
     end
-    local n = 0
+    local n, read = 1, RANK[kind]
     for name, entry in pairs(map) do
-        n = n + 1
         local row = pool[n]
         if not row then
             row = {}
             pool[n] = row
         end
-        if kind == "items" then
-            row[1], row[2], row[3], row[4] = name, entry.value, entry.quality, entry.count
-        elseif kind == "zones" then
-            row[1], row[2], row[3], row[4] = name, total(entry), entry, nil
-        else
-            row[1], row[2], row[3], row[4] = name, entry, nil, nil
+        row[1] = name
+        if read(row, entry) then
+            out[n] = row
+            n = n + 1
         end
-        out[n] = row
     end
     table.sort(out, byValue)
     for i = #out, limit + 1, -1 do out[i] = nil end

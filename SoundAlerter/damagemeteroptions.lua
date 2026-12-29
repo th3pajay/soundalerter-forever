@@ -35,6 +35,10 @@ local function meter()
     return SoundAlerter.DamageMeter
 end
 
+local function noAuctions(settings)
+    return settings.auctionPrices and not SoundAlerter.DamageMeter.HasAuctions()
+end
+
 local DEBRIEF_NOTE = "When you leave a dungeon alive after killing at least one boss, a pill under the minimap opens a debrief of the run: clear time against your best, every pull and boss, your party and your own numbers. Dying and releasing does not count as leaving, and coming back within 15 minutes carries on the same run. It needs the Damage Meter switched on. Type /sa debrief to open the latest one, or /sa debrief run or bg."
 
 local SECTIONS = {
@@ -92,6 +96,11 @@ function SoundAlerter:BuildDamageMeterOptions()
         rows = debriefRows({
             Page.Toggle("combatOnly", "Only in combat", "Show the strip in combat and for 10 seconds after. Off keeps it on screen; when idle it shrinks to your DPS until you hover it.", false, "General"),
             Page.Toggle("showTag", "Show where", "A small tag: World, World PvP or the dungeon's name.", false, "General"),
+            Page.Toggle("auctionPrices", "Auction prices", "On the GOLD tab, rank loot by the better of vendor and auction price and use it for gold per hour by zone. Net and Gold per hour stay the same.", false, "General"),
+            Page.Visible(noAuctions, Page.Block("Auction prices", function() return "Needs the Auctionator addon and one auction house scan. Without it loot counts at vendor price." end, false, "General")),
+            Page.Toggle("runChat", "Dungeon entries in chat", "When you enter a fresh dungeon, a chat line says how many entries you have left this hour. Only you see it.", false, "General"),
+            Page.Range("runLimit", "Entries per hour", "How many times the game lets you enter a dungeon in an hour. Blizzard set it to 5 on 20 November 2026.", 1, 20, 1, true, "General", ""),
+            Page.Toggle("runShared", "All dungeons share the limit", "Blizzard wrote \"each dungeon\", so each one is counted on its own. Turn this on if the game stops you earlier than the counter says.", true, "General"),
             Page.Range("scale", "Strip scale", "Size of the strip.", 0.6, 2, 0.05, false, "Look", "x"),
             Page.Range("windowScale", "Window scale", "Size of the window that opens when you click the strip.", 0.6, 1.6, 0.05, false, "Look", "x"),
             Page.Range("refresh", "Refresh", "How often the numbers update in combat. Slower costs less.", 0.25, 2, 0.25, true, "General", " s"),

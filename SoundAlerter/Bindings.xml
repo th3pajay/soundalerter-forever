@@ -31,6 +31,7 @@
 	<Binding name="SOUNDALERTER_HITTARGET" category="SoundAlerter">SA_Actions.Run("hittarget")</Binding>
 	<Binding name="SOUNDALERTER_HUNT" category="SoundAlerter">SA_Actions.Run("hunt")</Binding>
 	<Binding name="SOUNDALERTER_TEST" category="SoundAlerter">SA_Actions.Run("test")</Binding>
+	<Binding name="CLICK SA_SuppliesNext:LeftButton" category="SoundAlerter"/>
 	<Binding name="SOUNDALERTER_LOCKBARS" header="SOUNDALERTER_LAYOUT_AND_PROFILES" category="SoundAlerter">SA_Actions.Run("lockbars")</Binding>
 	<Binding name="SOUNDALERTER_PROFILE" category="SoundAlerter">SA_Actions.Run("profile")</Binding>
 </Bindings>

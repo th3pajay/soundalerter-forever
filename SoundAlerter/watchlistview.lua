@@ -22,14 +22,7 @@ local NOTE = {
 }
 local sortMode = { [false] = "seen", [true] = "seen" }
 
-function View.Ago(seconds)
-    if seconds < 60 then return "just now" end
-    local minutes = math.floor(seconds / 60 + 0.5)
-    if minutes < 60 then return minutes .. " min ago" end
-    local hours = math.floor(minutes / 60 + 0.5)
-    if hours < 24 then return hours .. " h ago" end
-    return math.floor(hours / 24 + 0.5) .. " d ago"
-end
+local Safe, ClassRGB, Ago = SA_EnemyRow.Safe, SA_EnemyRow.ClassRGB, SA_EnemyRow.Ago
 
 local function Known(class)
     return type(class) == "string" and class ~= "" and class ~= "UNKNOWN" and class or nil
@@ -149,16 +142,6 @@ function View.Preview(text, value, isGuild, known)
     return "Adds " .. main .. " with second name " .. second .. "."
 end
 
-local function Safe(text)
-    return (tostring(text or ""):gsub("|", "||"))
-end
-
-local function ClassRGB(class)
-    local color = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
-    if color then return color.r, color.g, color.b end
-    return nil
-end
-
 local function StatsOn(settings)
     local stats = settings and settings.p and settings.p.statistics
     return stats and stats.enabled and true or false
@@ -201,7 +184,7 @@ local function ShowTooltip(row)
         any = true
     end
     if state.statsOn and item.at > 0 then
-        GameTooltip:AddLine("Last seen " .. View.Ago(math.max(0, time() - item.at)), 0.9, 0.92, 0.94)
+        GameTooltip:AddLine("Last seen " .. Ago(time() - item.at), 0.9, 0.92, 0.94)
         any = true
     end
     if item.who then
@@ -333,7 +316,7 @@ local function FillRow(row, item, statsOn, flashKey, now)
     row.second:SetText(table.concat(parts, " · ", 1, n))
     if statsOn then
         local age = now - item.at
-        row.meta:SetText(item.at > 0 and View.Ago(math.max(0, age)) or "not seen yet")
+        row.meta:SetText(item.at > 0 and Ago(age) or "not seen yet")
         K.Tint(row.meta, item.at > 0 and age < 3600 and K.COLOR.text or K.COLOR.muted)
         row.meta:Show()
     else

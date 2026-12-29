@@ -50,7 +50,6 @@ local STACK_TEXT_SCALE = 0.2
 local STACK_TEXT_MIN = 7
 local LAND_WINDOW = 0.5
 local RETARGET_GRACE = 0.15
-local METER_DELAY = 1
 local entryByIndex = {}
 local landDeadline = {}
 local viewNames = {}
@@ -1624,10 +1623,6 @@ function SpellTracker:EndLethal(index, now)
     self.fightHas = true
 end
 
-local function ReadMeterLater()
-    SpellTracker:ReadMeter()
-end
-
 function SpellTracker:CloseFight()
     local now = GetTime()
     for index in pairs(lethalStart) do
@@ -1635,10 +1630,8 @@ function SpellTracker:CloseFight()
         if self.state:IsActive(index) then lethalStart[index] = now end
     end
     descStamp = descStamp + 1
-    if self.meterPending then return end
     if self.fightHas then
-        self.meterPending = true
-        C_Timer.After(METER_DELAY, ReadMeterLater)
+        SA_FightTotals.AfterFight(self, self.ReadMeter)
     else
         for name in pairs(fightMixed) do fightMixed[name] = nil end
     end
@@ -1649,21 +1642,22 @@ local function MeterName(spellID)
     return ok and Game.Readable(name) or nil
 end
 
-function SpellTracker:ReadMeter()
-    self.meterPending = nil
-    if C_DamageMeter and C_DamageMeter.GetCombatSessionSourceFromType and Enum and Enum.DamageMeterSessionType and Enum.DamageMeterType then
-        local ok, source = pcall(C_DamageMeter.GetCombatSessionSourceFromType, Enum.DamageMeterSessionType.Current, Enum.DamageMeterType.DamageDone, UnitGUID("player"))
-        if ok and type(source) == "table" then
-            local totals = Lethal.MeterByName(source.combatSpells, MeterName, meterTotals)
-            local rates = self:LethalRates()
-            for name, parts in pairs(fightSeconds) do
-                local damage = totals[name]
-                if damage and not fightMixed[name] and next(parts) then
-                    local info = DescInfo(name)
-                    for slot in pairs(priors) do priors[slot] = nil end
-                    for slot in pairs(parts) do priors[slot] = Lethal.DescFor(info, slot % Lethal.PLAYER_SLOT) end
-                    Lethal.Spread(rates, name, damage * info.share, parts, priors)
-                end
+local function AddTotals(source)
+    Lethal.MeterByName(source.combatSpells, MeterName, meterTotals)
+end
+
+function SpellTracker:ReadMeter(fights)
+    for name in pairs(meterTotals) do meterTotals[name] = nil end
+    SA_FightTotals.EachFight("DamageDone", fights, AddTotals)
+    if next(meterTotals) then
+        local rates = self:LethalRates()
+        for name, parts in pairs(fightSeconds) do
+            local damage = meterTotals[name]
+            if damage and not fightMixed[name] and next(parts) then
+                local info = DescInfo(name)
+                for slot in pairs(priors) do priors[slot] = nil end
+                for slot in pairs(parts) do priors[slot] = Lethal.DescFor(info, slot % Lethal.PLAYER_SLOT) end
+                Lethal.Spread(rates, name, damage * info.share, parts, priors)
             end
         end
     end
@@ -1673,7 +1667,6 @@ function SpellTracker:ReadMeter()
     for name in pairs(fightMixed) do fightMixed[name] = nil end
     self.fightHas = nil
 end
-
 
 function SpellTracker:Reload()
     if not self.db then return end

@@ -6,6 +6,8 @@ end
 local Toast = {}
 SA_Toast = Toast
 
+local AfterCombat = SA_AfterCombat
+
 local FADE_IN_DURATION = 0.2
 local FADE_OUT_DURATION = 0.5
 local SLIDE_DURATION = 0.2
@@ -115,7 +117,7 @@ local function ToastOnUpdate(toast)
     local now = GetTime()
     local locked = IsLocked(toast)
 
-    if toast.isSliding then
+    if toast.isSliding and not locked then
         local t = (now - toast.slideStartTime) / SLIDE_DURATION
         if t >= 1 then
             toast.currentY = toast.slideToY
@@ -124,9 +126,7 @@ local function ToastOnUpdate(toast)
             local eased = 1 - (1 - t) * (1 - t)
             toast.currentY = toast.slideFromY + (toast.slideToY - toast.slideFromY) * eased
         end
-        if not locked then
-            toast:SetPoint("TOP", UIParent, "TOP", toast.slideBaseX, toast.currentY)
-        end
+        toast:SetPoint("TOP", UIParent, "TOP", toast.slideBaseX, toast.currentY)
     end
 
     if toast.pauseState.active then
@@ -194,13 +194,21 @@ function Toast.New(config)
         securePool = {},
         insecurePool = {},
         active = {},
-        swapBuffer = {},
-        swapMetrics = {count = 0, totalTime = 0, maxTime = 0, histogram = {}},
-        deferredHides = {},
-        deferredButtons = {},
-        secureCreationPending = false,
-        initialized = false,
+        swapMetrics = {count = 0, frames = 0, totalTime = 0, maxTime = 0, histogram = {}},
+        deferred = {},
     }, Engine)
+end
+
+local function Segment(bar, index)
+    local segment = bar.segments[index]
+    if segment or index > MAX_SEGMENTS then return segment end
+    segment = bar:CreateTexture(nil, "OVERLAY")
+    segment:SetTexture("Interface\\Buttons\\WHITE8X8")
+    segment:SetHeight(bar:GetHeight())
+    segment:SetVertexColor(0.8, 0.2, 0.2, 1)
+    segment:Hide()
+    bar.segments[index] = segment
+    return segment
 end
 
 function Engine:BuildFrame(index, isSecure)
@@ -249,15 +257,6 @@ function Engine:BuildFrame(index, isSecure)
     toast.countdownBar:SetPoint("BOTTOMRIGHT", toast, "BOTTOMRIGHT", -4, 4)
     toast.countdownBar:SetFrameLevel(toast:GetFrameLevel() + 2)
     toast.countdownBar.segments = {}
-
-    for i = 1, MAX_SEGMENTS do
-        local segment = toast.countdownBar:CreateTexture(nil, "OVERLAY")
-        segment:SetTexture("Interface\\Buttons\\WHITE8X8")
-        segment:SetHeight(3)
-        segment:SetVertexColor(0.8, 0.2, 0.2, 1)
-        segment:Hide()
-        toast.countdownBar.segments[i] = segment
-    end
 
     toast.engine = self
     toast.startTime = 0
@@ -341,20 +340,24 @@ local function ResizePool(pool, width, height, styleFrame)
     end
 end
 
+function Engine:Later()
+    return InCombatLockdown() and AfterCombat.Hold(self, self.Settle, self)
+end
+
 function Engine:Resize(width, height, style)
     local config = self.config
     if config.width == width and config.height == height and config.style == style then
         self.pendingSize = nil
         return true
     end
-    if InCombatLockdown() then
+    if self.securePool[1] and self:Later() then
         local pending = self.pendingSize or {}
         pending[1], pending[2], pending[3] = width, height, style
         self.pendingSize = pending
         return false
     end
     self.pendingSize = nil
-    if self.initialized then self:ReleaseAll() end
+    self:ReleaseAll()
     config.width, config.height, config.style = width, height, style
     ResizePool(self.insecurePool, width, height, config.styleFrame)
     ResizePool(self.securePool, width, height, config.styleFrame)
@@ -369,120 +372,83 @@ function Engine:BuildFrameChecked(index, isSecure)
     return frame
 end
 
-function Engine:CreateSecurePool()
-    for i = 1, self.config.maxToasts do
-        self.securePool[i] = self:BuildFrameChecked(i, true)
+function Engine:Free(isSecure)
+    local pool = isSecure and self.securePool or self.insecurePool
+    local built = #pool
+    for i = 1, built do
+        if not pool[i].inUse then return pool[i] end
     end
-    self.secureCreationPending = false
-    return true
+    if built >= self.config.maxToasts then return nil end
+    pool[built + 1] = self:BuildFrameChecked(built + 1, isSecure)
+    return pool[built + 1]
 end
 
-function Engine:Initialize()
-    if self.initialized then
-        return
+function Engine:Acquire()
+    local locked = InCombatLockdown() and true or false
+    local toast = self:Free(not locked)
+    if toast then
+        toast.inUse = true
+        if locked then self:Later() end
+        return toast
     end
-
-    local config = self.config
-    for i = 1, config.maxToasts do
-        self.insecurePool[i] = self:BuildFrameChecked(i, false)
-    end
-
-    if InCombatLockdown() then
-        self.secureCreationPending = true
-    else
-        self:CreateSecurePool()
-    end
-
-    self.poolState = {
-        securePool = self.securePool,
-        insecurePool = self.insecurePool,
-        activeList = self.active,
-        poolSize = config.maxToasts,
-        swapInProgress = false,
-        swapBuffer = self.swapBuffer,
-        metrics = self.swapMetrics,
-        onLayoutChanged = function() self:UpdateLayout() end,
-    }
-    self.releaseFn = function(toast) self:Release(toast) end
-    self.copyFn = function(old, new) return self:CopyToast(old, new) end
-
-    self.initialized = true
-end
-
-function Engine:Acquire(inCombat)
-    local state = self.poolState
-    state.inCombat = inCombat or InCombatLockdown()
-
-    local pool = state.inCombat and state.insecurePool or state.securePool
-    for i = 1, state.poolSize do
-        local toast = pool[i]
-        if toast and not toast.inUse then
-            toast.inUse = true
-            return toast
-        end
-    end
-
-    local locked = InCombatLockdown()
-    for i = 1, #state.activeList do
-        local oldest = state.activeList[i]
-        if oldest and not (locked and oldest.isSecure) then
-            self.releaseFn(oldest)
+    local active = self.active
+    for i = 1, #active do
+        local oldest = active[i]
+        if oldest.isSecure ~= locked then
+            self:Clear(oldest)
             oldest.inUse = true
-            if self.config.onExhausted then
-                self.config.onExhausted(oldest)
-            end
+            if self.config.onExhausted then self.config.onExhausted(oldest) end
             return oldest
         end
     end
-
     return nil
 end
 
 function Engine:HideToast(toast)
-    if IsLocked(toast) then
-        toast:SetAlpha(0)
-        self.deferredHides[toast] = true
-    else
+    toast:SetAlpha(0)
+    if not IsLocked(toast) then
         toast:Hide()
+        return
     end
+    if toast.secureButton then toast.secureButton:SetAlpha(0) end
+    self.deferred[toast] = true
+    self:Later()
 end
 
-function Engine:FlushDeferred()
-    local manageMouse = self.config.manageMouse
-    for toast in pairs(self.deferredHides) do
-        self.deferredHides[toast] = nil
+function Engine:Disarm(toast)
+    local config, button = self.config, toast.secureButton
+    toast:SetScale(1.0)
+    if config.manageMouse then toast:EnableMouse(false) end
+    if not button then return end
+    button:Hide()
+    button:SetAlpha(1)
+    if config.manageMouse then button:EnableMouse(false) end
+    for _, attribute in ipairs(config.secureAttributes) do button:SetAttribute(attribute, nil) end
+end
+
+function Engine:Settle()
+    for toast in pairs(self.deferred) do
+        self.deferred[toast] = nil
         if not toast.inUse then
             toast:Hide()
-            if manageMouse then
-                toast:EnableMouse(false)
-            end
+            self:Disarm(toast)
+        elseif toast.secureButton then
+            toast.secureButton:SetAlpha(1)
         end
-    end
-    for button in pairs(self.deferredButtons) do
-        self.deferredButtons[button] = nil
-        button:Hide()
-        button:SetAlpha(1)
     end
     local pending = self.pendingSize
     if pending then self:Resize(pending[1], pending[2], pending[3]) end
+    if #self.active == 0 then return end
+    self:Swap()
+    self:UpdateLayout()
 end
 
-function Engine:Release(toast)
-    if not toast then
-        return
-    end
-
+function Engine:Clear(toast)
     local config = self.config
 
     toast:SetScript("OnUpdate", nil)
     self:HideToast(toast)
-    toast:SetAlpha(0)
-    if not IsLocked(toast) then
-        toast:SetScale(1.0)
-        if config.manageMouse then
-            toast:EnableMouse(false)
-        end
-    end
+    if not IsLocked(toast) then self:Disarm(toast) end
 
     toast.inUse = false
     toast.creationTime = 0
@@ -493,7 +459,13 @@ function Engine:Release(toast)
     toast.dismissTime = nil
     toast.segmentsHidden = false
     toast.displayApplied = false
+
+    local segments = toast.countdownBar.segments
+    local data = toast.cachedSegmentData
     toast.cachedSegmentData = nil
+    for i = 1, data and math.min(data.duration, #segments) or 0 do
+        segments[i]:Hide()
+    end
 
     toast.pauseState.active = false
     toast.pauseState.startTime = 0
@@ -506,27 +478,6 @@ function Engine:Release(toast)
     toast.slideToY = nil
     toast.slideStartTime = nil
     toast.slideBaseX = nil
-
-    local secureButton = toast.secureButton
-    if secureButton then
-        if InCombatLockdown() then
-            secureButton:SetAlpha(0)
-            self.deferredButtons[secureButton] = true
-        else
-            secureButton:Hide()
-            if config.manageMouse then
-                secureButton:EnableMouse(false)
-            end
-            for _, attribute in ipairs(config.secureAttributes) do
-                secureButton:SetAttribute(attribute, nil)
-            end
-        end
-    end
-
-    for i = 1, #toast.countdownBar.segments do
-        toast.countdownBar.segments[i]:Hide()
-        toast.countdownBar.segments[i]:SetAlpha(1)
-    end
 
     toast.titleText:SetText("")
     toast.detailText:SetText("")
@@ -549,23 +500,28 @@ function Engine:Release(toast)
             break
         end
     end
+end
 
+function Engine:Release(toast)
+    if not toast then return end
+    self:Clear(toast)
     self:UpdateLayout()
 end
 
 function Engine:ReleaseAll()
     local active = self.active
     for i = #active, 1, -1 do
-        self:Release(active[i])
+        self:Clear(active[i])
     end
 end
 
 function Engine:UpdateLayout()
+    local active = self.active
+    if #active == 0 then return end
     local config = self.config
     local baseX, baseY = config.position()
-    local active = self.active
-
-    table.sort(active, ByCreationTime)
+    self:Later()
+    if #active > 1 then table.sort(active, ByCreationTime) end
 
     if config.slide then
         local step = config.height + config.spacing
@@ -616,7 +572,7 @@ function Engine:Start(toast, displayDuration, segmentColor)
 
     local duration = math.ceil(displayDuration)
     local segmentWidth = config.segmentWidth(toast, duration)
-    local segments = toast.countdownBar.segments
+    local bar = toast.countdownBar
 
     toast.cachedSegmentData = {
         duration = duration,
@@ -624,11 +580,11 @@ function Engine:Start(toast, displayDuration, segmentColor)
         lastHiddenSegment = 0
     }
 
-    for i = 1, duration do
-        local segment = segments[i]
+    for i = 1, math.min(duration, MAX_SEGMENTS) do
+        local segment = Segment(bar, i)
         if segment then
             segment:ClearAllPoints()
-            segment:SetPoint("LEFT", toast.countdownBar, "LEFT", (i - 1) * segmentWidth, 0)
+            segment:SetPoint("LEFT", bar, "LEFT", (i - 1) * segmentWidth, 0)
             segment:SetWidth(segmentWidth - 2)
             if segmentColor then
                 segment:SetVertexColor(segmentColor[1], segmentColor[2], segmentColor[3], segmentColor[4])
@@ -636,10 +592,6 @@ function Engine:Start(toast, displayDuration, segmentColor)
             segment:SetAlpha(1)
             segment:Show()
         end
-    end
-
-    for i = duration + 1, #segments do
-        segments[i]:Hide()
     end
 
     toast.pauseState.active = false
@@ -690,6 +642,7 @@ function Engine:CopyToast(oldFrame, newFrame)
         newFrame:SetPoint("TOP", UIParent, "TOP", baseX, newFrame.currentY)
     end
 
+    newFrame:SetAlpha(oldFrame:GetAlpha())
     newFrame.pauseState.active = oldFrame.pauseState.active
     newFrame.pauseState.startTime = oldFrame.pauseState.active and GetTime() or 0
     newFrame.pauseState.totalTime = oldFrame.pauseState.totalTime
@@ -699,20 +652,17 @@ function Engine:CopyToast(oldFrame, newFrame)
 
     local data = oldFrame.cachedSegmentData
     if data then
-        newFrame.cachedSegmentData = {
-            duration = data.duration,
-            segmentWidth = data.segmentWidth,
-            lastHiddenSegment = data.lastHiddenSegment
-        }
+        newFrame.cachedSegmentData = data
 
-        for i = 1, data.duration do
+        for i = 1, math.min(data.duration, MAX_SEGMENTS) do
             local oldSegment = oldFrame.countdownBar.segments[i]
-            local newSegment = newFrame.countdownBar.segments[i]
-            if oldSegment and newSegment then
+            local newSegment = oldSegment and Segment(newFrame.countdownBar, i)
+            if newSegment then
                 newSegment:ClearAllPoints()
                 newSegment:SetPoint("LEFT", newFrame.countdownBar, "LEFT", (i - 1) * data.segmentWidth, 0)
                 newSegment:SetWidth(data.segmentWidth - 2)
                 newSegment:SetVertexColor(oldSegment:GetVertexColor())
+                newSegment:SetAlpha(oldSegment:GetAlpha())
                 if oldSegment:IsShown() then
                     newSegment:Show()
                 else
@@ -729,104 +679,59 @@ function Engine:CopyToast(oldFrame, newFrame)
         config.copyContent(oldFrame, newFrame)
     end
 
+    if config.manageMouse then
+        newFrame:EnableMouse(true)
+        if newFrame.secureButton then newFrame.secureButton:EnableMouse(true) end
+    end
+
     newFrame.inUse = true
     newFrame:SetScript("OnUpdate", oldFrame:GetScript("OnUpdate"))
 
     return true
 end
 
-local function SwapInsecureToSecurePool(state, releaseFn, copyFn, label, budgetMs)
-    if InCombatLockdown() or state.swapInProgress then
-        return 0, 0
-    end
-
-    state.swapInProgress = true
+function Engine:Swap()
+    local active, metrics, config = self.active, self.swapMetrics, self.config
     local startTime = debugprofilestop()
-
-    local insecureToasts = state.swapBuffer
-    wipe(insecureToasts)
-    for i = #state.activeList, 1, -1 do
-        if state.activeList[i] and not state.activeList[i].isSecure then
-            table.insert(insecureToasts, {index = i, frame = state.activeList[i]})
-        end
-    end
-
-    if #insecureToasts == 0 then
-        state.swapInProgress = false
-        return 0, 0
-    end
-
-    local availableSecure = 0
-    for i = 1, state.poolSize do
-        if state.securePool[i] and not state.securePool[i].inUse then
-            availableSecure = availableSecure + 1
-        end
-    end
-
-    if availableSecure < #insecureToasts then
-        local needed = #insecureToasts - availableSecure
-        for i = 1, #state.activeList do
-            if needed <= 0 then break end
-            local toast = state.activeList[i]
-            if toast and toast.isSecure then
-                releaseFn(toast)
-                availableSecure = availableSecure + 1
-                needed = needed - 1
+    local swapped, index = 0, 1
+    while index <= #active do
+        local old = active[index]
+        if old.isSecure then
+            index = index + 1
+        else
+            local new = self:Free(true)
+            if new then
+                self:CopyToast(old, new)
+                active[index] = new
+                new:Show()
+                self:Clear(old)
+                swapped, index = swapped + 1, index + 1
+            else
+                local oldest
+                for i = 1, #active do
+                    if active[i].isSecure then
+                        oldest = active[i]
+                        break
+                    end
+                end
+                if not oldest then break end
+                self:Clear(oldest)
+                index = 1
             end
         end
     end
-
-    local swappedCount = 0
-    for _, data in ipairs(insecureToasts) do
-        local oldFrame = data.frame
-        local newFrame = nil
-
-        for i = 1, state.poolSize do
-            if state.securePool[i] and not state.securePool[i].inUse then
-                newFrame = state.securePool[i]
-                newFrame.inUse = true
-                break
-            end
-        end
-
-        if not newFrame then
-            SoundAlerter:Debug("BarSwap", "%s: no secure frames available, swap aborted after %d frames", label, swappedCount)
-            break
-        end
-
-        if copyFn(oldFrame, newFrame) then
-            state.activeList[data.index] = newFrame
-            newFrame:Show()
-            releaseFn(oldFrame)
-            swappedCount = swappedCount + 1
-        end
-    end
-
-    if swappedCount > 0 and state.onLayoutChanged then
-        state.onLayoutChanged()
-    end
+    if swapped == 0 then return end
 
     local elapsed = debugprofilestop() - startTime
-    state.metrics.count = state.metrics.count + 1
-    state.metrics.totalTime = state.metrics.totalTime + elapsed
-    state.metrics.maxTime = math.max(state.metrics.maxTime, elapsed)
-    if state.metrics.histogram then
-        state.metrics.histogram[swappedCount] = (state.metrics.histogram[swappedCount] or 0) + 1
-    end
-
+    metrics.count = metrics.count + 1
+    metrics.frames = metrics.frames + swapped
+    metrics.totalTime = metrics.totalTime + elapsed
+    metrics.maxTime = math.max(metrics.maxTime, elapsed)
+    metrics.histogram[swapped] = (metrics.histogram[swapped] or 0) + 1
     SoundAlerter:Debug("BarSwap", "%s: %d frames swapped in %.2fms (avg %.2fms, max %.2fms)",
-        label, swappedCount, elapsed, state.metrics.totalTime / state.metrics.count, state.metrics.maxTime)
-
-    if elapsed > budgetMs then
+        config.swapLabel, swapped, elapsed, metrics.totalTime / metrics.count, metrics.maxTime)
+    if elapsed > config.swapBudgetMs then
         SoundAlerter:Print(string.format("[%s SWAP WARNING] Frame swap took %.2fms (exceeds %.1fms budget)",
-            label, elapsed, budgetMs))
+            config.swapLabel, elapsed, config.swapBudgetMs))
     end
-
-    state.swapInProgress = false
-    return swappedCount, elapsed
-end
-
-function Engine:SwapToSecure()
-    local config = self.config
-    return SwapInsecureToSecurePool(self.poolState, self.releaseFn, self.copyFn, config.swapLabel, config.swapBudgetMs)
 end

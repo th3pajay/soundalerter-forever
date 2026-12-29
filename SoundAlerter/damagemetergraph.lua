@@ -1,5 +1,6 @@
 local SoundAlerter = SoundAlerter
 local Model = SA_MeterModel
+local Kit = SoundAlerter.DamageMeterKit
 
 local Graph = {}
 
@@ -48,10 +49,7 @@ local COLOR = {
 Graph.COLOR = COLOR
 
 local function Paint(parent, color, layer)
-    local texture = parent:CreateTexture(nil, layer or "ARTWORK")
-    texture:SetTexture(Graph.FLAT)
-    texture:SetVertexColor(color[1], color[2], color[3], color[4] or 1)
-    return texture
+    return Kit.Paint(parent, color, layer or "ARTWORK")
 end
 
 Graph.STEPS = { 1, 2, 2.5, 5, 10 }
@@ -116,7 +114,7 @@ function Graph.Build(window, body, width)
         button:SetPoint("TOPLEFT", pane, "TOPLEFT", (i - 1) * 68, 0)
         button.back = Paint(button, COLOR.track, "BACKGROUND")
         button.back:SetAllPoints()
-        button.label = window:Text(button, 10, window.COLOR.muted, "CENTER")
+        button.label = Kit.Text(button, 10, Kit.COLOR.muted, "CENTER")
         button.label:SetPoint("CENTER", button, "CENTER", 0, 0)
         button.label:SetText(view[2])
         button.view = view[1]
@@ -130,7 +128,7 @@ function Graph.Build(window, body, width)
         button:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -(3 - i) * 53, 0)
         button.back = Paint(button, COLOR.track, "BACKGROUND")
         button.back:SetAllPoints()
-        button.label = window:Text(button, 10, window.COLOR.muted, "CENTER")
+        button.label = Kit.Text(button, 10, Kit.COLOR.muted, "CENTER")
         button.label:SetPoint("CENTER", button, "CENTER", 0, 0)
         button:SetScript("OnClick", function() Graph.Sub(pane, button.value) end)
         button:Hide()
@@ -149,7 +147,7 @@ function Graph.Build(window, body, width)
         line:SetHeight(1)
         line:SetWidth(plotW)
         pane.grid[i] = line
-        local label = window:Text(pane, 10, window.COLOR.muted, "RIGHT")
+        local label = Kit.Text(pane, 10, Kit.COLOR.muted, "RIGHT")
         pane.gridLabels[i] = label
     end
     pane.marks = CreateFrame("Frame", nil, plot)
@@ -170,21 +168,21 @@ function Graph.Build(window, body, width)
     pane.flags = { used = 0 }
     pane.portraits = {}
     pane.tracks, pane.fills = { used = 0, layer = "BORDER" }, { used = 0, layer = "ARTWORK" }
-    pane.first = window:Text(pane, 10, window.COLOR.muted, "LEFT")
+    pane.first = Kit.Text(pane, 10, Kit.COLOR.muted, "LEFT")
     pane.first:SetPoint("TOPLEFT", plot, "BOTTOMLEFT", 0, -Graph.AXIS_Y)
-    pane.last = window:Text(pane, 10, window.COLOR.muted, "RIGHT")
+    pane.last = Kit.Text(pane, 10, Kit.COLOR.muted, "RIGHT")
     pane.last:SetPoint("TOPRIGHT", plot, "BOTTOMRIGHT", 0, -Graph.AXIS_Y)
-    pane.legend = window:Text(pane.lineLayer, 10, window.COLOR.muted, "LEFT")
+    pane.legend = Kit.Text(pane.lineLayer, 10, Kit.COLOR.muted, "LEFT")
     pane.legend:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, -(Graph.TOP + Graph.PLOT_H + 20))
     pane.legend:SetWidth(width)
     pane.legend:SetWordWrap(false)
     pane.legend:Hide()
-    pane.note = window:Text(pane, 10, window.COLOR.dim, "LEFT")
+    pane.note = Kit.Text(pane, 10, Kit.COLOR.dim, "LEFT")
     pane.noteDrop = 0
     pane.note:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, -(Graph.TOP + Graph.PLOT_H + 20))
     pane.note:SetWidth(width - 250)
     pane.note:SetWordWrap(true)
-    pane.empty = window:Text(pane, 11, window.COLOR.dim, "LEFT")
+    pane.empty = Kit.Text(pane, 11, Kit.COLOR.dim, "LEFT")
     pane.empty:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, -(Graph.TOP + 10))
     pane.rise = pane.marks:CreateAnimationGroup()
     local grow = pane.rise:CreateAnimation("Scale")
@@ -204,19 +202,19 @@ function Graph.Build(window, body, width)
     for i = 1, Graph.COMPARE_ROWS do
         local y = -(Graph.TOP + 8 + (i - 1) * Graph.COMPARE_GAP)
         local row = { y = y }
-        row.label = window:Text(pane, 11, window.COLOR.text, "LEFT")
+        row.label = Kit.Text(pane, 11, Kit.COLOR.text, "LEFT")
         row.label:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, y)
         row.track = Paint(pane, COLOR.track, "BACKGROUND")
         row.track:SetPoint("TOPLEFT", pane, "TOPLEFT", 90, y + 1)
         row.track:SetSize(width - 160, 12)
-        row.fill = Paint(pane, window.COLOR.accent)
+        row.fill = Paint(pane, Kit.COLOR.accent)
         row.fill:SetPoint("TOPLEFT", pane, "TOPLEFT", 90, y - 2)
         row.fill:SetHeight(6)
         row.average = Paint(pane, COLOR.average, "OVERLAY")
         row.average:SetSize(2, 12)
         row.best = Paint(pane, COLOR.boss, "OVERLAY")
         row.best:SetSize(2, 16)
-        row.value = window:Text(pane, 11, window.COLOR.white, "RIGHT")
+        row.value = Kit.Text(pane, 11, Kit.COLOR.white, "RIGHT")
         row.value:SetPoint("TOPRIGHT", pane, "TOPLEFT", width, y)
         pane.compare[i] = row
     end
@@ -233,16 +231,15 @@ end
 
 local ON_TEXT = { 0.1, 0.07, 0.02 }
 
-local function Light(button, on, window)
-    local back = on and window.COLOR.accent or COLOR.track
+local function Light(button, on)
+    local back = on and Kit.COLOR.accent or COLOR.track
     button.back:SetVertexColor(back[1], back[2], back[3], back[4] or 1)
-    local color = on and ON_TEXT or window.COLOR.muted
+    local color = on and ON_TEXT or Kit.COLOR.muted
     button.label:SetTextColor(color[1], color[2], color[3])
 end
 
 function Graph.Buttons(pane)
-    local window = pane.window
-    for _, button in ipairs(pane.views) do Light(button, button.view == pane.view, window) end
+    for _, button in ipairs(pane.views) do Light(button, button.view == pane.view) end
 end
 
 function Graph.SubButtons(pane, list, current)
@@ -253,7 +250,7 @@ function Graph.SubButtons(pane, list, current)
         if item then
             button.value = item[1]
             button.label:SetText(item[2])
-            Light(button, item[1] == current, pane.window)
+            Light(button, item[1] == current)
             button:Show()
         else
             button.value = nil
@@ -383,17 +380,16 @@ function Graph.HasParty(list, count)
 end
 
 local function ColorCode(class)
-    local r, g, b = SoundAlerter.DamageMeterWindow.ClassColor(class)
+    local r, g, b = Kit.ClassColor(class)
     return string.format("|cff%02x%02x%02x", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
 end
 
 function Graph.Legend(pane, members)
     for i = #legend, 1, -1 do legend[i] = nil end
     if members < 2 then return false end
-    local FirstName = SoundAlerter.DamageMeterWindow.FirstName
     for m = 1, members do
         local member = roster[m]
-        if member.total > 0 then legend[#legend + 1] = ColorCode(member.class) .. FirstName(member.name) .. "|r " .. Graph.Short(member.total) end
+        if member.total > 0 then legend[#legend + 1] = ColorCode(member.class) .. Kit.FirstName(member.name) .. "|r " .. Graph.Short(member.total) end
     end
     if #legend == 0 then return false end
     pane.legend:SetText(table.concat(legend, "   "))
@@ -417,10 +413,9 @@ function Graph.DrawParty(pane, count, step)
     end
     top = Graph.NiceTop(top)
     Graph.Grid(pane, top)
-    local Window = SoundAlerter.DamageMeterWindow
     for m = members, 1, -1 do
         local member = roster[m]
-        local r, g, b = Window.ClassColor(member.class)
+        local r, g, b = Kit.ClassColor(member.class)
         local thickness = member.me and Graph.ME_W or Graph.TREND_W
         local px, py
         for i = 1, count do
@@ -463,7 +458,7 @@ function Graph.DrawTimeline(pane, session)
     top = Graph.NiceTop(top)
     Graph.Grid(pane, top)
     local width = math.max(2, step - 2)
-    local color = session.kind == "pvp" and COLOR.pvp or pane.window.COLOR.accent
+    local color = session.kind == "pvp" and COLOR.pvp or Kit.COLOR.accent
     local px, py
     local best, bestDps = nil, 0
     for i = 1, count do
@@ -515,7 +510,6 @@ function Graph.DrawPulls(pane, store, session)
     pane.step = step
     top = Graph.NiceTop(top)
     Graph.Grid(pane, top)
-    local Window = SoundAlerter.DamageMeterWindow
     local metric = Model.METRIC_COLUMN[pane.metric] and pane.metric or "damage"
     local field = Model.METRIC_COLUMN[metric]
     local segments = 0
@@ -537,7 +531,7 @@ function Graph.DrawPulls(pane, store, session)
                     segments = segments + 1
                     local h = value / top * Graph.PLOT_H
                     local column = Column(pane)
-                    local r, g, b = Window.ClassColor(member[2])
+                    local r, g, b = Kit.ClassColor(member[2])
                     column:SetVertexColor(r, g, b, 1)
                     column:ClearAllPoints()
                     column:SetPoint("BOTTOMLEFT", pane.plot, "BOTTOMLEFT", pull.x, y)
@@ -548,7 +542,7 @@ function Graph.DrawPulls(pane, store, session)
         elseif pull.v > 0 then
             segments = segments + 1
             local column = Column(pane)
-            local accent = pane.window.COLOR.accent
+            local accent = Kit.COLOR.accent
             column:SetVertexColor(accent[1], accent[2], accent[3], 1)
             column:ClearAllPoints()
             column:SetPoint("BOTTOMLEFT", pane.plot, "BOTTOMLEFT", pull.x, 0)
@@ -556,7 +550,7 @@ function Graph.DrawPulls(pane, store, session)
             column:SetSize(pull.w, y)
         end
         Strip(pane, pane.tracks, COLOR.strip, pull.x, pull.w)
-        Strip(pane, pane.fills, pane.window.COLOR.muted, pull.x, pull.lw)
+        Strip(pane, pane.fills, Kit.COLOR.muted, pull.x, pull.lw)
         local portrait = pull.boss and Graph.Portrait(pane, pull.id) or nil
         local bossSize = portrait and Graph.PORTRAIT or Graph.FLAG_BOSS
         local stack = (pull.boss and bossSize + 3 or 0) + (pull.deaths and Graph.FLAG_DEATH or 0)
@@ -592,7 +586,6 @@ local rows = {}
 
 function Graph.DrawCompare(pane, store, session)
     local list, count = Model.CompareRows(store, session, rows)
-    local Window = SoundAlerter.DamageMeterWindow
     for i, row in ipairs(pane.compare) do
         local item = list[i]
         local shown = item ~= nil
@@ -605,7 +598,7 @@ function Graph.DrawCompare(pane, store, session)
             local function X(value) return 90 + value / top * pane.trackW end
             row.label:SetText(item.label)
             local good = item.average == nil or ((item.now <= item.average) == (item.lower == true))
-            local c = good and pane.window.COLOR.accent or COLOR.short
+            local c = good and Kit.COLOR.accent or COLOR.short
             row.fill:SetVertexColor(c[1], c[2], c[3], 1)
             row.fill:SetWidth(math.max(1, item.now / top * pane.trackW))
             local y = row.y
@@ -623,7 +616,7 @@ function Graph.DrawCompare(pane, store, session)
             elseif item.label == "Run time" then
                 text = Model.Clock(item.now)
             else
-                text = Window.Num(item.now)
+                text = Kit.Num(item.now)
             end
             row.value:SetText(text)
         end
@@ -738,7 +731,7 @@ local function Band(pane, x, w)
     pane.band:Show()
 end
 
-local function PullTip(pane, index, Window, gold)
+local function PullTip(pane, index, gold)
     local pull = pulls[index]
     local metric = Model.METRIC_COLUMN[pane.metric] and pane.metric or "damage"
     local field, label = Model.METRIC_COLUMN[metric], Graph.METRIC[metric]
@@ -751,18 +744,18 @@ local function PullTip(pane, index, Window, gold)
         for _, member in ipairs(party) do
             local value = member[field] or 0
             if value > 0 then
-                local r, g, b = Window.ClassColor(member[2])
+                local r, g, b = Kit.ClassColor(member[2])
                 local share = pull.v > 0 and math.floor(value / pull.v * 100 + 0.5) or 0
-                GameTooltip:AddDoubleLine(member[1], string.format("%s  %s %s  %d%%", Window.Num(value), Window.Num(value / seconds), label[2], share), r, g, b, 1, 1, 1)
+                GameTooltip:AddDoubleLine(member[1], string.format("%s  %s %s  %d%%", Kit.Num(value), Kit.Num(value / seconds), label[2], share), r, g, b, 1, 1, 1)
             end
         end
     else
-        GameTooltip:AddDoubleLine(label[2], Window.Num(pull.v / seconds), gold[1], gold[2], gold[3], 1, 1, 1)
+        GameTooltip:AddDoubleLine(label[2], Kit.Num(pull.v / seconds), gold[1], gold[2], gold[3], 1, 1, 1)
     end
     if pull.deaths and pull.deaths > 0 then GameTooltip:AddDoubleLine("Deaths", tostring(pull.deaths), gold[1], gold[2], gold[3], 1, 1, 1) end
 end
 
-local function FightTip(pane, index, Window, gold)
+local function FightTip(pane, index, gold)
     local fight = points[index]
     GameTooltip:AddLine(fight.name or ("Fight " .. index), 1, 1, 1)
     if fight.boss then GameTooltip:AddLine("Boss", gold[1], gold[2], gold[3]) end
@@ -772,13 +765,13 @@ local function FightTip(pane, index, Window, gold)
             local member = roster[m]
             local value = Model.MemberValue(fight, member.name, Model.METRIC_COLUMN.damage)
             if value then
-                local r, g, b = Window.ClassColor(member.class)
-                GameTooltip:AddDoubleLine(member.name, Window.Num(value / seconds) .. " DPS", r, g, b, 1, 1, 1)
+                local r, g, b = Kit.ClassColor(member.class)
+                GameTooltip:AddDoubleLine(member.name, Kit.Num(value / seconds) .. " DPS", r, g, b, 1, 1, 1)
             end
         end
     else
-        GameTooltip:AddDoubleLine("DPS", Window.Num(Model.FightDps(fight)), gold[1], gold[2], gold[3], 1, 1, 1)
-        GameTooltip:AddDoubleLine("Damage", Window.Num(fight.damage), gold[1], gold[2], gold[3], 1, 1, 1)
+        GameTooltip:AddDoubleLine("DPS", Kit.Num(Model.FightDps(fight)), gold[1], gold[2], gold[3], 1, 1, 1)
+        GameTooltip:AddDoubleLine("Damage", Kit.Num(fight.damage), gold[1], gold[2], gold[3], 1, 1, 1)
     end
     GameTooltip:AddDoubleLine("Length", Model.Clock(fight.seconds), gold[1], gold[2], gold[3], 1, 1, 1)
     if fight.deaths and fight.deaths > 0 then GameTooltip:AddDoubleLine("Deaths", tostring(fight.deaths), gold[1], gold[2], gold[3], 1, 1, 1) end
@@ -798,18 +791,22 @@ function Graph.HoverTick(pane, elapsed)
         GameTooltip:Hide()
         return
     end
-    local Window = SoundAlerter.DamageMeterWindow
-    local gold = Window.COLOR.gold
+    local gold = Kit.COLOR.gold
     GameTooltip:SetOwner(pane.hover, "ANCHOR_CURSOR")
     if pane.view == "pull" then
         local pull = pulls[index]
         Band(pane, pull.x, pull.w)
-        PullTip(pane, index, Window, gold)
+        PullTip(pane, index, gold)
     else
         Band(pane, (index - 1) * pane.step, pane.step)
-        FightTip(pane, index, Window, gold)
+        FightTip(pane, index, gold)
     end
     GameTooltip:Show()
+end
+
+function Graph.Shown(pane, session, out)
+    out.graph, out.metric = pane.view, pane.metric
+    if pane.view == "pull" then out.run = Model.LastRun(out.store, session) end
 end
 
 SoundAlerter.DamageMeterGraph = Graph
@@ -832,6 +829,8 @@ View.EMPTY = {
     today = "No gold yet today.",
     week = "No gold in the last seven days.",
 }
+View.ZONE_LISTS = { { "zones", "Total" }, { "rates", "Per hour" } }
+View.AUCTION_NOTE = "Auctionator's last seen price when you looted it, before the auction house cut. Not part of Net or Gold per hour."
 
 local SEGMENT_COLORS = {}
 for i = 1, #Gold.SOURCES do SEGMENT_COLORS[i] = View.COLORS[Gold.SOURCES[i]] end
@@ -865,6 +864,27 @@ local function SourceList(book, out)
 end
 View.SourceList = SourceList
 
+local function Choices(pane, list, right, y, field)
+    local buttons = {}
+    for i, item in ipairs(list) do
+        local button = CreateFrame("Button", nil, pane)
+        button:SetSize(50, 15)
+        button:SetPoint("TOPRIGHT", pane, "TOPLEFT", right - (#list - i) * 53, y)
+        button.back = button:CreateTexture(nil, "BACKGROUND")
+        button.back:SetTexture(Graph.FLAT)
+        button.back:SetAllPoints()
+        button.label = Kit.Text(button, 10, Kit.COLOR.muted, "CENTER")
+        button.label:SetPoint("CENTER", button, "CENTER", 0, 0)
+        button.label:SetText(item[2])
+        button.key = item[1]
+        button:SetScript("OnClick", function() View.Select(pane, item[1], field) end)
+        buttons[i] = button
+    end
+    return buttons
+end
+
+View.Choices = Choices
+
 function View.Build(window, body, width)
     local pane = CreateFrame("Frame", nil, body)
     pane:SetAllPoints(body)
@@ -872,47 +892,36 @@ function View.Build(window, body, width)
     local left = math.floor(width * 0.58)
     local right = width - left - 12
     local rx = left + 12
-    pane.title = window:Label(pane, 0, 0, width - 160, "Income by source", "")
-    pane.frames = {}
-    for i, item in ipairs(View.FRAMES) do
-        local button = CreateFrame("Button", nil, pane)
-        button:SetSize(50, 15)
-        button:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -(#View.FRAMES - i) * 53, 2)
-        button.back = button:CreateTexture(nil, "BACKGROUND")
-        button.back:SetTexture(Graph.FLAT)
-        button.back:SetAllPoints()
-        button.label = window:Text(button, 10, window.COLOR.muted, "CENTER")
-        button.label:SetPoint("CENTER", button, "CENTER", 0, 0)
-        button.label:SetText(item[2])
-        button.frame = item[1]
-        button:SetScript("OnClick", function() View.Select(pane, item[1]) end)
-        pane.frames[i] = button
-    end
-    pane.stack = window:Segments(pane, 0, -17, width, SEGMENT_COLORS)
-    pane.legend = window:Text(pane, 10, window.COLOR.dim, "LEFT")
+    pane.title = Kit.Label(pane, 0, 0, width - 160, "Income by source", "")
+    pane.frames = Choices(pane, View.FRAMES, width, 2, "frame")
+    pane.stack = Kit.Segments(pane, 0, -17, width, SEGMENT_COLORS)
+    pane.legend = Kit.Text(pane, 10, Kit.COLOR.dim, "LEFT")
     pane.legend:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, -35)
     pane.legend:SetWidth(width)
     local y = -52
-    pane.sourceTitle, pane.sourceSub = window:Label(pane, 0, y, left, "Sources", "share")
-    pane.sources = window:Rows(pane, View.SOURCE_ROWS, left, View.COLORS.coins, 0, y - 16, "gold")
-    pane.itemTitle, pane.itemSub = window:Label(pane, rx, y, right, "Top items", "vendor value")
-    pane.items = window:Rows(pane, View.ITEM_ROWS, right, View.COLORS.green, rx, y - 16, "gold")
-    local qy = y - 16 - View.ITEM_ROWS * (window.ROW_H + window.ROW_GAP) - 4
-    pane.questTitle, pane.questSub = window:Label(pane, rx, qy, right, "Quests", "")
-    pane.quests = window:Rows(pane, View.QUEST_ROWS, right, View.COLORS.quest, rx, qy - 16, "gold")
-    local zy = y - 16 - View.SOURCE_ROWS * (window.ROW_H + window.ROW_GAP) - 2
-    pane.zoneTitle, pane.zoneSub = window:Label(pane, 0, zy, left, "Zones", "coins, quests, items")
-    pane.zones = window:Rows(pane, View.ZONE_ROWS, left, View.COLORS.zone, 0, zy - 16, "gold")
-    pane.empty = window:Text(pane, 11, window.COLOR.dim, "LEFT")
+    pane.sourceTitle, pane.sourceSub = Kit.Label(pane, 0, y, left, "Sources", "share")
+    pane.sources = Kit.Rows(pane, View.SOURCE_ROWS, left, View.COLORS.coins, 0, y - 16, "gold")
+    pane.itemTitle, pane.itemSub = Kit.Label(pane, rx, y, right, "Top items", "vendor value")
+    pane.items = Kit.Rows(pane, View.ITEM_ROWS, right, View.COLORS.green, rx, y - 16, "gold")
+    local qy = y - 16 - View.ITEM_ROWS * (Kit.ROW_H + Kit.ROW_GAP) - 4
+    pane.questTitle, pane.questSub = Kit.Label(pane, rx, qy, right, "Quests", "")
+    pane.quests = Kit.Rows(pane, View.QUEST_ROWS, right, View.COLORS.quest, rx, qy - 16, "gold")
+    local zy = y - 16 - View.SOURCE_ROWS * (Kit.ROW_H + Kit.ROW_GAP) - 2
+    pane.zoneTitle = Kit.Label(pane, 0, zy, left, "Zones", "")
+    pane.zoneLists = Choices(pane, View.ZONE_LISTS, left, zy + 2, "zoneList")
+    pane.zones = Kit.Rows(pane, View.ZONE_ROWS, left, View.COLORS.zone, 0, zy - 16, "gold")
+    pane.empty = Kit.Text(pane, 11, Kit.COLOR.dim, "LEFT")
     pane.empty:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, -24)
     pane.empty:SetWidth(width)
     pane.week = Gold.New()
-    pane.frame = "session"
+    pane.frame, pane.zoneList = "session", "zones"
+    pane.headings = { pane.stack, pane.legend, pane.sourceTitle, pane.sourceSub, pane.itemTitle, pane.itemSub, pane.questTitle, pane.questSub, pane.zoneTitle, pane.zoneLists[1], pane.zoneLists[2] }
+    Kit.TIPS.gold = function(_, item) View.Tip(pane, item) end
     return pane
 end
 
-function View.Select(pane, frame)
-    pane.frame = frame
+function View.Select(pane, key, field)
+    pane[field or "frame"] = key
     pane.window:Render()
 end
 
@@ -922,26 +931,27 @@ function View.Book(pane, session)
     return Gold.Complete(book or blank)
 end
 
-local function Buttons(pane)
-    local window = pane.window
-    for _, button in ipairs(pane.frames) do
-        local on = button.frame == pane.frame
-        local back = on and window.COLOR.accent or Graph.COLOR.track
+local function Buttons(pane, buttons, chosen)
+    for _, button in ipairs(buttons) do
+        local on = button.key == chosen
+        local back = on and Kit.COLOR.accent or Graph.COLOR.track
         button.back:SetVertexColor(back[1], back[2], back[3], back[4] or 1)
-        local color = on and window.COLOR.black or window.COLOR.muted
+        local color = on and Kit.COLOR.black or Kit.COLOR.muted
         button.label:SetTextColor(color[1], color[2], color[3])
     end
 end
 
-local function SetRow(window, row, item, name, value, share, maxValue, color, nameColor)
+View.Light = Buttons
+
+local function SetRow(sweep, row, item, name, value, share, maxValue, color, nameColor)
     row.item = item
     row.name:SetText(name)
     row.value:SetText(Gold.CoinText(value, true))
     row.share:SetText(share or "")
-    if color then window.BarColor(row, color[1], color[2], color[3]) end
-    local c = nameColor or window.COLOR.white
+    if color then Kit.BarColor(row, color[1], color[2], color[3]) end
+    local c = nameColor or Kit.COLOR.white
     row.name:SetTextColor(c[1], c[2], c[3])
-    window.Fill(row, maxValue > 0 and maxValue or 1, math.max(0, value), window.counting)
+    Kit.Fill(row, maxValue > 0 and maxValue or 1, math.max(0, value), sweep)
     row:Show()
 end
 
@@ -957,16 +967,17 @@ local function Percent(part, whole)
     return math.floor(part / whole * 100 + 0.5) .. "%"
 end
 
-function View.Render(pane, session)
-    local window = pane.window
-    Buttons(pane)
-    local book = View.Book(pane, session)
+function View.Render(pane, session, sweep, book)
+    Buttons(pane, pane.frames, pane.frame)
+    Buttons(pane, pane.zoneLists, pane.zoneList)
+    book = book or View.Book(pane, session)
+    pane.book = book
     local cash, itemValue, net, all, unsold = Gold.Totals(book)
     local keep = itemValue > 0 and unsold / itemValue or 0
     local has = book.touched == true
     pane.empty:SetShown(not has)
     pane.empty:SetText(View.EMPTY[pane.frame] or "")
-    for _, region in ipairs({ pane.stack, pane.legend, pane.sourceTitle, pane.sourceSub, pane.itemTitle, pane.itemSub, pane.questTitle, pane.questSub, pane.zoneTitle, pane.zoneSub }) do region:SetShown(has) end
+    for _, region in ipairs(pane.headings) do region:SetShown(has) end
     if not has then
         HideFrom(pane.sources, 1) HideFrom(pane.items, 1) HideFrom(pane.quests, 1) HideFrom(pane.zones, 1)
         pane.title:SetText("Income by source")
@@ -983,7 +994,7 @@ function View.Render(pane, session)
         counts[i] = part
         if part > 0 then legend[#legend + 1] = View.LABELS[key] .. " " .. Percent(part, all) end
     end
-    window.SetSegments(pane.stack, counts)
+    Kit.SetSegments(pane.stack, counts)
     pane.legend:SetText(table.concat(legend, "  ·  "))
     local list = SourceList(book, sources)
     local top = book.spent
@@ -991,39 +1002,46 @@ function View.Render(pane, session)
     for i, row in ipairs(pane.sources) do
         local item = list[i]
         if item and item.kind == "spent" then
-            SetRow(window, row, item, "Spent", -item.value, "", top, View.COLORS.spent, View.COLORS.spent)
-            window.Fill(row, top > 0 and top or 1, item.value, window.counting)
+            SetRow(sweep, row, item, "Spent", -item.value, "", top, View.COLORS.spent, View.COLORS.spent)
+            Kit.Fill(row, top > 0 and top or 1, item.value, sweep)
         elseif item then
-            SetRow(window, row, item, View.LABELS[item.key], item.value, Percent(Gold.Kept(book, item.key, keep), all), top, View.COLORS[item.key])
+            SetRow(sweep, row, item, View.LABELS[item.key], item.value, Percent(Gold.Kept(book, item.key, keep), all), top, View.COLORS[item.key])
         else
             row:Hide()
         end
     end
-    local ranked = Gold.Ranked(book.items, "items", View.ITEM_ROWS, items)
+    local ranked = Gold.Ranked(book.items, "best", View.ITEM_ROWS, items)
     local itemTop = ranked[1] and ranked[1][2] or 0
     for i, row in ipairs(pane.items) do
         local entry = ranked[i]
         if entry then
             local quality = View.QUALITY[entry[3]] or View.QUALITY[1]
-            SetRow(window, row, entry, entry[1], entry[2], entry[4] > 1 and ("x" .. entry[4]) or "", itemTop, quality, quality)
+            SetRow(sweep, row, entry, entry[1], entry[2], entry[4] > 1 and ("x" .. entry[4]) or "", itemTop, quality, quality)
         else
             row.item = nil
             row:Hide()
         end
     end
-    pane.itemSub:SetText(Gold.CoinText(itemValue, true))
+    pane.itemSub:SetText(Gold.CoinText(book.best, true))
     local quests = Gold.Ranked(book.rewards, "rewards", View.QUEST_ROWS, rewards)
     local questTop = quests[1] and quests[1][2] or 0
     for i, row in ipairs(pane.quests) do
         local entry = quests[i]
-        if entry then SetRow(window, row, entry, entry[1], entry[2], "", questTop, View.COLORS.quest) else row.item = nil row:Hide() end
+        if entry then SetRow(sweep, row, entry, entry[1], entry[2], "", questTop, View.COLORS.quest) else row.item = nil row:Hide() end
     end
     pane.questSub:SetText(book.quest > 0 and Gold.CoinText(book.quest, true) or "none yet")
-    local places = Gold.Ranked(book.zones, "zones", View.ZONE_ROWS, zones)
+    local rates = pane.zoneList == "rates"
+    local places = Gold.Ranked(book.zones, pane.zoneList, View.ZONE_ROWS, zones)
     local zoneTop = places[1] and places[1][2] or 0
     for i, row in ipairs(pane.zones) do
         local entry = places[i]
-        if entry then SetRow(window, row, entry, entry[1], entry[2], Percent(entry[2], all), zoneTop, View.COLORS.zone) else row.item = nil row:Hide() end
+        if entry then
+            SetRow(sweep, row, entry, entry[1], entry[2], rates and "" or Percent(entry[2], all), zoneTop, View.COLORS.zone)
+            if entry[2] < 0 then row.value:SetText("-") end
+        else
+            row.item = nil
+            row:Hide()
+        end
     end
     pane.cash, pane.net, pane.itemValue = cash, net, itemValue
     return book
@@ -1042,7 +1060,7 @@ local heroes = { {}, {}, {}, {} }
 
 function View.Heroes(pane, session)
     local book = View.Book(pane, session)
-    local _, _, net, _, unsold = Gold.Totals(book)
+    local _, itemValue, net, _, unsold = Gold.Totals(book)
     local rate = Gold.PerHour(book, net)
     local has = book.touched == true
     local change = rate and pane.frame ~= "week" and SA_MeterModel.Change(rate, View.WeekRate(pane)) or nil
@@ -1052,19 +1070,20 @@ function View.Heroes(pane, session)
     hero.label, hero.text, hero.change = "Gold per hour", rate and Gold.CoinText(rate, true) or "-", change
     hero.note = rate and (SA_MeterModel.Clock(book.seconds) .. " active") or "no time yet"
     hero = heroes[3]
-    hero.label, hero.text, hero.note = "Item value", has and Gold.CoinText(unsold, true) or "-", "what you have not sold yet"
+    hero.label, hero.text = "Item value", has and Gold.CoinText(unsold, true) or "-"
+    hero.note = book.best > itemValue and "auction ~" .. Gold.CoinText(book.best, true) or "what you have not sold yet"
     hero = heroes[4]
     hero.label, hero.text, hero.note = "Spent", has and Gold.CoinText(-book.spent, true) or "-", "repairs, flights, buys"
-    return heroes
+    return heroes, book
 end
 
 local function Pair(left, right)
-    local gold = SoundAlerter.DamageMeterWindow.COLOR.gold
+    local gold = Kit.COLOR.gold
     GameTooltip:AddDoubleLine(left, right, gold[1], gold[2], gold[3], 1, 1, 1)
 end
 
-function View.Tip(pane, row, item)
-    local book = View.Book(pane, pane.window.session)
+function View.Tip(pane, item)
+    local book = pane.book
     local _, itemValue, _, all, unsold = Gold.Totals(book)
     if item.kind == "source" then
         GameTooltip:AddLine(View.LABELS[item.key], 1, 1, 1)
@@ -1081,22 +1100,37 @@ function View.Tip(pane, row, item)
         GameTooltip:AddLine("Every drop in your gold: repairs, vendor buys, flights, training, mail and auction fees.", 0.6, 0.65, 0.72, true)
         return
     end
-    local name, value, extra, count = item[1], item[2], item[3], item[4]
+    local name, value, extra, count, vendor = item[1], item[2], item[3], item[4], item[5]
     GameTooltip:AddLine(name, 1, 1, 1)
     if type(extra) == "table" then
         Pair("Coins", Gold.CoinText(extra.coins))
         Pair("Quests", Gold.CoinText(extra.quest))
         Pair("Other income", Gold.CoinText(extra.other))
         Pair("Item value", Gold.CoinText(extra.items))
+        local rate, seconds = Gold.ZoneRate(extra), extra.seconds or 0
+        if seconds > 0 then Pair("Time here", SA_MeterModel.Clock(seconds)) end
+        Pair("Gold per hour", rate and Gold.CoinText(rate) or "after 10 minutes here")
+        GameTooltip:AddLine("Per hour counts loot coins and looted items at the better of vendor and auction price. Quests, sales, mail and flights are left out.", 0.6, 0.65, 0.72, true)
     elseif count then
         Pair("Looted", "x" .. count)
-        Pair("Vendor each", Gold.CoinText(value / math.max(1, count)))
-        Pair("Vendor total", Gold.CoinText(value))
+        local each = 1 / math.max(1, count)
+        if vendor > 0 then
+            Pair("Vendor each", Gold.CoinText(vendor * each))
+            Pair("Vendor total", Gold.CoinText(vendor))
+        end
+        if value > vendor then
+            Pair("Best price each", Gold.CoinText(value * each))
+            Pair("Best price total", Gold.CoinText(value))
+            GameTooltip:AddLine(View.AUCTION_NOTE, 0.6, 0.65, 0.72, true)
+        end
     else
         Pair("Reward", Gold.CoinText(value))
     end
 end
 
+function View.Shown(pane, session, out)
+    out.book, out.frame, out.zoneList = pane.book or View.Book(pane, session), pane.frame, pane.zoneList
+end
+
 SoundAlerter.DamageMeterGold = View
-SoundAlerter.DamageMeterWindow.TIPS.gold = function(window, row, item) View.Tip(window.panes.GOLD, row, item) end
 end

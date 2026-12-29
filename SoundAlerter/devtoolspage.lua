@@ -10,6 +10,9 @@ local NewView, NewHeading, NewDivider, PlaceDivider, NewCard, PlaceCard = Kit.Ne
 
 local WIDGET = "SoundAlerterDevPage"
 local HEADER_HEIGHT = 112
+local STRIP_TOP = 80
+local STRIP_STEP = 22
+local CAMERA_SECONDS = 0.1
 local GAP = 12
 local TILE_HEIGHT = 42
 local ROW_TILE = 50
@@ -96,6 +99,84 @@ local function NewVital(parent)
         return moved
     end
     return vital
+end
+
+local function NewCamera(parent, spec, onResize)
+    local frame = CreateFrame("Frame", nil, parent)
+    frame:SetHeight(18)
+    local label = Text(frame, 12, COLOR.muted)
+    label:SetPoint("LEFT", frame, "LEFT", 0, 0)
+    label:SetText("zoom")
+    local value = Text(frame, 12.5, COLOR.text)
+    value:SetPoint("LEFT", label, "RIGHT", 5, 0)
+    value:SetText("88.8 yd")
+    local valueWidth = math.ceil(value:GetStringWidth()) + 2
+    value:SetWidth(valueWidth)
+    local camera = { frame = frame, value = value }
+    local lastZoom, lastFactor, lastSaved
+
+    local function button(text, onClick, tip)
+        local control = Kit.MakeButton(frame, text, function()
+            HideTip()
+            onClick()
+            camera:Update()
+        end)
+        control.frame:SetHeight(18)
+        control.frame:SetScript("OnEnter", function() ShowTip(control.frame, tip()) end)
+        control.frame:SetScript("OnLeave", HideTip)
+        function control:Fit(content)
+            self.label:SetText(content)
+            self.frame:SetWidth(self.label:GetStringWidth() + 14)
+        end
+        function control:Enable(enabled)
+            self.frame:SetAlpha(enabled and 1 or 0.4)
+            self.frame:EnableMouse(enabled)
+        end
+        control:Fit(text)
+        return control
+    end
+
+    local save = button("Save", function() spec.saveCamera() end, function()
+        return "Save camera", "Keeps your zoom and maximum camera distance for all your characters."
+    end)
+    local restore = button("Restore", function() spec.restoreCamera() end, function()
+        return "Restore camera", Model.CameraTip(lastFactor, lastSaved)
+    end)
+    save.frame:SetPoint("LEFT", value, "RIGHT", 6, 0)
+    restore.frame:SetPoint("LEFT", save.frame, "RIGHT", 5, 0)
+    camera.save, camera.restore = save, restore
+
+    local function fit()
+        frame:SetWidth(label:GetStringWidth() + 5 + valueWidth + 6 + save.frame:GetWidth() + 5 + restore.frame:GetWidth())
+    end
+
+    function camera:Update()
+        local zoom, factor, saved = spec.camera()
+        if not zoom or (zoom == lastZoom and factor == lastFactor and saved == lastSaved) then return end
+        local resaved = saved ~= lastSaved
+        lastZoom, lastFactor, lastSaved = zoom, factor, saved
+        local moved = Model.CameraMoved(zoom, factor, saved)
+        value:SetText(Model.CameraText(zoom))
+        Tint(value, moved and LEVEL.warn or COLOR.text)
+        save:Enable(moved or not saved)
+        restore:Enable(moved)
+        Tint(restore.label, moved and COLOR.accent or COLOR.text)
+        if resaved and saved then
+            restore:Fit("Restore " .. Model.CameraText(saved.zoom))
+            fit()
+            onResize()
+        end
+    end
+
+    local elapsed = 0
+    frame:SetScript("OnUpdate", function(_, delta)
+        elapsed = elapsed + delta
+        if elapsed < CAMERA_SECONDS then return end
+        elapsed = 0
+        camera:Update()
+    end)
+    fit()
+    return camera
 end
 
 function Dev:AddSetting(card, row)
@@ -444,6 +525,10 @@ function Dev:BuildHeader()
         self.vitals[index] = NewVital(frame)
         strip[index] = self.vitals[index]
     end
+    if self.spec.camera() then
+        self.camera = NewCamera(frame, self.spec, function() self:LayoutHeader() end)
+        strip[#strip + 1] = self.camera
+    end
     local debug = CreateFrame("Frame", nil, frame)
     debug:SetSize(70, 18)
     local debugLabel = Text(debug, 12, COLOR.muted)
@@ -458,14 +543,27 @@ function Dev:BuildHeader()
     self.strip = strip
 
     local rule = Paint(frame, COLOR.line)
-    rule:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -(HEADER_HEIGHT - 3))
-    rule:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -(HEADER_HEIGHT - 3))
     rule:SetHeight(1)
+    self.rule = rule
+    self:PlaceHeaderEdge(HEADER_HEIGHT)
+end
+
+function Dev:PlaceHeaderEdge(height)
+    if height == self.headerHeight then return end
+    self.headerHeight = height
+    local frame, rule, body = self.frame, self.rule, self.body
+    rule:ClearAllPoints()
+    rule:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -(height - 3))
+    rule:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -(height - 3))
+    body:ClearAllPoints()
+    body:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -height)
+    body:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
 end
 
 function Dev:LayoutHeader()
     local width = self.frame:GetWidth()
-    Kit.Flow(self.frame, self.strip, math.max(200, width - 8), 18, 4, 80, 22)
+    local bottom = Kit.Flow(self.frame, self.strip, math.max(200, width - 8), 18, 4, STRIP_TOP, STRIP_STEP)
+    self:PlaceHeaderEdge(HEADER_HEIGHT + bottom - STRIP_TOP - STRIP_STEP)
 end
 
 function Dev:BuildOverlay()
@@ -516,33 +614,21 @@ function Dev:ShowReport()
 end
 
 function Dev:RequestRebuild()
-    if self.armed then
-        self.armed = false
-        self.rebuildNote:SetText("")
-        self.spec.rebuild()
-        self:Tick(true)
-        return
-    end
-    local _, _, warning = self.spec.rebuildInfo()
-    self.armed = true
-    self.rebuildNote:SetText(warning)
-    self.rebuild.label:SetText("Confirm rebuild")
-    self.rebuild.frame:SetWidth(math.max(70, self.rebuild.label:GetStringWidth() + 24))
-    if C_Timer and C_Timer.After then
-        C_Timer.After(Model.ARM_SECONDS, function() self:Disarm() end)
-    end
+    if not self.confirm:Press() then return end
+    self.spec.rebuild()
+    self:Tick(true)
 end
 
-function Dev:Disarm()
-    if not self.armed then return end
-    self.armed = false
-    self.rebuildNote:SetText("")
+function Dev:BindArmed(armed)
+    local note = ""
+    if armed then note = select(3, self.spec.rebuildInfo()) end
+    self.rebuildNote:SetText(note)
     self:ApplyRebuildButton()
 end
 
 function Dev:ApplyRebuildButton()
     local building = self.lastInfo and self.lastInfo.isBuilding
-    local text = building and "Rebuilding..." or (self.armed and "Confirm rebuild" or "Rebuild database")
+    local text = building and "Rebuilding..." or (self.confirm:Is() and "Confirm rebuild" or "Rebuild database")
     self.rebuild.label:SetText(text)
     self.rebuild.frame:SetWidth(math.max(70, self.rebuild.label:GetStringWidth() + 24))
     self.rebuild.frame:SetAlpha(building and 0.4 or 1)
@@ -611,6 +697,7 @@ function Dev:Tick(force, memory)
         self.signature = signature
         self:ApplyInfo(info)
     end
+    if self.camera then self.camera:Update() end
     self.finderCard.action:Set(self.spec.finderOpen())
     local description = self.spec.description()
     local descriptionSignature = description.built and (description.indexed .. "|" .. description.empty .. "|" .. tostring(description.running) .. "|" .. math.floor(description.kb)) or "none"
@@ -648,12 +735,10 @@ local function BuildPage(spec)
     local frame = CreateFrame("Frame", nil, UIParent)
     frame:Hide()
     local page = { frame = frame, spec = spec, settings = {} }
+    page.confirm = SA_ConfirmClick.New(Model.ARM_SECONDS, function(armed) page:BindArmed(armed) end)
     for name, method in pairs(Dev) do page[name] = method end
+    page.body = CreateFrame("Frame", nil, frame)
     page:BuildHeader()
-    local body = CreateFrame("Frame", nil, frame)
-    body:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -HEADER_HEIGHT)
-    body:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
-    page.body = body
     page:BuildView()
     page:BuildOverlay()
     frame:SetScript("OnShow", function()
@@ -661,7 +746,7 @@ local function BuildPage(spec)
     end)
     frame:SetScript("OnHide", function()
         page:StopTicker()
-        page:Disarm()
+        page.confirm:Disarm()
         page.overlay:Hide()
     end)
     frame:SetScript("OnSizeChanged", function() page:LayoutHeader() end)
@@ -748,6 +833,9 @@ function SoundAlerter:BuildSpellFinderOptions()
         toggleFinder = function() SoundAlerter:ToggleSpellFinder() end,
         finderOpen = function() return SoundAlerter:IsFinderOpen() end,
         clearDescriptions = function() SoundAlerter:ClearDescriptionIndex() end,
+        camera = function() return tools:Camera() end,
+        saveCamera = function() tools:SaveCamera() end,
+        restoreCamera = function() tools:RestoreCamera() end,
         rebuildInfo = function() return tools:RebuildInfo() end,
         rebuild = function() tools:Rebuild() end,
         newTicker = function(seconds, fn)

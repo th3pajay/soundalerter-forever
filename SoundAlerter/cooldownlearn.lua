@@ -109,7 +109,7 @@ do
 
     local CLASS_CONSUMABLE, SUB_POTION, SUB_BANDAGE, CLASS_RECIPE = 0, 1, 7, 9
     local TRINKET_SLOTS = { [13] = true, [14] = true }
-    local LAST_SLOT, LAST_BAG = 19, 4
+    local LAST_SLOT = 19
 
     local subscribers, subscriberCount = {}, 0
     local onceFn = {}
@@ -117,18 +117,19 @@ do
     local minimum = 2.5
     local ignoreIDs, ignoreNames = {}, {}
     local spellIgnored = {}
-    local armed = { spell = {}, charge = {}, item = {}, slot = {}, pet = {}, shared = {}, once = {} }
+    local armed = { spell = {}, charge = {}, item = {}, pet = {}, shared = {}, once = {} }
     local pool, made = {}, 0
     local lineOf = {}
     local isCharge, chargeList = {}, {}
     local noCount, seenCooldown = {}, {}
     local items, slotList, bagList, noUse, seen = {}, {}, {}, {}, {}
+    local worn, itemSpells = {}, {}
     local sharedDone = {}
     local bookSize
     local dirtySlots, dirtyBags = true, true
     local scannedAt
     local counts = { arms = 0, rejects = 0, reads = 0, ready = 0, events = 0, ms = 0 }
-    local ARMED_KINDS = { "spell", "charge", "item", "slot", "pet", "shared" }
+    local ARMED_KINDS = { "spell", "charge", "item", "pet", "shared" }
     local wanted = {}
     Watch.counts = counts
     Watch.armed = armed
@@ -208,6 +209,7 @@ do
         local ends = start + duration
         if ends <= GetTime() then return nil end
         local cd = armed[kind][id]
+        if cd then cd.category = category end
         if cd and cd.ends == ends then return cd end
         cd = Acquire(kind, id, category)
         cd.ends = ends
@@ -231,7 +233,9 @@ do
 
     local function Spell(spellID)
         if isCharge[spellID] or Ignored(spellID) then return end
-        local category = lineOf[spellID] or "class"
+        local category = lineOf[spellID]
+        if not category and itemSpells[spellID] then return end
+        category = category or "class"
         if not mask[category] then return end
         if not seenCooldown[spellID] and (noCount[spellID] or 0) >= Watch.NO_COOLDOWN_AFTER then
             counts.rejects = counts.rejects + 1
@@ -291,7 +295,7 @@ do
         for index = 1, #list do
             local entry = list[index]
             local category = entry.category
-            if mask[category] and not entry.ignored then
+            if mask[category] and not entry.ignored and (entry.slot or not worn[entry.id]) then
                 local shared = Watch.SHARED[category]
                 if not (shared and sharedDone[category]) then
                     local ok, start, duration = pcall(ItemCooldown, entry)
@@ -300,8 +304,6 @@ do
                             sharedDone[category] = true
                             local cd = ArmPlain("shared", category, category, start, duration)
                             if cd then cd.item = entry.id end
-                        elseif entry.slot then
-                            ArmPlain("slot", entry.slot, category, start, duration)
                         else
                             ArmPlain("item", entry.id, category, start, duration)
                         end
@@ -401,6 +403,7 @@ do
             noUse[itemID] = true
             return
         end
+        itemSpells[Plain(spellID)] = true
         local info = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
         local okI, _, _, _, _, icon, classID, subClassID = pcall(info, itemID)
         classID, subClassID = okI and Plain(classID), okI and Plain(subClassID)
@@ -435,7 +438,12 @@ do
         end
         dirtySlots = false
         wipe(slotList)
-        for slot = 1, LAST_SLOT do NoteItem(slotList, SA_COMPAT.InventoryItemID(slot), slot) end
+        wipe(worn)
+        for slot = 1, LAST_SLOT do
+            local itemID = SA_COMPAT.InventoryItemID(slot)
+            if itemID then worn[itemID] = true end
+            NoteItem(slotList, itemID, slot)
+        end
         scannedAt = nil
     end
 
@@ -447,13 +455,12 @@ do
         dirtyBags = false
         wipe(bagList)
         wipe(seen)
-        for bag = 0, LAST_BAG do
-            for index = 1, SA_COMPAT.ContainerSlots(bag) do
-                local itemID = SA_COMPAT.ContainerItemID(bag, index)
-                if itemID and not seen[itemID] then
-                    seen[itemID] = true
-                    NoteItem(bagList, itemID, nil)
-                end
+        local total, ids = SA_Stock.Slots()
+        for index = 1, total do
+            local itemID = ids[index]
+            if not seen[itemID] then
+                seen[itemID] = true
+                NoteItem(bagList, itemID, nil)
             end
         end
         scannedAt = nil
@@ -504,12 +511,15 @@ do
         ScanItems()
     end
 
-    events:SetScript("OnEvent", function(_, event, ...)
+    local function Handle(_, event, ...)
         local started = debugprofilestop()
         counts.events = counts.events + 1
         ON[event](...)
         counts.ms = counts.ms + debugprofilestop() - started
-    end)
+    end
+    events:SetScript("OnEvent", Handle)
+
+    local function OnBags() Handle(events, "BAG_UPDATE_DELAYED") end
 
     local function Want(event, on, unit)
         on = on == true
@@ -539,7 +549,7 @@ do
         Want("UNIT_PET", petWatch, "player")
         Want("PET_BAR_UPDATE_COOLDOWN", petOut)
         Want("BAG_UPDATE_COOLDOWN", anyItem)
-        Want("BAG_UPDATE_DELAYED", anyItem)
+        SA_Stock.Watch("cooldowns", anyItem and OnBags or nil)
         Want("PLAYER_EQUIPMENT_CHANGED", anyItem)
         Want("PLAYER_REGEN_ENABLED", anyItem)
         if not any then
@@ -622,9 +632,7 @@ do
             return texture, wantName and name or nil
         end
         local itemID = id
-        if kind == "slot" then
-            itemID = SA_COMPAT.InventoryItemID(id)
-        elseif kind == "shared" then
+        if kind == "shared" then
             local cd = armed.shared[id]
             itemID = cd and cd.item
         end

@@ -118,21 +118,9 @@ function Model.BuffIndex(defs, index)
     return index
 end
 
-function Model.Expiring(left, long, window)
-    return long and type(left) == "number" and left > 0 and left <= window or false
-end
-
 function Model.IsLong(def, duration)
     if def.long then return true end
     return type(duration) == "number" and duration >= Model.BUFF_LONG
-end
-
-function Model.NextWake(now, expiration, long, window, current)
-    if type(expiration) ~= "number" or expiration <= now then return current end
-    local wake = expiration
-    if long and expiration - window > now then wake = expiration - window end
-    if not current or wake < current then return wake end
-    return current
 end
 
 function Model.BuffRows(active, rows)

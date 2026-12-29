@@ -4,6 +4,7 @@ local FX = SA_MenuFX
 local Kit = SoundAlerter.Page.Kit
 local COLOR, Paint, Outline, Text, Tint = Kit.COLOR, Kit.Paint, Kit.Outline, Kit.Text, Kit.Tint
 local Debrief = SoundAlerter.DebriefFrame
+local MinimapPill = SoundAlerter.MinimapPill
 local DK = Debrief.Kit
 local crisp, flat, shade, barShade, grow, sectionLabel, recessed = DK.crisp, DK.flat, DK.shade, DK.barShade, DK.grow, DK.sectionLabel, DK.recessed
 local setClassIcon, spellIcon, ordinal, place, footRule = DK.setClassIcon, DK.spellIcon, DK.ordinal, DK.place, DK.footRule
@@ -14,15 +15,12 @@ local CARD_WIDTH, PAD, GAP = 380, 12, 6
 local HEAD_HEIGHT, CELL_HEIGHT, BADGE_HEIGHT, FOOT_HEIGHT = 30, 38, 18, 20
 local COLUMNS_PER_ROW, MAX_CELLS = 4, 8
 local CARD_NAME = "SoundAlerterBGResultCard"
-local PILL_HEIGHT, PILL_STRIPE, PILL_LINE, PILL_TEXT_X, PILL_CLOSE = 22, 3, 2, 10, 20
-local DRAIN_END = 0.002
-local PILL_OFFSET_Y = -22
+local PILL_HEIGHT, PILL_STRIPE, PILL_TEXT_X = 22, 3, 10
 local CARD_FILL = { 0.082, 0.094, 0.118 }
 local CELL_FILL = Debrief.CELL_FILL
 local BEST_FILL = { 0.137, 0.122, 0.063 }
 local GOLD = { 1, 0.82, 0 }
 local LOSS = { 1, 0.36, 0.36 }
-local PILL_EDGE = { 0.54, 0.39, 0.13 }
 local D_PAD, D_HEAD, D_FOOT, D_GAP, D_LABEL, D_INNER = Debrief.PAD, Debrief.HEAD, Debrief.FOOT, Debrief.GAP, Debrief.LABEL, Debrief.INNER
 local TITLE_FONT = Debrief.TITLE_FONT
 local WASH_HEIGHT, CREST_SIZE = 56, 34
@@ -149,7 +147,7 @@ function UI.FillCard(card, record)
     end
 end
 
-local pill, popup, hideTimer, current
+local pill, popup, current
 
 local function buildHeader(frame)
     local wash = flat(frame, "BORDER")
@@ -532,18 +530,6 @@ local function closePopup()
     Debrief.Hide("bg")
 end
 
-local function dismiss()
-    if hideTimer then
-        hideTimer:Cancel()
-        hideTimer = nil
-    end
-    if pill then
-        pill.drain:Stop()
-        pill:Hide()
-        pill:UnregisterEvent("PLAYER_REGEN_ENABLED")
-    end
-end
-
 local function togglePopup()
     if not current then return end
     if debriefOn() then
@@ -568,65 +554,25 @@ local function togglePopup()
     if FX and FX.Appear then FX.Appear(popup) end
 end
 
+local function revealPill(frame)
+    frame.text:SetText(Model.PillText(current))
+    frame:SetWidth(PILL_TEXT_X + frame.text:GetStringWidth() + 6 + MinimapPill.CLOSE_WIDTH)
+    local color = current.result == "lost" and LOSS or COLOR.on
+    Tint(frame.stripe, color, 1)
+    Tint(frame.line, color, 0.7)
+end
+
 local function buildPill()
-    local frame = CreateFrame("Button", nil, UIParent)
-    frame:SetHeight(PILL_HEIGHT)
-    frame:SetPoint("TOPRIGHT", Minimap, "BOTTOMRIGHT", 0, PILL_OFFSET_Y)
-    frame:SetFrameStrata("HIGH")
-    frame:SetClampedToScreen(true)
-    frame:Hide()
-    local fill = Paint(frame, CARD_FILL, 0.95)
-    fill:SetAllPoints(frame)
-    Outline(frame, PILL_EDGE)
+    local frame = MinimapPill.New(PILL_HEIGHT, Model.PILL_SECONDS, togglePopup)
     local stripe = Paint(frame, COLOR.on, 1, "ARTWORK")
     stripe:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
     stripe:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
     stripe:SetWidth(PILL_STRIPE)
-    local line = Paint(frame, COLOR.on, 0.7, "OVERLAY")
-    line:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
-    line:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
-    line:SetHeight(PILL_LINE)
-    local drain = line:CreateAnimationGroup()
-    local shrink = drain:CreateAnimation("Scale")
-    shrink:SetDuration(Model.PILL_SECONDS)
-    if shrink.SetScaleFrom then
-        shrink:SetScaleFrom(1, 1)
-        shrink:SetScaleTo(DRAIN_END, 1)
-    else
-        shrink:SetScale(DRAIN_END, 1)
-    end
-    if shrink.SetOrigin then shrink:SetOrigin("LEFT", 0, 0) end
-    frame.stripe, frame.line, frame.drain = stripe, line, drain
+    frame.stripe = stripe
     frame.text = Text(frame, 11.5, COLOR.text)
     frame.text:SetPoint("LEFT", frame, "LEFT", PILL_TEXT_X, 0)
-    local close = CreateFrame("Button", nil, frame)
-    close:SetSize(PILL_CLOSE, PILL_HEIGHT)
-    close:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
-    local cross = Text(close, 12, COLOR.muted, "CENTER")
-    cross:SetAllPoints(close)
-    cross:SetText("x")
-    close:SetScript("OnClick", dismiss)
-    frame:SetScript("OnClick", togglePopup)
-    frame:SetScript("OnEvent", function(self)
-        self:UnregisterEvent("PLAYER_REGEN_ENABLED")
-        UI.RevealPill()
-    end)
+    frame.Reveal = revealPill
     return frame
-end
-
-function UI.RevealPill()
-    if not (pill and current) then return end
-    pill.text:SetText(Model.PillText(current))
-    pill:SetWidth(PILL_TEXT_X + pill.text:GetStringWidth() + 6 + PILL_CLOSE)
-    local color = current.result == "lost" and LOSS or COLOR.on
-    Tint(pill.stripe, color, 1)
-    Tint(pill.line, color, 0.7)
-    pill.drain:Stop()
-    pill.drain:Play()
-    pill:Show()
-    if FX and FX.Appear then FX.Appear(pill) end
-    if hideTimer then hideTimer:Cancel() end
-    hideTimer = C_Timer.NewTimer(Model.PILL_SECONDS, dismiss)
 end
 
 function SoundAlerter:ShowBGResult(record)
@@ -635,12 +581,7 @@ function SoundAlerter:ShowBGResult(record)
     pill = pill or buildPill()
     if popup and popup:IsShown() then UI.FillCard(popup, record) end
     Debrief.Refill("bg", record)
-    if InCombatLockdown() then
-        pill:Hide()
-        pill:RegisterEvent("PLAYER_REGEN_ENABLED")
-        return
-    end
-    UI.RevealPill()
+    MinimapPill.Show(pill)
 end
 
 function SoundAlerter:ShowBGDebrief()
@@ -654,7 +595,7 @@ function SoundAlerter:ShowBGDebrief()
 end
 
 function SoundAlerter:HideBGResult()
-    dismiss()
+    MinimapPill.Drop(pill)
     closePopup()
 end
 

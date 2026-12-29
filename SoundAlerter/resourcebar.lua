@@ -261,11 +261,14 @@ function ResourceBar:ApplyLowPowerAnimation(bar, percent, color, time)
 			bar:SetStatusBarColor(color.r * pulse, color.g * pulse, color.b * pulse)
 		end
 		bar:SetBackdropBorderColor(0.8 + vibrate, 0.3 + vibrate, 0.3 + vibrate, 1)
-	else
+		bar.rested = false
+	elseif not bar.rested or (color and (bar.restR ~= color.r or bar.restG ~= color.g or bar.restB ~= color.b)) then
 		if color then
 			bar:SetStatusBarColor(color.r, color.g, color.b)
+			bar.restR, bar.restG, bar.restB = color.r, color.g, color.b
 		end
 		bar:SetBackdropBorderColor(0.5, 0.5, 0.5, 1)
+		bar.rested = true
 	end
 end
 
@@ -573,7 +576,7 @@ function ResourceBar:UpdateResourceBar(barKey, config)
 	self:ApplyLowPowerAnimation(bar, percent, color, time)
 	self:ApplyOvercapAnimation(bar, percent, color, time)
 
-	self:SetAnimating(barKey, percent < 25 or percent >= 95)
+	self:SetAnimating(barKey, percent >= 95 or (percent < 25 and self.faded[barKey] ~= true))
 end
 
 function ResourceBar:SetAnimating(barKey, on)
@@ -1364,6 +1367,7 @@ function ResourceBar:ApplyBarTexture()
 		local barName = barKey .. "Bar"
 		if self[barName] then
 			SoundAlerter.BarTexture:Apply(self[barName], texture, quality)
+			self[barName].rested = false
 		end
 	end
 	if self.scaled then self.scaled = {} end

@@ -619,10 +619,6 @@ end
 function ProximityToasts:ApplyStyle()
     local style = SA_ToastStyle.Normalize(self:GetSettings().toastStyle)
     local width, height = StyleSize(style)
-    if not engine.initialized then
-        engine.config.width, engine.config.height, engine.config.style = width, height, style
-        return true
-    end
     return engine:Resize(width, height, style)
 end
 ProximityToasts.engine = engine
@@ -635,7 +631,6 @@ function ProximityToasts:Initialize()
     self.inCombat = InCombatLockdown() and true or false
 
     self:ApplyStyle()
-    engine:Initialize()
 
     local combatFrame = CreateFrame("Frame")
     combatFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -645,14 +640,6 @@ function ProximityToasts:Initialize()
             ProximityToasts.inCombat = true
         elseif event == "PLAYER_REGEN_ENABLED" then
             ProximityToasts.inCombat = false
-            engine:FlushDeferred()
-            if engine.secureCreationPending then
-                local ok, err = pcall(engine.CreateSecurePool, engine)
-                if not ok then
-                    SoundAlerter:Print("|cffFF7D0ASoundAlerter|r: ProximityToasts secure pool creation failed — "..tostring(err))
-                end
-            end
-            engine:SwapToSecure()
         end
     end)
 
@@ -829,7 +816,7 @@ function ProximityToasts:ShowToast(sighting)
         if oldest then engine:Release(oldest) end
     end
 
-    local toast = engine:Acquire(self.inCombat)
+    local toast = engine:Acquire()
     if not toast then
         SoundAlerter:Debug("ProximityToasts", "toast blocked: no free toast frame for %s", unitName)
         return
@@ -900,7 +887,7 @@ function ProximityToasts:ShowToast(sighting)
     end
 
     if toast.secureButton and unitName then
-        if not (self.inCombat or InCombatLockdown()) then
+        if not InCombatLockdown() then
             ArmSecureButton(toast.secureButton, unitName)
         else
             SoundAlerter:Debug("ProximityToasts", "secure button config skipped, in combat")
@@ -911,19 +898,12 @@ function ProximityToasts:ShowToast(sighting)
 end
 
 local function SwitchProfile(module)
-    for _, toast in ipairs(engine.active) do
-        engine:Release(toast)
-    end
+    engine:ReleaseAll()
     wipe(module.lastToastTime)
     module:ApplyStyle()
 end
 
 function ProximityToasts:OnDisable()
-    if self.cleanupTimer then
-        SoundAlerter:CancelTimer(self.cleanupTimer)
-        self.cleanupTimer = nil
-    end
-
     engine:ReleaseAll()
 end
 

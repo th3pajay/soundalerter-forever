@@ -120,6 +120,34 @@ function DevTools:SetDebug(value)
     self:Invalidate()
 end
 
+local CAMERA_LIMIT = "cameraDistanceMaxZoomFactor"
+
+function DevTools:Camera()
+    if not GetCameraZoom then return nil end
+    return Model.CameraRound(GetCameraZoom()), tonumber(GetCVar(CAMERA_LIMIT)), SoundAlerter.db1.global.savedCamera
+end
+
+function DevTools:SaveCamera()
+    local zoom, factor = self:Camera()
+    if zoom then SoundAlerter.db1.global.savedCamera = { zoom = zoom, factor = factor } end
+end
+
+function DevTools:RestoreCamera()
+    local _, factor, saved = self:Camera()
+    if not saved then return end
+    if InCombatLockdown() then
+        SoundAlerter:Print("Restore the camera after combat.")
+        return
+    end
+    if saved.factor and saved.factor ~= factor then SetCVar(CAMERA_LIMIT, tostring(saved.factor)) end
+    local change = saved.zoom - GetCameraZoom()
+    if change > 0 then
+        CameraZoomOut(change)
+    elseif change < 0 then
+        CameraZoomIn(-change)
+    end
+end
+
 function DevTools:Invalidate()
     memoryReadAt = nil
 end

@@ -27,6 +27,9 @@ local BATTLE_CHANNEL = "Master"
 local battleParams = { throttleSeconds = BATTLE_THROTTLE, outputChannel = BATTLE_CHANNEL }
 local battleState = { count = 0, failed = 0, lastError = nil, spells = 0, waiting = nil, at = nil, match = nil, restriction = nil }
 local restrictionNames
+local CLEANSE_BATCH, CLEANSE_THROTTLE = 50, 2
+local cleanseParams = { throttleSeconds = CLEANSE_THROTTLE, outputChannel = BATTLE_CHANNEL }
+local cleanse = { units = {}, ids = {}, queue = {}, count = 0, failed = 0, pumping = false }
 
 local function RestrictionName(kind)
     if not restrictionNames then
@@ -121,6 +124,74 @@ local function DropBattleVoice(ids, unit, spellID, id)
     battleState.count = battleState.count - 1
 end
 
+local function DropCleanse(saved, unit, spellID, id)
+    pcall(C_UnitAuras.RemoveAuraSound, id)
+    cleanse.ids[unit][spellID] = nil
+    saved[id] = nil
+    cleanse.count = cleanse.count - 1
+end
+
+local function PumpCleanse()
+    cleanse.pumping = false
+    local queue, saved = cleanse.queue, SavedIDs(SoundAlerter)
+    if #queue == 0 or SoundAlerter:AuraSoundRegistrationBlocked() then return end
+    for _ = 1, math.min(CLEANSE_BATCH, #queue / 2) do
+        local spellID = table.remove(queue)
+        local unit = table.remove(queue)
+        cleanseParams.unitToken, cleanseParams.spellID, cleanseParams.soundFileName = unit, spellID, cleanse.file
+        local ok, id = pcall(C_UnitAuras.AddAuraSound, Enum.UnitAuraSoundTrigger.Added, cleanseParams)
+        if ok and type(id) == "number" then
+            cleanse.ids[unit][spellID] = id
+            saved[id] = id
+            cleanse.count = cleanse.count + 1
+        else
+            cleanse.failed = cleanse.failed + 1
+            cleanse.lastError = ok and "no id returned" or tostring(id)
+        end
+    end
+    if #queue > 0 then
+        cleanse.pumping = true
+        C_Timer.After(0, PumpCleanse)
+    end
+end
+
+function SoundAlerter:SyncCleanseSounds()
+    if not cleanse.ready or not self:EngineAuraSoundSupported() then return end
+    local spells = cleanse.spells and self:IsAlertZoneAllowed() and cleanse.spells or nil
+    if not spells and cleanse.count == 0 and #cleanse.queue == 0 then return end
+    local saved, queue = SavedIDs(self), cleanse.queue
+    wipe(queue)
+    cleanse.failed = 0
+    local fresh = cleanse.file ~= cleanse.used
+    cleanse.used = cleanse.file
+    for unit, ids in pairs(cleanse.ids) do
+        for spellID, id in pairs(ids) do
+            if fresh or not (spells and cleanse.units[unit] and spells[spellID]) then DropCleanse(saved, unit, spellID, id) end
+        end
+    end
+    if not spells then return end
+    for unit in pairs(cleanse.units) do
+        local ids = cleanse.ids[unit] or {}
+        cleanse.ids[unit] = ids
+        for spellID in pairs(spells) do
+            if not ids[spellID] and not (unit == "player" and registered[SA_AuraSound.Key(unit, "Added", spellID)]) then
+                queue[#queue + 1] = unit
+                queue[#queue + 1] = spellID
+            end
+        end
+    end
+    if not cleanse.pumping then PumpCleanse() end
+end
+
+function SoundAlerter:WantCleanseSounds(units, spells, file)
+    cleanse.units, cleanse.spells, cleanse.file = units, spells, file
+    self:SyncCleanseSounds()
+end
+
+function SoundAlerter:CleanseSoundSummary()
+    return cleanse.count, #cleanse.queue / 2, cleanse.failed, cleanse.lastError
+end
+
 function SoundAlerter:RemoveAllAuraSounds()
     if not self:EngineAuraSoundSupported() then return end
     self:StopAuraSoundPlay()
@@ -137,20 +208,14 @@ function SoundAlerter:RemoveAllAuraSounds()
     battleArmed, battleAccepted = false, false
     battleParams.outputChannel = BATTLE_CHANNEL
     self.battleVoiceList = nil
+    wipe(cleanse.queue)
+    for unit, map in pairs(cleanse.ids) do
+        for spellID, id in pairs(map) do DropCleanse(ids, unit, spellID, id) end
+    end
 end
 
 function SoundAlerter:AuraSoundRegistrationBlocked()
-    if InCombatLockdown() then
-        self.auraSoundsAfterCombat = true
-        return true
-    end
-    return false
-end
-
-function SoundAlerter:AuraSoundsAfterCombat()
-    if not self.auraSoundsAfterCombat then return end
-    self.auraSoundsAfterCombat = false
-    self:RunAuraSoundSync()
+    return InCombatLockdown() and SA_AfterCombat.Hold("auraSounds", self.RunAuraSoundSync, self)
 end
 
 function SoundAlerter:SyncAuraSounds()
@@ -253,7 +318,7 @@ local function SyncBattleUnit(unit, ids)
     unitGen[unit] = failed == 0 and battleGen or nil
     if failed > 0 and battleAccepted and InCombatLockdown() then
         battleState.waiting = "combat"
-        SoundAlerter.auraSoundsAfterCombat = true
+        SoundAlerter:AuraSoundRegistrationBlocked()
     end
     return added, removed, failed
 end
@@ -376,6 +441,7 @@ function SoundAlerter:RunAuraSoundSync()
     self:RefreshEnemyAuraUnits()
     self:SyncAuraSounds()
     self:SyncBattleVoices()
+    self:SyncCleanseSounds()
 end
 
 function SoundAlerter:OnConfigTableChange(event, appName)
@@ -393,11 +459,13 @@ end
 
 function SoundAlerter:StartAuraSounds()
     self:ClearStaleAuraSounds()
+    cleanse.ready = true
     if self.RegisterEvent then pcall(self.RegisterEvent, self, "ADDON_RESTRICTION_STATE_CHANGED") end
     LibStub("AceConfigRegistry-3.0").RegisterCallback(self, "ConfigTableChange", "OnConfigTableChange")
     self:RefreshEnemyAuraUnits()
     self:SyncAuraSounds()
     self:SyncBattleVoices()
+    self:SyncCleanseSounds()
 end
 
 function SoundAlerter:StopAuraSoundPlay()

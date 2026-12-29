@@ -3,7 +3,7 @@
 ## Title: SoundAlerter
 ## Notes: Voice alerts and chat announcements for critical PvP spells (CC, interrupts, cooldowns).
 ## Author: th3pajay
-## Version: 0.4.15
+## Version: 0.4.16
 ## IconTexture: Interface\AddOns\SoundAlerter\Textures\addon_icon.tga
 ## AddonCompartmentFunc: SoundAlerter_OnAddonCompartmentClick
 ## AddonCompartmentFuncOnEnter: SoundAlerter_OnAddonCompartmentEnter
@@ -22,8 +22,10 @@ profilemodel.lua
 customalertmodel.lua
 debuglog.lua
 zonekind.lua
+aftercombat.lua
 alertrules.lua
 cooldownlearn.lua
+fighttotals.lua
 toaststylemodel.lua
 aurasoundmodel.lua
 secretdisplay.lua
@@ -32,6 +34,13 @@ unitrouting.lua
 SoundAlerter.lua
 aurasound.lua
 consumabledata.lua
+stock.lua
+playerauras.lua
+suppliesmodel.lua
+supplymoments.lua
+bartheme.lua
+dispeldata.lua
+dispelmodel.lua
 actions.lua
 minimapbuttonmodel.lua
 minimapbutton.lua
@@ -89,6 +98,7 @@ drtracker.lua
 minimaptracking.lua
 footstepsmodel.lua
 menufx.lua
+confirmclick.lua
 modulepage.lua
 windowskin.lua
 generaloptions.lua
@@ -100,6 +110,7 @@ damagemeter.lua
 damagemeterstrip.lua
 damagemeterwindow.lua
 damagemetergraph.lua
+dungeonruns.lua
 damagemeterpost.lua
 damagemeteroptions.lua
 honormodel.lua
@@ -118,6 +129,10 @@ footsteps.lua
 spelltestmodel.lua
 spelltest.lua
 noticesmodel.lua
+supplies.lua
+suppliesoptions.lua
+dispels.lua
+dispelsoptions.lua
 notices.lua
 resourcealerts.lua
 spellfinderformat.lua
@@ -137,6 +152,7 @@ profilepage.lua
 customalertpage.lua
 statistics.lua
 debriefframe.lua
+minimappill.lua
 bgresult.lua
 rundebrief.lua
 spelltrackermodel.lua

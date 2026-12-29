@@ -323,7 +323,7 @@ end
 function Voice:SelectPreset(entry)
     if not entry then return end
     self.selectedPreset = entry.saved or entry.preset
-    self.deleteArmedAt, self.updateArmedAt = nil, nil
+    self:PresetConfirm():Disarm()
     self:SyncPresets()
 end
 
@@ -385,16 +385,22 @@ function Voice:SaveCurrentPreset()
     self:LayoutSpells()
 end
 
+function Voice:PresetConfirm()
+    local confirm = self.presetConfirm
+    if not confirm then
+        confirm = SA_ConfirmClick.New(ARM_SECONDS, function(armed)
+            self.presetUpdate.label:SetText(armed == "update" and "Confirm" or "Update")
+            self.presetDelete.label:SetText(armed == "delete" and "Confirm" or "Delete")
+        end)
+        self.presetConfirm = confirm
+    end
+    return confirm
+end
+
 function Voice:UpdateSelectedPreset()
     local entry = self:SelectedEntry(self:PresetList())
     if not (entry and entry.saved) then return end
-    local now = GetTime()
-    if not (self.updateArmedAt and now - self.updateArmedAt <= ARM_SECONDS) then
-        self.updateArmedAt = now
-        self.presetUpdate.label:SetText("Confirm")
-        return
-    end
-    self.updateArmedAt = nil
+    if not self:PresetConfirm():Press("update") then return end
     Model.OverwriteSaved(self:Db(), self.model, entry.saved)
     self.spec.print("Preset updated: " .. entry.name)
     self:SyncPresets()
@@ -403,13 +409,7 @@ end
 function Voice:DeleteSelectedPreset()
     local entry = self:SelectedEntry(self:PresetList())
     if not (entry and entry.saved) then return end
-    local now = GetTime()
-    if not (self.deleteArmedAt and now - self.deleteArmedAt <= ARM_SECONDS) then
-        self.deleteArmedAt = now
-        self.presetDelete.label:SetText("Confirm")
-        return
-    end
-    self.deleteArmedAt = nil
+    if not self:PresetConfirm():Press("delete") then return end
     Model.DeleteSaved(self:Db(), entry.saved)
     self.selectedPreset = nil
     self.spec.print("Preset deleted: " .. entry.name)
@@ -1331,9 +1331,7 @@ function Voice:SyncPresets()
         self.presetApply.frame:SetAlpha(differs and 1 or 0.45)
         self.presetApply.frame:EnableMouse(differs)
         self.presetDelete.frame:SetShown(selected.saved ~= nil)
-        if not self.deleteArmedAt then self.presetDelete.label:SetText("Delete") end
         self.presetUpdate.frame:SetShown(selected.saved ~= nil and (differs or selected.chat == nil))
-        if not self.updateArmedAt then self.presetUpdate.label:SetText("Update") end
     end
     local history = self.history
     local last = history[#history]
@@ -1909,30 +1907,15 @@ function Voice:BuildHeader()
     local resetLabel = Text(reset, 11, COLOR.muted, "RIGHT")
     resetLabel:SetAllPoints(reset)
     resetLabel:SetText("Reset to defaults")
-    local armed = false
+    local confirm = SA_ConfirmClick.New(ARM_SECONDS, function(armed)
+        resetLabel:SetText(armed and "Click again to reset" or "Reset to defaults")
+        Tint(resetLabel, armed and COLOR.accent or COLOR.muted)
+    end)
     reset:SetScript("OnClick", function()
-        if not armed then
-            armed = true
-            resetLabel:SetText("Click again to reset")
-            Tint(resetLabel, COLOR.accent)
-            if C_Timer and C_Timer.After then
-                C_Timer.After(ARM_SECONDS, function()
-                    if armed then
-                        armed = false
-                        resetLabel:SetText("Reset to defaults")
-                        Tint(resetLabel, COLOR.muted)
-                    end
-                end)
-            end
-            return
-        end
-        armed = false
-        resetLabel:SetText("Reset to defaults")
-        Tint(resetLabel, COLOR.muted)
-        self:Reset()
+        if confirm:Press() then self:Reset() end
     end)
     reset:SetScript("OnEnter", function() Tint(resetLabel, COLOR.accent) end)
-    reset:SetScript("OnLeave", function() if not armed then Tint(resetLabel, COLOR.muted) end end)
+    reset:SetScript("OnLeave", function() if not confirm:Is() then Tint(resetLabel, COLOR.muted) end end)
 
     self.tabs = {}
     local x = 0

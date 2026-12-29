@@ -38,6 +38,17 @@ local function crisp(owner, parent, units, color, justify, font)
     return label
 end
 
+local function refont(owner, ppu)
+    if owner.ppu == ppu then return end
+    owner.ppu = ppu
+    local BarUtils = SoundAlerter.BarUtils
+    local texts = owner.texts
+    for index = 1, #texts do
+        local label = texts[index]
+        BarUtils:CrispFont(label, label.crispUnits, ppu, label.crispFont)
+    end
+end
+
 local function flat(parent, layer, sublevel)
     local texture = parent:CreateTexture(nil, layer or "ARTWORK", nil, sublevel)
     texture:SetTexture(Kit.FLAT)
@@ -151,7 +162,7 @@ end
 Frame.Kit = {
     crisp = crisp, flat = flat, shade = shade, barShade = barShade, grow = grow, sectionLabel = sectionLabel,
     recessed = recessed, classColor = classColor, setClassIcon = setClassIcon, spellIcon = spellIcon,
-    ordinal = ordinal, place = place, footRule = footRule,
+    refont = refont, ordinal = ordinal, place = place, footRule = footRule,
 }
 
 local function charStore()
@@ -254,17 +265,6 @@ local function buildShell()
     frame:Hide()
     if UISpecialFrames then table.insert(UISpecialFrames, Frame.NAME) end
     return frame
-end
-
-local function refont(owner, ppu)
-    if owner.ppu == ppu then return end
-    owner.ppu = ppu
-    local BarUtils = SoundAlerter.BarUtils
-    local texts = owner.texts
-    for index = 1, #texts do
-        local label = texts[index]
-        BarUtils:CrispFont(label, label.crispUnits, ppu, label.crispFont)
-    end
 end
 
 local function contentFor(kind)

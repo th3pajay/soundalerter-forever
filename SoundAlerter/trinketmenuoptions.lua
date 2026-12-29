@@ -13,6 +13,8 @@ local SET_COLOR = { 0.24, 0.84, 0.78 }
 local GEAR_COLOR = { 0.74, 0.58, 0.96 }
 local WEAPON_COLOR = { 0.88, 0.66, 0.31 }
 local BUTTON_COLORS = { TRINKET_COLOR, TRINKET_COLOR, SET_COLOR, GEAR_COLOR, WEAPON_COLOR }
+local PLAIN = { bare = true, plate = { 0.04, 0.05, 0.07, 0.72 }, line = TRINKET_COLOR, key = TRINKET_COLOR, edge = TRINKET_COLOR, second = { 0.86, 0.69, 0.38 } }
+local PREVIEW_PAD = 4
 
 local function menu()
     return SoundAlerter.TrinketMenu
@@ -68,7 +70,6 @@ local function weaponText(settings)
     return pairText(1, settings.weapons[1]) .. "\n" .. pairText(2, settings.weapons[2])
 end
 
-local CONSUMABLE_EDGE = { 0.86, 0.69, 0.38 }
 local PREVIEW_ROW_SIZE = 16
 
 local function consumablesText()
@@ -81,6 +82,8 @@ local TrinketPreview = { height = 96 }
 
 function TrinketPreview.build(stage)
     local state = { stage = stage, icons = {} }
+    state.area = stage:CreateTexture(nil, "BACKGROUND")
+    state.skin = SA_BarTheme.Skin(stage, state.area)
     for index = 1, #PREVIEW_ICONS do
         local edge = stage:CreateTexture(nil, "BORDER")
         local icon = stage:CreateTexture(nil, "ARTWORK")
@@ -109,7 +112,6 @@ function TrinketPreview.build(stage)
         icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
         icon:SetPoint("TOPLEFT", edge, "TOPLEFT", 2, -2)
         icon:SetPoint("BOTTOMRIGHT", edge, "BOTTOMRIGHT", -2, 2)
-        edge:SetColorTexture(CONSUMABLE_EDGE[1], CONSUMABLE_EDGE[2], CONSUMABLE_EDGE[3], 1)
         state.consumables[index] = { key = category.key, edge = edge, icon = icon }
     end
     state.caption = stage:CreateFontString(nil, "OVERLAY")
@@ -136,6 +138,16 @@ function TrinketPreview.update(state, settings)
     local size = math.max(14, math.min(rowShown and PREVIEW_ROW_SIZE or 26, settings.iconSize * 0.6))
     local spacing = math.max(2, settings.spacing * 0.6)
     local offsets, width, height = SA_TrinketModel.Layout(settings.orientation, size, spacing, main)
+    local theme = SA_BarTheme.Get(settings.theme, PLAIN)
+    state.area:SetSize(width + PREVIEW_PAD * 2, height + PREVIEW_PAD * 2)
+    state.area:ClearAllPoints()
+    state.area:SetPoint("CENTER", state.stage, "CENTER", 0, 6)
+    if state.theme ~= theme then
+        state.theme = theme
+        state.skin:Paint(theme, 1)
+        for index = 1, 2 do state.icons[index].edge:SetColorTexture(theme.edge[1], theme.edge[2], theme.edge[3], 1) end
+        for _, parts in ipairs(state.consumables) do parts.edge:SetColorTexture(theme.second[1], theme.second[2], theme.second[3], 1) end
+    end
     local keys = { 13, 14, "set", "gear", "weapon" }
     for index = 1, #keys + #state.consumables do
         local parts = state.icons[index] or state.consumables[index - #keys]
@@ -258,6 +270,7 @@ function SoundAlerter:BuildTrinketMenuOptions()
             local active = menu()
             if active then active:RunTest() end
         end, false, "General"),
+        Page.Select("theme", "Theme", "Colours of the plate, its top line, the trinkets, the consumables and the lists. Set, gear, weapon and waiting keep their own colours.", SA_BarTheme.OPTIONS, false, "Look"),
         Page.Select("orientation", "Orientation", "Stack the buttons top to bottom or left to right.", SA_TrinketModel.ORIENTATIONS, false, "Look"),
         Page.Toggle("swapOrder", "Bottom trinket first", "Put the bottom trinket slot first on the bar.", false, "Look"),
         Page.Toggle("slotMarks", "Mark top and bottom", "On a side by side bar, a light blue edge marks the top trinket along its top and the bottom trinket along its bottom.", false, "Look"),

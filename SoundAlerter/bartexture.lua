@@ -1272,7 +1272,7 @@ local function ensureDriver()
 				if step then
 					BarTexture:Update(bar, step)
 				end
-			else
+			elseif not state.geometryHooked then
 				awake = true
 			end
 		end
@@ -1299,6 +1299,7 @@ end
 local function watchGeometry(bar, state)
 	if not (bar.HookScript and hooksecurefunc) then return end
 	bar:HookScript("OnSizeChanged", staleGeometry)
+	bar:HookScript("OnShow", showDriver)
 	for index = 1, #GEOMETRY_SETTERS do
 		local method = GEOMETRY_SETTERS[index]
 		if bar[method] then hooksecurefunc(bar, method, staleGeometry) end

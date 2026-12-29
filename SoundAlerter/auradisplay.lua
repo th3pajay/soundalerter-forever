@@ -122,7 +122,7 @@ function Feed:Create()
     container:SetFlowLayoutGrowthDirection(AnchorUtil.FlowDirection.Right, AnchorUtil.FlowDirection.Down)
     container:SetFlowLayoutAnchorPoint("TOPLEFT")
     local build = style.build
-    container:AddAuraGroup(kind, FILTERS[kind], {
+    container:AddAuraGroup(kind, style.filter or FILTERS[kind], {
         maxFrameCount = style.max,
         sortMethod = AuraContainerSortMethod.AuraInstanceIDOnly,
         sortDirection = AuraContainerSortDirection.Reverse,
@@ -148,6 +148,10 @@ function Feed:Build()
     end
     SA_Secret.Succeed("aura", true)
     return true
+end
+
+function Feed:Turn(axis)
+    if self.container and not InCombatLockdown() then self.container:SetFlowLayoutAxis(AnchorUtil.FlowLayoutAxis[axis]) end
 end
 
 function Feed:Reveal(token)

@@ -1,8 +1,10 @@
 local SoundAlerter = SoundAlerter
+local AfterCombat = SA_AfterCombat
 local TrinketMenu = {}
 
 local Model = SA_TrinketModel
 local COMPAT = SA_COMPAT
+local Stock = SA_Stock
 local Plain = COMPAT.Plain
 local BarUtils = SoundAlerter.BarUtils
 local Tracker = SoundAlerter.SpellTracker
@@ -87,6 +89,7 @@ local SQUEEZE_SCALE = 0.25
 local POP_TIME = 0.12
 local POP_SCALE = 1.15
 local DIVIDER_ALPHA = 0.18
+local THEME_DIVIDER_ALPHA = 0.45
 local BANG_SIZE = 13
 local FLASH_SIZE = 11
 local FLASH_GAP = 3
@@ -146,14 +149,13 @@ local AUTOHIDE_DELAY = 1.5
 local DIAMOND_SIZE = 12
 local PULSE_TIME = 0.5
 local TEST_TIME = 3
-local NUM_BAGS = NUM_BAG_SLOTS or 4
-local LIVE_EVENTS = { "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE_DELAYED", "BAG_UPDATE_COOLDOWN", "UPDATE_BINDINGS", "PLAYER_ENTERING_WORLD", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }
+local LIVE_EVENTS = { "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE_COOLDOWN", "UPDATE_BINDINGS", "PLAYER_ENTERING_WORLD", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }
 local GEAR_EVENTS = { "EQUIPMENT_SETS_CHANGED", "EQUIPMENT_SWAP_FINISHED" }
 
 local LIVE_KEYS = {
     tooltips = true, cooldownNumbers = true, flyout = true,
     fade = true, fadeAlpha = true, fadeDelay = true, activeSet = true,
-    gearMain = true, gearAlt = true, readyGlow = true, weaponHue = true,
+    theme = true, gearMain = true, gearAlt = true, readyGlow = true, weaponHue = true,
 }
 
 local function Lighten(color, amount)
@@ -172,6 +174,12 @@ local LIFT = {
 }
 local SPARK_COLOR = Lighten(TRINKET_COLOR, 0.55)
 local RIPPLE_COLOR = Lighten(SET_COLOR, 0.55)
+local LIST_FILL = { 0.059, 0.071, 0.094 }
+local DIVIDER_COLOR = { 1, 1, 1 }
+local PLAIN = {
+    bare = true, plate = { 0.04, 0.05, 0.07, 0.72 }, line = { 0.227, 0.263, 0.322 }, list = { 0.059, 0.071, 0.094 },
+    key = { 1, 1, 1 }, edge = { 0.66, 0.77, 0.9 }, second = { 0.86, 0.69, 0.38 },
+}
 
 local function Fighting()
     return InCombatLockdown() or Plain(UnitAffectingCombat("player")) == true
@@ -188,30 +196,15 @@ local function ItemIcon(id)
 end
 
 function TrinketMenu:Run(key, fn)
-    if not InCombatLockdown() then
-        self.deferred[key] = nil
+    if not AfterCombat.Hold(key, fn) then
         fn()
         return true
     end
-    if not self.deferred[key] then self.deferredOrder[#self.deferredOrder + 1] = key end
-    self.deferred[key] = fn
     if not self.noticed and self.addon then
         self.noticed = true
         self.addon:Print("Trinket Menu changes apply when combat ends.")
     end
     return false
-end
-
-function TrinketMenu:Flush()
-    if InCombatLockdown() then return end
-    self.noticed = false
-    local order = self.deferredOrder
-    self.deferredOrder = {}
-    for _, key in ipairs(order) do
-        local fn = self.deferred[key]
-        self.deferred[key] = nil
-        if fn then fn() end
-    end
 end
 
 function TrinketMenu:Equipped()
@@ -240,26 +233,22 @@ function TrinketMenu:BagTrinkets()
     local counts = self.consumableCounts
     wipe(counts)
     local categoryOf = self.db.enabled and self.db.consumables and Model.Consumables().categoryOf
-    for bag = 0, NUM_BAGS do
-        for slot = 1, COMPAT.ContainerSlots(bag) do
-            local id = COMPAT.ContainerItemID(bag, slot)
-            if id and categoryOf and categoryOf[id] then
-                counts[id] = true
-            elseif id then
-                local equipLoc, icon = COMPAT.ItemBasics(id)
-                local equipSlot = wantWeapons and Model.WEAPON_SLOTS[equipLoc]
-                if equipLoc == "INVTYPE_TRINKET" then
-                    owned[id] = true
-                    list[#list + 1] = { id = id, bag = bag, slot = slot, icon = icon, name = COMPAT.ItemName(id) }
-                elseif equipSlot then
-                    owned[id] = true
-                    weapons[#weapons + 1] = { id = id, bag = bag, slot = slot, icon = icon, name = COMPAT.ItemName(id), equipSlot = equipSlot }
-                end
+    local total, ids, bagOf, slotOf = Stock.Slots()
+    for index = 1, total do
+        local id = ids[index]
+        if categoryOf and categoryOf[id] then
+            counts[id] = Stock.Count(id) or 1
+        else
+            local equipLoc, icon = COMPAT.ItemBasics(id)
+            local equipSlot = wantWeapons and Model.WEAPON_SLOTS[equipLoc]
+            if equipLoc == "INVTYPE_TRINKET" then
+                owned[id] = true
+                list[#list + 1] = { id = id, bag = bagOf[index], slot = slotOf[index], icon = icon, name = COMPAT.ItemName(id) }
+            elseif equipSlot then
+                owned[id] = true
+                weapons[#weapons + 1] = { id = id, bag = bagOf[index], slot = slotOf[index], icon = icon, name = COMPAT.ItemName(id), equipSlot = equipSlot }
             end
         end
-    end
-    if categoryOf then
-        for id in pairs(counts) do counts[id] = COMPAT.ItemCount(id) or 1 end
     end
     self.bagCache, self.bagWeapons, self.owned = list, weapons, owned
     return list
@@ -595,6 +584,7 @@ function TrinketMenu:RefreshCrisp()
         PlaceText(text, ppu)
     end
     self:MarkSlots()
+    for _, plate in ipairs(self.plates) do self:PaintPlate(plate) end
 end
 
 local function MarkEdge(face, edge, thick, pixel)
@@ -737,6 +727,7 @@ function TrinketMenu:Dress(button, color, split)
     local face = CreateFrame("Frame", nil, button, "BackdropTemplate")
     face:SetAllPoints(button)
     button.face = face
+    self.faces[#self.faces + 1] = face
     face.color, face.base, face.tint = color, color, color
     BarUtils:CreateBackdrop(face, color[1], color[2], color[3], 1, nil, nil, nil, nil, nil, 8, 1)
 
@@ -1143,6 +1134,8 @@ function TrinketMenu:CreateList()
     list.notch:SetSize(NOTCH_SIZE, NOTCH_SIZE)
     list.notch:SetRotation(math.rad(45))
     list:Hide()
+    self.list = list
+    self:PaintList()
     return list
 end
 
@@ -1232,14 +1225,14 @@ end
 function TrinketMenu:PaintConsumable(key)
     local state, button = self:ConsumableState(key), self.buttons[key]
     if not button then return end
-    local face = button.face
-    local shown = state.shown or Model.ResolveActive(self.db.consumableActive[key] or 0, state.ids, self:ConsumableCounts())
+    local face, counts = button.face, self:ConsumableCounts()
+    local shown = state.shown or Model.ResolveActive(self.db.consumableActive[key] or 0, state.ids, counts)
     if face.shownID ~= shown then
         face.shownID = shown
         local _, icon = COMPAT.ItemBasics(shown)
         face.texture:SetTexture(icon or Model.Consumables().byKey[key].icon or UNKNOWN_ICON)
     end
-    local count = self.consumableCounts[shown] or 0
+    local count = counts[shown] or 0
     SetCharges(face, tostring(count), count > 0 and "plenty" or "spent")
     local pending = state.pending
     face.badge:SetShown(pending ~= false)
@@ -1577,6 +1570,55 @@ function TrinketMenu:CreateDiamond()
     self.diamond = diamond
 end
 
+function TrinketMenu:PaintPlate(plate)
+    local theme = self.look
+    local bare = theme.bare and 1 or 0
+    plate:SetBackdropColor(PLAIN.plate[1], PLAIN.plate[2], PLAIN.plate[3], PLAIN.plate[4] * bare)
+    plate:SetBackdropBorderColor(1, 1, 1, 0.06 * bare)
+    plate.skin:SetShown(not theme.bare)
+    if not theme.bare then plate.skin:Paint(theme, 1 / self:PixelScale()) end
+    for _, line in ipairs(plate.holder.dividers or {}) do
+        line:SetColorTexture(DIVIDER_COLOR[1], DIVIDER_COLOR[2], DIVIDER_COLOR[3], self.dividerAlpha)
+    end
+end
+
+function TrinketMenu:PaintList()
+    local list = self.list
+    if not list then return end
+    list:SetBackdropColor(LIST_FILL[1], LIST_FILL[2], LIST_FILL[3], 0.92)
+    list:SetBackdropBorderColor(LIST_EDGE[1], LIST_EDGE[2], LIST_EDGE[3], 1)
+    list.notch:SetColorTexture(LIST_EDGE[1], LIST_EDGE[2], LIST_EDGE[3], 1)
+end
+
+function TrinketMenu:ApplyTheme()
+    local theme = SA_BarTheme.Get(self.db.theme, PLAIN)
+    if self.look == theme then return end
+    self.look = theme
+    local Fill = SA_BarTheme.Fill
+    Fill(TRINKET_COLOR, theme.edge)
+    Fill(CONSUMABLE_COLOR, theme.second)
+    Fill(LIFT[TRINKET_COLOR], Lighten(TRINKET_COLOR, HOVER_LIFT))
+    Fill(LIFT[CONSUMABLE_COLOR], Lighten(CONSUMABLE_COLOR, HOVER_LIFT))
+    Fill(SPARK_COLOR, Lighten(TRINKET_COLOR, 0.55))
+    Fill(LIST_EDGE, theme.line)
+    Fill(LIST_FILL, theme.list or theme.plate)
+    Fill(DIVIDER_COLOR, theme.key)
+    self.dividerAlpha = theme.bare and DIVIDER_ALPHA or THEME_DIVIDER_ALPHA
+    if not self.bar then return end
+    self.controls:Reset()
+    self:PaintList()
+    for _, plate in ipairs(self.plates) do self:PaintPlate(plate) end
+    for _, face in ipairs(self.faces) do
+        face.tint = false
+        Tint(face)
+        if face.comet then
+            for index, spark in ipairs(face.comet.sparks) do
+                spark:SetVertexColor(SPARK_COLOR[1], SPARK_COLOR[2], SPARK_COLOR[3], COMET_ALPHA * SPARKS[index][2])
+            end
+        end
+    end
+end
+
 local function MakePlate(holder)
     local plate = CreateFrame("Frame", nil, holder, "BackdropTemplate")
     plate:SetPoint("TOPLEFT", -PLATE_PAD, PLATE_PAD)
@@ -1584,6 +1626,9 @@ local function MakePlate(holder)
     plate:SetFrameLevel(holder:GetFrameLevel())
     BarUtils:CreateBackdrop(plate, 1, 1, 1, 0.06, BarUtils.BACKDROP_TEXTURES.Solid, 0.04, 0.05, 0.07, 0.72, 8, 2)
     plate.stretch = false
+    plate.holder, plate.skin = holder, SA_BarTheme.Skin(plate)
+    TrinketMenu.plates[#TrinketMenu.plates + 1] = plate
+    TrinketMenu:PaintPlate(plate)
     return plate
 end
 
@@ -1629,7 +1674,7 @@ function TrinketMenu:PlaceDividers(holder, list, size, horizontal)
         local line = lines[index]
         if not line then
             line = holder:CreateTexture(nil, "ARTWORK")
-            line:SetColorTexture(1, 1, 1, DIVIDER_ALPHA)
+            line:SetColorTexture(DIVIDER_COLOR[1], DIVIDER_COLOR[2], DIVIDER_COLOR[3], self.dividerAlpha)
             lines[index] = line
         end
         line:ClearAllPoints()
@@ -2412,7 +2457,8 @@ TrinketMenu.controls = SA_TrinketControls.New(Host)
 
 function TrinketMenu:OnEvent(event, arg)
     if event == "PLAYER_REGEN_ENABLED" then
-        self:Flush()
+        self.noticed = false
+        AfterCombat.Flush()
         self.controls:Combat(false)
         if not self.bar then return end
         self:ArmWeapon()
@@ -2432,6 +2478,7 @@ function TrinketMenu:OnEvent(event, arg)
         if not trinket and not weapon and not self:GearLive() then return end
         self:ForgetGear()
         if trinket or weapon then
+            Stock.Recheck()
             self:ForgetBags()
             self:PaintCooldowns()
         end
@@ -2448,11 +2495,6 @@ function TrinketMenu:OnEvent(event, arg)
         self:ForgetGear()
         self:Paint()
         self.swap:GearSwapFinished()
-    elseif event == "BAG_UPDATE_DELAYED" then
-        self:ForgetBags()
-        self:ForgetGear()
-        self.controls:Refresh()
-        if self:WeaponShown() or self:ConsumablesShown() then self:QueuePaint() end
     elseif event == "BAG_UPDATE_COOLDOWN" then
         self:PaintCooldowns()
     elseif event == "UPDATE_BINDINGS" then
@@ -2461,6 +2503,7 @@ function TrinketMenu:OnEvent(event, arg)
         self:RefreshCrisp()
     elseif event == "PLAYER_ENTERING_WORLD" then
         self:RefreshCrisp()
+        Stock.Recheck()
         self:ForgetBags()
         self:ForgetGear()
         self.gearUsable = nil
@@ -2473,6 +2516,14 @@ end
 
 function TrinketMenu:GetSettings()
     return self.db
+end
+
+local function onBags()
+    if not TrinketMenu.bar then return end
+    TrinketMenu:ForgetBags()
+    TrinketMenu:ForgetGear()
+    TrinketMenu.controls:Refresh()
+    if TrinketMenu:WeaponShown() or TrinketMenu:ConsumablesShown() then TrinketMenu:QueuePaint() end
 end
 
 function TrinketMenu:Listen(on)
@@ -2488,6 +2539,7 @@ function TrinketMenu:Listen(on)
             pcall(on and events.RegisterEvent or events.UnregisterEvent, events, event)
         end
     end
+    Stock.Watch("trinketmenu", on and onBags or nil)
     if on then
         self:ForgetBags()
         self:ForgetGear()
@@ -2499,8 +2551,9 @@ function TrinketMenu:Apply(changedKey)
     local db = self.db
     self.gearUsable = nil
     self:Listen(db.enabled)
+    self:ApplyTheme()
     if not self.bar then
-        if db.enabled then self:Run("create", BuildNow) end
+        if db.enabled then self:Run("trinketCreate", BuildNow) end
         return
     end
     if not db.enabled then
@@ -2514,7 +2567,7 @@ function TrinketMenu:Apply(changedKey)
     end
     if not live then
         self:ForgetBags()
-        self:Run("layout", ApplyLayoutNow)
+        self:Run("trinketLayout", ApplyLayoutNow)
     end
     self:ApplyFade()
     self:PaintNumbers()
@@ -2544,13 +2597,13 @@ end
 
 function TrinketMenu:Initialize()
     if self.initialized then return end
-    self.deferred, self.deferredOrder = {}, {}
     self.equipped = {}
     self.consumableStates, self.consumableCounts = {}, {}
     self.idleSince = GetTime()
     self.screen = BarUtils:Anchors()
     self.screen:SetSnap(SNAP_GAP)
     self.holders, self.docks, self.placed = {}, {}, {}
+    self.plates, self.faces = {}, {}
 
     local events = CreateFrame("Frame")
     events:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -2570,4 +2623,4 @@ local function SwitchProfile(module)
     module:ForgetGear()
     module:Apply(nil)
 end
-SA_Modules.Register({ key = "TrinketMenu", module = TrinketMenu, db = "trinketMenu", title = "Trinket Menu", nav = { section = "Displays", order = 28 }, options = "BuildTrinketMenuOptions", enabled = { "enabled" }, profile = SwitchProfile, check = Model.ValidSetting })
+SA_Modules.Register({ key = "TrinketMenu", module = TrinketMenu, db = "trinketMenu", whole = true, title = "Trinket Menu", nav = { section = "Displays", order = 28 }, options = "BuildTrinketMenuOptions", enabled = { "enabled" }, profile = SwitchProfile, check = Model.ValidSetting })

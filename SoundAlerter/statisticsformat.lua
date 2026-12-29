@@ -232,11 +232,7 @@ end
 
 function Format.Ago(now, at)
     if not at or at <= 0 then return "never" end
-    local seconds = math.max(0, (now or at) - at)
-    if seconds < 90 then return "just now" end
-    if seconds < 5400 then return string.format("%d min ago", math.floor(seconds / 60 + 0.5)) end
-    if seconds < 129600 then return string.format("%d h ago", math.floor(seconds / 3600 + 0.5)) end
-    return string.format("%d d ago", math.floor(seconds / 86400 + 0.5))
+    return SA_EnemyRow.Ago((now or at) - at)
 end
 
 local function dangerLabel(value)

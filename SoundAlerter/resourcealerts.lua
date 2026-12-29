@@ -20,7 +20,6 @@ local POWER_EVENTS = { "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER" }
 local GLOBAL_EVENTS = { "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED", "UNIT_PET" }
 local ROOTS = "roots"
 local ITEMS = "items"
-local ITEM_EVENTS = { "BAG_UPDATE_DELAYED", "BAG_UPDATE_COOLDOWN" }
 local WAKE_PAD = 0.05
 local COMPAT = SA_COMPAT
 
@@ -254,7 +253,7 @@ function CustomAlerts:ResolveItem(key)
     if not ids then return nil, nil end
     local total, first = 0, nil
     for index = 1, #ids do
-        local count = COMPAT.ItemCount(ids[index])
+        local count = SA_Stock.Count(ids[index])
         if count == nil then return nil, nil end
         if count > 0 then
             total = total + count
@@ -411,11 +410,17 @@ function CustomAlerts:UnitFrame(token)
     return frame
 end
 
+local function onBags()
+    CustomAlerts.bagsDirty = true
+    CustomAlerts:Request(ITEMS)
+end
+
 function CustomAlerts:RegisterNeeds()
     local frame = self.frame
     frame:UnregisterAllEvents()
     for _, unitFrame in pairs(self.unitFrames) do unitFrame:UnregisterAllEvents() end
     local any = #self.active > 0 or #self.sounders > 0
+    SA_Stock.Watch("alerts", any and self.needs.item and onBags or nil)
     if not any then return end
     for _, event in ipairs(GLOBAL_EVENTS) do frame:RegisterEvent(event) end
     local needs = self.needs
@@ -423,9 +428,7 @@ function CustomAlerts:RegisterNeeds()
     if needs.focus then frame:RegisterEvent("PLAYER_FOCUS_CHANGED") end
     if needs.party then frame:RegisterEvent("GROUP_ROSTER_UPDATE") end
     if needs.form then frame:RegisterEvent("UPDATE_SHAPESHIFT_FORM") end
-    if needs.item then
-        for _, event in ipairs(ITEM_EVENTS) do frame:RegisterEvent(event) end
-    end
+    if needs.item then frame:RegisterEvent("BAG_UPDATE_COOLDOWN") end
     local player = self:UnitFrame("player")
     player:RegisterUnitEvent("UNIT_FACTION", "player")
     if needs.aura then player:RegisterUnitEvent("UNIT_AURA", "player") end
@@ -655,11 +658,6 @@ function CustomAlerts:Flash(alert, spellID)
 end
 
 function CustomAlerts:OnEvent(event)
-    if event == "BAG_UPDATE_DELAYED" then
-        self.bagsDirty = true
-        self:Request(ITEMS)
-        return
-    end
     if event == "BAG_UPDATE_COOLDOWN" then
         self:Request(ITEMS)
         return
@@ -746,4 +744,4 @@ function CustomAlerts:Initialize()
 end
 
 SoundAlerter.CustomAlerts = CustomAlerts
-SA_Modules.Register({ key = "CustomAlerts", module = CustomAlerts, db = "customAlerts", title = "Custom alerts", nav = { section = "Tools", order = 33 }, options = "BuildCustomAlertOptions" })
+SA_Modules.Register({ key = "CustomAlerts", module = CustomAlerts, db = "customAlerts", whole = true, title = "Custom alerts", nav = { section = "Tools", order = 33 }, options = "BuildCustomAlertOptions" })

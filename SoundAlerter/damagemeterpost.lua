@@ -115,14 +115,29 @@ end
 local function GoldList(kind, cap, share)
     return function(view, rows)
         local book = view.book
-        local _, items, _, all = Gold.Totals(book)
-        local list = Gold.Ranked(book[kind], kind, cap, goldPool)
+        local _, _, _, all = Gold.Totals(book)
+        local list = Gold.Ranked(book[kind], kind == "items" and "best" or kind, cap, goldPool)
         for i = 1, #list do
             local entry = list[i]
             local count = kind == "items" and entry[4] > 1 and " x" .. entry[4] or ""
             rows[i] = entry[1] .. count .. " " .. Coins(entry[2]) .. (share and Percent(entry[2], all) or "")
         end
-        return Coins(kind == "items" and items or kind == "rewards" and book.quest or all)
+        return Coins(kind == "items" and book.best or kind == "rewards" and book.quest or all)
+    end
+end
+
+local ZoneTotals = GoldList("zones", 2, true)
+
+local function Zones(view, rows)
+    if view.zoneList ~= "rates" then return ZoneTotals(view, rows) end
+    local list = Gold.Ranked(view.book.zones, "rates", 2, goldPool)
+    for i = 1, #list do rows[i] = list[i][1] .. " " .. (list[i][2] < 0 and "-" or Coins(list[i][2])) end
+end
+
+local function Entries(view, rows)
+    for i = 1, #view.entries do
+        local entry = view.entries[i]
+        rows[i] = string.format("%s %d left, next at about %s", entry.name, entry.left, SoundAlerter.DamageMeterRuns.At(entry.free))
     end
 end
 
@@ -154,7 +169,8 @@ local LISTS = {
     income = { label = "Income", fill = Income, gold = true },
     items = { label = "Top items", fill = GoldList("items", 3), gold = true },
     quests = { label = "Quests", fill = GoldList("rewards", 3), gold = true },
-    zones = { label = "Zones", fill = GoldList("zones", 2, true), gold = true },
+    zones = { label = function(view) return view.zoneList == "rates" and "Gold per hour by zone" or "Zones" end, fill = Zones, gold = true },
+    entries = { label = "Dungeon entries this hour", fill = Entries, free = true },
 }
 
 local TABS = {
@@ -165,6 +181,7 @@ local TABS = {
     GRAPH = { "pulls", "compare" },
     COMPARE = { "compare", "pulls" },
     GOLD = { "income", "items", "quests", "zones" },
+    RUNS = { "entries" },
 }
 
 local function Keys(view)
@@ -182,6 +199,7 @@ local probe = {}
 
 local function Fill(view, list, rows)
     Wipe(rows)
+    if list.free then return list.fill(view, rows) end
     if list.gold then
         if not view.book.touched then return nil end
     elseif not view.session then
@@ -221,7 +239,7 @@ function Post.Lines(view, key, limit, out)
     if limit > 0 and limit < count then count = limit end
     if count > Post.MAX_ROWS then count = Post.MAX_ROWS end
     local label = type(list.label) == "function" and list.label(view) or list.label
-    local place = list.place and list.place(view) or list.gold and FRAME[view.frame] or view.session and Place(view, view.session)
+    local place = list.place and list.place(view) or list.gold and FRAME[view.frame] or not list.free and view.session and Place(view, view.session)
     out[1] = Post.Clean(label .. (place and ", " .. place or "") .. (total and ": " .. total or ""))
     for i = 1, count do out[i + 1] = Post.Clean((list.plain and "" or i .. ". ") .. probe[i]) end
     return out
@@ -270,10 +288,11 @@ do
 local SoundAlerter = SoundAlerter
 local Post = SA_MeterPost
 local Plain = SA_COMPAT.Plain
+local Kit = SoundAlerter.DamageMeterKit
 local View = {}
 
 View.MENU_W, View.PAD, View.CELL, View.GAP, View.PREVIEW_H = 250, 8, 17, 3, 12
-View.FEEDBACK = 2
+View.FEEDBACK, View.LEVEL = 2, 60
 View.RESULT = { combat = "After combat", blocked = "Chat is locked", wait = "Wait a moment", failed = "Not sent", empty = "Nothing to post", shown = "Shown in your chat" }
 
 local state, source, lists, lines, picks = {}, {}, {}, {}, {}
@@ -293,36 +312,14 @@ local function ReadState()
     return state
 end
 
-local function ReadSource()
-    local window = View.window
-    local panes, session = window.panes, window.session
-    for key in pairs(source) do source[key] = nil end
-    source.tab, source.session, source.store, source.stat = window.tab, session, window.meter:Store(), window.stat
-    source.kindText, source.memberRows = SoundAlerter.DamageMeterKit.KindText, window.MEMBER_ROWS
-    if window.tab == "PARTY" then
-        local member = session and window.memberPick and session.members[window.memberPick]
-        if member then
-            source.member, source.memberSpells, source.memberScope = member.name, panes.PARTY.memberSpells, panes.PARTY.memberScope
-        end
-    elseif window.tab == "GRAPH" then
-        local pane = panes.GRAPH
-        source.graph, source.metric = pane.view, pane.metric
-        source.run = pane.view == "pull" and SA_MeterModel.LastRun(source.store, session) or nil
-    elseif window.tab == "GOLD" then
-        source.book, source.frame = SoundAlerter.DamageMeterGold.Book(panes.GOLD, session), panes.GOLD.frame
-    end
-    return source
-end
-
 local function Settings() return View.window.meter:GetSettings() end
 
 local function Button(parent, width, height, size)
-    local window = View.window
     local button = CreateFrame("Button", nil, parent)
     button:SetSize(width, height)
-    button.back = window.Paint(button, window.COLOR.row)
+    button.back = Kit.Paint(button, Kit.COLOR.row)
     button.back:SetAllPoints()
-    button.label = window:Text(button, size or 10, window.COLOR.muted, "CENTER")
+    button.label = Kit.Text(button, size or 10, Kit.COLOR.muted, "CENTER")
     button.label:SetPoint("LEFT", button, "LEFT", 3, 0)
     button.label:SetPoint("RIGHT", button, "RIGHT", -3, 0)
     button:SetScript("OnEnter", function() if not button.off then button.label:SetTextColor(1, 1, 1) end end)
@@ -331,7 +328,7 @@ local function Button(parent, width, height, size)
 end
 
 function View.Light(button, on, off)
-    local COLOR = View.window.COLOR
+    local COLOR = Kit.COLOR
     button.on, button.off = on, off
     local back = on and COLOR.accent or COLOR.row
     button.back:SetVertexColor(back[1], back[2], back[3], on and 0.33 or back[4] or 1)
@@ -359,8 +356,8 @@ local function Feedback(text)
     end)
 end
 
-function View.Build(window, body, right)
-    View.window = window
+function View.Build(window, content, body, right)
+    View.window, View.content, View.body = window, content, body
     local arrow = Button(body, 18, 18)
     arrow:SetPoint("RIGHT", right, "LEFT", -6, 0)
     arrow.label:SetText("^")
@@ -375,20 +372,19 @@ function View.Build(window, body, right)
 end
 
 local function BuildMenu()
-    local window = View.window
-    local menu = CreateFrame("Frame", nil, window.content)
-    menu:SetFrameLevel(window.PICK_LEVEL)
-    menu:SetPoint("BOTTOMRIGHT", window.body, "BOTTOMRIGHT", 0, 22)
+    local menu = CreateFrame("Frame", nil, View.content)
+    menu:SetFrameLevel(View.LEVEL)
+    menu:SetPoint("BOTTOMRIGHT", View.body, "BOTTOMRIGHT", 0, 22)
     menu:SetWidth(View.MENU_W)
     menu:EnableMouse(true)
-    window.Paint(menu, { 0.02, 0.024, 0.032, 0.98 }):SetAllPoints()
-    window.Edges(menu)
-    menu.what = window:Text(menu, 10, window.COLOR.dim, "LEFT")
+    Kit.Paint(menu, { 0.02, 0.024, 0.032, 0.98 }):SetAllPoints()
+    Kit.Edges(menu)
+    menu.what = Kit.Text(menu, 10, Kit.COLOR.dim, "LEFT")
     menu.what:SetPoint("TOPLEFT", menu, "TOPLEFT", View.PAD, -View.PAD)
     menu.what:SetText("What")
-    menu.rowsTitle = window:Text(menu, 10, window.COLOR.dim, "LEFT")
+    menu.rowsTitle = Kit.Text(menu, 10, Kit.COLOR.dim, "LEFT")
     menu.rowsTitle:SetText("Rows")
-    menu.sendTitle = window:Text(menu, 10, window.COLOR.dim, "LEFT")
+    menu.sendTitle = Kit.Text(menu, 10, Kit.COLOR.dim, "LEFT")
     menu.sendTitle:SetText("Post to")
     menu.lists, menu.rows, menu.channels, menu.preview = {}, {}, {}, {}
     local inner = View.MENU_W - View.PAD * 2
@@ -396,7 +392,7 @@ local function BuildMenu()
         local button = Button(menu, (inner - View.GAP) / 2, View.CELL)
         button:SetScript("OnClick", function()
             if button.off then return end
-            picks[window.tab] = button.key
+            picks[source.tab] = button.key
             View.Refresh()
         end)
         menu.lists[i] = button
@@ -417,7 +413,7 @@ local function BuildMenu()
         menu.channels[i] = button
     end
     for i = 1, Post.MAX_ROWS + 1 do
-        local text = window:Text(menu, 10, i == 1 and window.COLOR.text or window.COLOR.muted, "LEFT")
+        local text = Kit.Text(menu, 10, i == 1 and Kit.COLOR.text or Kit.COLOR.muted, "LEFT")
         text:SetWidth(inner)
         menu.preview[i] = text
     end
@@ -441,7 +437,7 @@ end
 
 local function DrawMenu()
     local menu, settings = View.menu, Settings()
-    local view = ReadSource()
+    local view = View.window:Shown(source)
     local _, key = Post.Lists(view, picks[view.tab], lists)
     Post.Lines(view, key, settings.postRows, lines)
     for i, entry in ipairs(lists) do
@@ -500,9 +496,8 @@ function View.Refresh()
     if View.IsOpen() then DrawMenu() end
 end
 
-function View.Sync()
-    local window = View.window
-    local shown = window.tab ~= "?"
+function View.Sync(tab)
+    local shown = tab ~= "?"
     if View.button:IsShown() ~= shown then
         View.button:SetShown(shown)
         View.arrow:SetShown(shown)
@@ -542,16 +537,16 @@ function View.Toggle()
         Feedback(View.RESULT.combat)
         return false
     end
-    if window.picker then window.picker:Hide() end
+    window:ClosePicker()
     if not View.menu then BuildMenu() end
     View.menu:Show()
     View.Refresh()
-    if window.ppu then window:Fonts() end
+    Kit.CrispNew()
     return true
 end
 
 local function Send(channel)
-    local view = ReadSource()
+    local view = View.window:Shown(source)
     local _, key = Post.Lists(view, picks[view.tab], lists)
     Post.Lines(view, key, Settings().postRows, lines)
     if #lines == 0 then

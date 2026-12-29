@@ -25,9 +25,10 @@ secret value may only be passed to a display sink or checked with `issecretvalue
 
 ## Client APIs and events
 
-- Handlers take the payload the client documents (`Blizzard_APIDocumentationGenerated`), in that
-  order. Many unit events pass the unit first (`LOSS_OF_CONTROL_ADDED(unitTarget, effectIndex)`), and a
-  plain `RegisterEvent` delivers them for every unit: filter on the unit, or register for one unit.
+- Handlers take the payload the client documents (`Blizzard_APIDocumentationGenerated`; `AGENTS.md`
+  says where to find it), in that order. Many unit events pass the unit first
+  (`LOSS_OF_CONTROL_ADDED(unitTarget, effectIndex)`), and a plain `RegisterEvent` delivers them for
+  every unit: filter on the unit, or register for one unit.
 - New calls use the `C_*` namespace directly, or the shim in `soundalerter-constants.lua` when the
   surrounding code expects the old positional form.
 - Optional or version-dependent APIs are checked for existence and called through `pcall`; a missing API
@@ -42,12 +43,18 @@ secret value may only be passed to a display sink or checked with `issecretvalue
 - Overlay frames on Blizzard's secure buttons are created and anchored out of combat; in combat only
   our own frames are shown or hidden.
 
+## Automation
+
+- One click or key press by the player uses at most one item, through the game's secure button. Flag
+  any code that uses, applies, moves or buys an item, clicks a button or answers a popup by itself,
+  and any timer, repeat or chain behind a button.
+
 ## State and performance
 
 - Every cache, buffer or per-player table has a cap and an eviction rule; nothing grows for the life of
   the session.
-- Prefer events to `OnUpdate`. An unavoidable `OnUpdate` is throttled, stops when idle, and lives in a
-  shared helper rather than being duplicated per module.
+- Prefer events to `OnUpdate`. An unavoidable `OnUpdate` stops when idle, and is throttled unless it
+  draws per-frame motion.
 - Hot paths (per alert, per event, per frame) allocate nothing after warm-up: reused tables, pooled
   frames, upvalues instead of repeated global lookups.
 - Text that depends on data is rebuilt only when that data changes (a version counter), not on every
@@ -60,13 +67,22 @@ secret value may only be passed to a display sink or checked with `issecretvalue
 - Every new setting ships with its `defaults.lua` entry in the same change, so no option reads as nil on
   a fresh profile. A removed setting is added to `SA_ProfileCleanup` with a new `PASS`.
 - Destructive actions (delete, reset, replace) ask for a second click.
+- A new action is a named button or menu item that works both ways (add and remove), not a Ctrl, Alt
+  or Shift gesture.
+- Scale animations in one group multiply, and finished ones keep their end factor until the group
+  ends: chained steps use factors relative to the running product.
+- Text pops by stepping `SetTextScale` and resetting it to 1. A Scale animation leaves static text
+  smeared after it ends.
 
 ## Change hygiene
 
 - Do what was asked and nothing more: no helper abstraction for a one-off, no compatibility shim for
   removed code.
-- A behaviour change updates `README.md` (and `CHANGELOG.md` for the release) in the same change. The
-  TOC `## Version` and the README badge move together, once per batch.
+- A behaviour change updates `README.md` and `CHANGELOG.md` in the same change. Every changelog edit
+  also updates `QuickStart.WHATS_NEW` in `quickstart.lua`: one short item per bullet of the top
+  version, in the same order.
+- The TOC `## Version`, the README develop badge, the top changelog heading and `WHATS_NEW.version`
+  move together, once per batch.
 - Imported or received data (profile texts, addon messages) is validated field by field against an
   allow-list and size limits before it touches saved variables; invalid entries are dropped and
   counted, never trusted.

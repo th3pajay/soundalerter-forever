@@ -86,12 +86,6 @@ function SA_GlobalMap.Mode(previous, stitched, zoom, mapType)
     return "rings"
 end
 
-function SA_GlobalMap.Ago(seconds)
-    seconds = math.max(0, math.floor(seconds))
-    if seconds < 60 then return seconds .. " s ago" end
-    return math.floor(seconds / 60) .. " min ago"
-end
-
 local DIRS = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
 local STEALTH = { ROGUE = true, DRUID = true }
 local HOT_COUNT, HOT_GROUP, HOT_RANGE = 5, 3, 200
@@ -238,7 +232,7 @@ end
 function SA_GlobalMap.ReportLine(record, zoneName, className, age)
     local level = type(record.level) == "number" and record.level >= 0 and tostring(record.level) or "??"
     local where = zoneName ~= "" and zoneName or "unknown zone"
-    return string.format("Enemy %s (%s %s) at %s %s, %s, %s", record.name or "?", level, className or "?", where, SA_GlobalMap.SpotText(record.cx, record.sx), SA_GlobalMap.SpotText(record.cy, record.sy), SA_GlobalMap.Ago(age))
+    return string.format("Enemy %s (%s %s) at %s %s, %s, %s", record.name or "?", level, className or "?", where, SA_GlobalMap.SpotText(record.cx, record.sx), SA_GlobalMap.SpotText(record.cy, record.sy), SA_EnemyRow.Ago(age, true))
 end
 
 function SA_GlobalMap.CopyLine(record, zoneName, raceName, className)
@@ -477,7 +471,7 @@ local function ShowTip(owner)
     GameTooltip:AddLine(record.name, color.r, color.g, color.b)
     local level = record.level and tostring(record.level) or "??"
     GameTooltip:AddLine(level .. " " .. (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[record.class] or record.class), 1, 1, 1)
-    GameTooltip:AddLine("Last seen " .. M.Ago(now - record.lastSeen), 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("Last seen " .. SA_EnemyRow.Ago(now - record.lastSeen, true), 0.8, 0.8, 0.8)
     if owner.badgeOn and owner.shownCount then
         MarkMenu.AddSpotMembers(record, owner.shownCount - 1, now)
     end
@@ -487,7 +481,7 @@ local function ShowTip(owner)
         GameTooltip:AddLine(BAND_TEXT[record.band] or "", 0.6, 0.65, 0.7)
     end
     if tier.tip >= 3 then
-        GameTooltip:AddLine("Via " .. (SOURCE_TEXT[record.source] or "?") .. ", first seen " .. M.Ago(now - record.firstSeen), 0.6, 0.65, 0.7)
+        GameTooltip:AddLine("Via " .. (SOURCE_TEXT[record.source] or "?") .. ", first seen " .. SA_EnemyRow.Ago(now - record.firstSeen, true), 0.6, 0.65, 0.7)
     end
     AddHitLines(record)
     GameTooltip:AddLine(owner.onWorldMap and HINT_MAP or HINT_PIN, 0.55, 0.58, 0.64)
@@ -1897,7 +1891,7 @@ function Enemy.RowTip(record)
     local race = Enemy.RaceName(record.race)
     GameTooltip:AddLine(Enemy.LevelText(record) .. " " .. (race and (race .. " ") or "") .. Enemy.ClassName(record.class), 1, 1, 1)
     GameTooltip:AddLine(Enemy.Where(record.mapID, record.cx, record.cy, record.sx, record.sy), 0.8, 0.8, 0.8)
-    GameTooltip:AddLine("Last seen " .. M.Ago(GetTime() - record.lastSeen), 0.6, 0.65, 0.7)
+    GameTooltip:AddLine("Last seen " .. SA_EnemyRow.Ago(GetTime() - record.lastSeen, true), 0.6, 0.65, 0.7)
     AddHitLines(record)
     GameTooltip:AddLine("Right-click: Hit List and actions", 0.55, 0.58, 0.64)
 end
@@ -1929,7 +1923,7 @@ function Enemy.FillDetail(window, fields, record)
     if record.prevMapID and (record.prevMapID ~= record.mapID or record.prevCx ~= record.cx or record.prevCy ~= record.cy) then
         facts = facts .. "\nCame from: " .. Enemy.Where(record.prevMapID, record.prevCx, record.prevCy)
     end
-    facts = facts .. "\nLast seen " .. M.Ago(now - record.lastSeen) .. ", first seen " .. M.Ago(now - record.firstSeen)
+    facts = facts .. "\nLast seen " .. SA_EnemyRow.Ago(now - record.lastSeen, true) .. ", first seen " .. SA_EnemyRow.Ago(now - record.firstSeen, true)
     fields.facts:SetText(facts)
     local count = record.reporterCount or 1
     if count < 1 then count = 1 end

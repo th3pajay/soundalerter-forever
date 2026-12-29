@@ -16,7 +16,8 @@ local EVENTS = {
     "DAMAGE_METER_COMBAT_SESSION_UPDATED", "DAMAGE_METER_CURRENT_SESSION_UPDATED", "DAMAGE_METER_RESET",
     "PLAYER_DEAD", "ENCOUNTER_START", "INSTANCE_ENCOUNTER_ENGAGE_UNIT",
     "PLAYER_MONEY", "QUEST_TURNED_IN", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_LOGOUT",
-    "MERCHANT_SHOW", "MERCHANT_CLOSED",
+    "MERCHANT_SHOW", "MERCHANT_CLOSED", "ZONE_CHANGED_NEW_AREA", "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED",
+    "PLAYER_XP_UPDATE",
 }
 local DEATH_ROW_MAX = 20
 
@@ -759,18 +760,23 @@ function ON.PLAYER_ENTERING_WORLD(self, isInitialLogin)
     if isInitialLogin == true then Model.OnLogin(self:Store(), time()) end
     self.leaveCheck, self.loaded = true, true
     self:GoldReset()
+    self:CheckEntry()
     self:ScheduleFold(FOLD_DELAY)
 end
 
 do
 local Gold = SA_MeterGold
 local LOOT_GRACE, QUEST_GRACE, ITEM_RETRY, GOLD_NOTIFY, AWAY = 1, 1, 0.5, 0.25, 1800
-local gold = { lootOpen = false, lootAt = -10, coinAt = -10, questCredit = 0, lastOther = 0, lastOtherAt = -10, lastZone = nil, pending = false, keysDay = nil, keys = {}, merchant = false, version = 0 }
+local FLIGHT_CHECK, AUCTION_CACHE, AUCTION_CALLER = 1, 200, "SoundAlerter"
+local BIND_ON_PICKUP, BIND_QUEST = 1, 4
+local gold = { lootOpen = false, lootAt = -10, coinAt = -10, questCredit = 0, lastOther = 0, lastOtherAt = -10, lastZone = nil, pending = false, keysDay = nil, keys = {}, merchant = false, version = 0, zone = nil, flying = false, flightPending = false, early = {}, waiting = false }
+local auction = { price = nil, age = nil, cache = {}, size = 0 }
+local xp = { cur = nil, max = nil, gain = nil }
 DamageMeter.GOLD_AWAY = AWAY
 
-local function Both(write, book, day, a, b, c, d, e)
-    if book then write(book, a, b, c, d, e) end
-    write(day, a, b, c, d, e)
+local function Both(write, book, day, a, b, c, d, e, f)
+    if book then write(book, a, b, c, d, e, f) end
+    write(day, a, b, c, d, e, f)
 end
 
 local function Money()
@@ -783,11 +789,29 @@ local function Zone()
     return GetZoneText and Text(GetZoneText()) or nil
 end
 
+local function OnTaxi()
+    return UnitOnTaxi ~= nil and Plain(UnitOnTaxi("player")) == true
+end
+
 local function DayKey(offset)
     return date("%Y-%m-%d", time() - (offset or 0) * 86400)
 end
 
+local function Read(reader, unit)
+    if not reader then return nil end
+    local ok, value = pcall(reader, unit)
+    return ok and Number(value) or nil
+end
+
+local function ReadXP()
+    local cur, max = Read(UnitXP, "player"), Read(UnitXPMax, "player")
+    if not cur or not max or max <= 0 then return nil end
+    return cur, max
+end
+
 function DamageMeter:GoldReset()
+    xp.cur, xp.max = ReadXP()
+    gold.flying = OnTaxi()
     self:GoldTick(gold.book, gold.day)
     gold.merchant = false
     gold.money = Money()
@@ -843,14 +867,137 @@ function DamageMeter:GoldTick(book, day)
     local now = GetTime()
     local elapsed = now - (gold.mark or now)
     gold.mark = now
+    local zone = gold.zone
     if elapsed > 0 and elapsed <= AWAY then
         local intoBook, intoDay = book, day
         if gold.day then intoBook, intoDay = gold.book, gold.day end
-        if intoBook then Gold.Time(intoBook, elapsed) end
-        if intoDay then Gold.Time(intoDay, elapsed) end
+        if intoDay then
+            Both(Gold.Time, intoBook, intoDay, elapsed, zone)
+            gold.version = gold.version + 1
+        else
+            local key = zone or ""
+            gold.early[key] = (gold.early[key] or 0) + elapsed
+            gold.waiting = true
+        end
+    end
+    if gold.waiting and day then
+        for key, seconds in pairs(gold.early) do
+            Both(Gold.Time, book, day, seconds, key)
+            gold.early[key] = nil
+        end
+        gold.waiting = false
+        gold.version = gold.version + 1
     end
     gold.book, gold.day = book, day
-    gold.version = gold.version + 1
+    if gold.flying then gold.flying = OnTaxi() end
+    if gold.flying then gold.zone = nil else gold.zone = Zone() end
+end
+
+function DamageMeter:GoldSince(book)
+    if not gold.mark or (book ~= gold.book and book ~= gold.day) then return 0 end
+    local since = GetTime() - gold.mark
+    return since <= AWAY and since or 0
+end
+
+function DamageMeter:XPNow(out)
+    local cur, max = ReadXP()
+    local level, top = Read(UnitLevel, "player"), Read(GetMaxLevelForPlayerExpansion)
+    out.capped = level ~= nil and top ~= nil and level >= top
+    if out.capped then return true end
+    if not cur then return false end
+    out.cur, out.max, out.gain = cur, max, xp.gain
+    out.rested = Read(GetXPExhaustion) or 0
+    return true
+end
+
+function DamageMeter:OnXP()
+    local cur, max = ReadXP()
+    if not cur then return end
+    local last, lastMax = xp.cur, xp.max
+    xp.cur, xp.max = cur, max
+    if not last then return end
+    local gain = cur - last
+    if gain < 0 then gain = lastMax - last + cur end
+    if gain <= 0 then return end
+    xp.gain = gain
+    local book, day = self:GoldBooks()
+    Both(Gold.XP, book, day, gain)
+    self:GoldNotify()
+end
+
+function DamageMeter:OnQuestXP(amount)
+    amount = Number(amount)
+    if not amount or amount <= 0 or not xp.cur then return end
+    local book, day = self:GoldBooks()
+    Both(Gold.QuestXP, book, day, amount)
+end
+
+function DamageMeter:Entries()
+    local store = self:Store()
+    if type(store.entries) ~= "table" then store.entries = {} end
+    return store.entries
+end
+
+function DamageMeter:InsideDungeon()
+    return self.dungeon
+end
+
+function DamageMeter:WatchResets()
+    local wanted = SA_DungeonRuns.HasOpen(self:Entries())
+    if wanted == self.watchingResets then return end
+    self.watchingResets = wanted
+    if wanted then
+        self.resetPattern = self.resetPattern or Gold.LootPattern(Text(INSTANCE_RESET_SUCCESS))
+        self.events:RegisterEvent("CHAT_MSG_SYSTEM")
+    else
+        self.events:UnregisterEvent("CHAT_MSG_SYSTEM")
+    end
+end
+
+function DamageMeter:CheckEntry()
+    local list, now = self:Entries(), time()
+    local name, map = SA_ZoneKind.Instance()
+    if SA_ZoneKind.Reported() ~= "party" or not name or not map then name, map = nil, nil end
+    if map == self.dungeon then
+        self:WatchResets()
+        return
+    end
+    if self.dungeon then SA_DungeonRuns.Leave(list, self.dungeon, now) end
+    self.dungeon = map
+    if map and SA_DungeonRuns.Enter(list, map, name, now) then
+        local db = self.db
+        if db.runChat then
+            local used, left, free = SA_DungeonRuns.State(list, map, db.runLimit, db.runShared, now)
+            if db.runShared then used = SA_DungeonRuns.Used(list, nil, now) end
+            self.addon:Print(SA_DungeonRuns.Line(name, used, left, db.runLimit, free, SoundAlerter.DamageMeterRuns.At))
+        end
+    end
+    self:WatchResets()
+    self:GoldNotify()
+end
+
+function DamageMeter:CorrectEntries(act)
+    local done
+    if act == "add" then done = SA_DungeonRuns.AddAgain(self:Entries(), time()) else done = SA_DungeonRuns.RemoveLast(self:Entries(), time()) end
+    if not done then return end
+    self:WatchResets()
+    self:Notify("gold")
+end
+
+function DamageMeter:OnSystemText(text)
+    text = Text(text)
+    local name = text and self.resetPattern and text:match(self.resetPattern)
+    if not name then return end
+    SA_DungeonRuns.Reset(self:Entries(), name)
+    self:WatchResets()
+    self:GoldNotify()
+end
+
+function DamageMeter:FlightCheck()
+    gold.flightPending = false
+    if not self.attached or gold.flying or not OnTaxi() then return end
+    gold.flying = true
+    self:GoldTick(gold.book, gold.day)
 end
 
 function DamageMeter:GoldNotify()
@@ -920,29 +1067,71 @@ function DamageMeter:OnQuestReward(questID, reward)
     self:GoldNotify()
 end
 
+local function ClearAuctions()
+    if auction.size == 0 then return end
+    for link in pairs(auction.cache) do auction.cache[link] = nil end
+    auction.size = 0
+end
+
+local function AuctionReady()
+    local addon = _G.Auctionator
+    if type(addon) ~= "table" or addon.Database == nil then return false end
+    if auction.price then return true end
+    local api = type(addon.API) == "table" and addon.API.v1
+    if type(api) ~= "table" or type(api.GetAuctionPriceByItemLink) ~= "function" or type(api.GetAuctionAgeByItemLink) ~= "function" then return false end
+    auction.price, auction.age = api.GetAuctionPriceByItemLink, api.GetAuctionAgeByItemLink
+    if type(api.RegisterForDBUpdate) == "function" then pcall(api.RegisterForDBUpdate, AUCTION_CALLER, ClearAuctions) end
+    return true
+end
+
+function DamageMeter.HasAuctions()
+    return type(_G.Auctionator) == "table"
+end
+
+local function AuctionPrice(link)
+    local known = auction.cache[link]
+    if known ~= nil then return known or nil end
+    if not AuctionReady() then return nil end
+    local ok, price = pcall(auction.price, AUCTION_CALLER, link)
+    price = ok and Number(price) or nil
+    if price and price > 0 then
+        local read, age = pcall(auction.age, AUCTION_CALLER, link)
+        if not read or not Number(age) then price = nil end
+    else
+        price = nil
+    end
+    if auction.size >= AUCTION_CACHE then ClearAuctions() end
+    auction.cache[link], auction.size = price or false, auction.size + 1
+    return price
+end
+
 local function ItemPrice(link)
     local reader = C_Item and C_Item.GetItemInfo or GetItemInfo
     if not reader then return nil end
     local id = tonumber(link:match("|Hitem:(%d+)"))
-    local ok, name, _, quality, _, _, _, _, _, _, _, price = pcall(reader, id or link)
+    local ok, name, _, quality, _, _, _, _, _, _, _, price, _, _, bind = pcall(reader, id or link)
     if not ok then return nil end
     name, quality, price = Text(name), Number(quality), Number(price)
     if not name or not price then return nil end
-    return name, quality or 1, price
+    return name, quality or 1, price, Number(bind)
 end
 
 function DamageMeter:OnLootItem(link, count, retried)
-    local name, quality, price = ItemPrice(link)
+    local name, quality, price, bind = ItemPrice(link)
     if not name then
         if not retried then
             C_Timer.After(ITEM_RETRY, function() self:OnLootItem(link, count, true) end)
         end
         return
     end
-    if price <= 0 then return end
+    local best = price
+    if self.db.auctionPrices and quality > 0 and bind ~= BIND_ON_PICKUP and bind ~= BIND_QUEST then
+        best = math.max(price, AuctionPrice(link) or 0)
+    end
+    if best <= 0 then return end
     local book, day = self:GoldBooks()
     local zone = Zone()
-    Both(Gold.Item, book, day, name, quality, count, price * count, zone)
+    Both(Gold.Item, book, day, name, quality, count, price * count, zone, best * count)
     self:GoldNotify()
 end
 
@@ -980,7 +1169,14 @@ function DamageMeter:GoldBook(frame, session, out)
 end
 
 function ON.PLAYER_MONEY(self) self:OnMoney() end
-function ON.QUEST_TURNED_IN(self, questID, _, reward) self:OnQuestReward(questID, reward) end
+function ON.QUEST_TURNED_IN(self, questID, reward, copper)
+    self:OnQuestXP(reward)
+    self:OnQuestReward(questID, copper)
+end
+function ON.PLAYER_XP_UPDATE(self, unit)
+    if unit == nil or Plain(unit) == "player" then self:OnXP() end
+end
+function ON.CHAT_MSG_SYSTEM(self, text) self:OnSystemText(text) end
 function ON.CHAT_MSG_LOOT(self, text) self:OnLootText(text) end
 function ON.CHAT_MSG_MONEY(self) self:OnCoinText() end
 function ON.LOOT_OPENED() gold.lootOpen = true end
@@ -988,9 +1184,27 @@ function ON.LOOT_CLOSED()
     gold.lootOpen = false
     gold.lootAt = GetTime()
 end
-function ON.PLAYER_LOGOUT(self) self:GoldSave() end
+function ON.PLAYER_LOGOUT(self)
+    self:GoldSave()
+    if self.dungeon then SA_DungeonRuns.Leave(self:Entries(), self.dungeon, time()) end
+end
 function ON.MERCHANT_SHOW() gold.merchant = true end
 function ON.MERCHANT_CLOSED() gold.merchant = false end
+function ON.ZONE_CHANGED_NEW_AREA(self)
+    self:GoldTick(gold.book, gold.day)
+    self:CheckEntry()
+end
+function ON.PLAYER_CONTROL_LOST(self)
+    if gold.flightPending or gold.flying or InCombatLockdown() then return end
+    gold.flightPending = true
+    self.flightFn = self.flightFn or function() self:FlightCheck() end
+    C_Timer.After(FLIGHT_CHECK, self.flightFn)
+end
+function ON.PLAYER_CONTROL_GAINED(self)
+    if not gold.flying then return end
+    gold.flying = false
+    self:GoldTick(gold.book, gold.day)
+end
 end
 
 function DamageMeter:OnEvent(event, ...)
@@ -1102,6 +1316,8 @@ end
 function DamageMeter:Detach()
     if not self.attached then return end
     self.attached = false
+    if self.dungeon then SA_DungeonRuns.Leave(self:Entries(), self.dungeon, time()) end
+    self.dungeon, self.watchingResets = nil, nil
     self.events:UnregisterAllEvents()
     self.addon:WatchKicks("DamageMeter", nil)
     self:StopFold()

@@ -341,6 +341,6 @@ local function Valid(path, value)
     return Model.IsValidKey(path) and Model.IsValidValue(path, value)
 end
 
-SA_Modules.Register({ key = "MinimapButton", module = MinimapButton, db = "minimapButton", title = "Minimap button", nav = { section = "Setup", order = 3 }, options = "BuildMinimapButtonOptions", check = Valid, start = CreatedByCore })
+SA_Modules.Register({ key = "MinimapButton", module = MinimapButton, db = "minimapButton", whole = true, title = "Minimap button", nav = { section = "Setup", order = 3 }, options = "BuildMinimapButtonOptions", check = Valid, start = CreatedByCore })
 
 SA_Modules.OnEnabledChanged(function() MinimapButton:UpdateIcon() end)

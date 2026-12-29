@@ -324,6 +324,7 @@ function SoundAlerter:OnInitialize()
     self.db1.RegisterCallback(self, "OnProfileChanged", "ChangeProfile")
     self.db1.RegisterCallback(self, "OnProfileCopied", "OnProfileCopied")
     self.db1.RegisterCallback(self, "OnProfileReset", "ChangeProfile")
+    self.db1.RegisterCallback(self, "OnDatabaseShutdown", "SaveStatisticsHistory")
 
     self:RegisterChatCommand("SoundAlerter", "HandleCommand")
     self:RegisterChatCommand("SALERTER", "HandleCommand")
@@ -375,7 +376,6 @@ function SoundAlerter:OnEnable()
     self:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
     self:RegisterEvent("UNIT_NAME_UPDATE")
     self:RegisterEvent("UNIT_FACTION")
-    self:RegisterEvent("PLAYER_REGEN_ENABLED")
     self:RegisterEvent("UNIT_TARGET")
     self:RegisterEvent("UPDATE_BATTLEFIELD_SCORE")
     pcall(self.RegisterEvent, self, "LOSS_OF_CONTROL_ADDED")
@@ -394,6 +394,7 @@ function SoundAlerter:OnEnable()
     self.enterWorldTime = 0
 
     self:ResetDiagnostics()
+    self:DropStaleSpellCaches()
 
     SA_Modules.Start(self.db1.profile, self)
     self:CheckQuickStartSetup()
@@ -619,6 +620,7 @@ function SoundAlerter:ApplyZoneState()
     self:UpdateScoreboardTracking()
     if sadb.engineAuraSounds then self:SyncAuraSounds() end
     self:SyncBattleVoices()
+    self:SyncCleanseSounds()
     local flags = self.FlagAlerts
     if flags and flags.audioQueue and flags:IsEnabled() then flags:OnZoneChanged() end
 
@@ -643,10 +645,7 @@ function SoundAlerter:RestoreTotemPlates()
 end
 
 function SoundAlerter:ApplyTotemPlates()
-    if InCombatLockdown() then
-        self.totemPlatesPending = true
-        return
-    end
+    if SA_AfterCombat.Hold("totemPlates", self.ApplyTotemPlates, self) then return end
     if not sadb.showTotemPlates then
         self:RestoreTotemPlates()
         return
@@ -666,23 +665,8 @@ function SoundAlerter:ApplyTotemPlates()
     end
 end
 
-function SoundAlerter:PLAYER_REGEN_ENABLED()
-    if self.auraSoundsAfterCombat then self:AuraSoundsAfterCombat() end
-    if self.totemPlatesPending then
-        self.totemPlatesPending = false
-        self:ApplyTotemPlates()
-    end
-    if self.nameplateRangePending then
-        self.nameplateRangePending = false
-        self:ApplyNameplateRange()
-    end
-end
-
 function SoundAlerter:ApplyNameplateRange()
-    if InCombatLockdown() then
-        self.nameplateRangePending = true
-        return
-    end
+    if SA_AfterCombat.Hold("nameplateRange", self.ApplyNameplateRange, self) then return end
     local global = self.db1.global
     local value, backup = SA_NameplateRange.Plan(sadb.overrideNameplateRange, sadb.nameplateRange or 60,
         GetCVar("nameplateMaxDistance"), global.nameplateDistanceBackup)
@@ -736,11 +720,11 @@ function SoundAlerter:PLAYER_LOGOUT()
     self:RemoveAllAuraSounds()
     self:RestoreTotemPlates()
     if self.SaveGlobalExport then pcall(self.SaveGlobalExport, self) end
+end
 
-    if sadb.statistics and sadb.statistics.enabled then
-        local Statistics = self:GetModule("Statistics")
-        Statistics:SaveSessionHistory()
-    end
+function SoundAlerter:SaveStatisticsHistory()
+    local statistics = self:GetModule("Statistics", true)
+    if statistics then statistics:SaveSessionHistory() end
 end
 
 function SoundAlerter:SecretsCommand()

@@ -3,6 +3,7 @@ local Notices = {}
 
 local Model = SoundAlerter.NoticesModel
 local Plain = SA_COMPAT.Plain
+local Auras = SA_PlayerAuras
 
 local SPACING = 2
 local DEFAULT_THRESHOLD = 20
@@ -22,8 +23,6 @@ local BUFF_CYAN = { 0.37, 0.85, 0.91 }
 local BUFF_SIZE = 20
 local BUFF_Y = 60
 local BUFF_FADE = 0.25
-local BUFF_SETTLE = 0.25
-local BUFF_RETRY = 2
 local BUFF_DEMO = 4
 local BUFF_CHIME_GAP = 1
 local BUFF_PARTY = "%s: %d"
@@ -45,7 +44,7 @@ local RING_TEXTURE = "Interface\\AddOns\\SoundAlerter\\Textures\\cp_ring"
 local ICON_SCALE = 0.85
 local ICON_GAP = 4
 local ICON_CROP = 0.08
-local MAIN_HAND = 16
+local WEAPON_SLOTS = { main = 16, off = 17 }
 local PARTY_UNITS = { "party1", "party2", "party3", "party4" }
 local BUFF_EVENTS = {
     "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED", "PLAYER_ENTERING_WORLD",
@@ -58,8 +57,8 @@ local DEMO_DEFS = {
 local math_floor = math.floor
 local TEXT_STEPS = 32
 local EVENTS = {
-    "DUEL_REQUESTED", "CONFIRM_SUMMON", "RESURRECT_REQUEST", "PARTY_INVITE_REQUEST", "UPDATE_BATTLEFIELD_STATUS",
-    "LFG_PROPOSAL_SHOW", "READY_CHECK", "UPDATE_INVENTORY_DURABILITY",
+    DUEL_REQUESTED = "duel", CONFIRM_SUMMON = "summon", RESURRECT_REQUEST = "resurrect", PARTY_INVITE_REQUEST = "invite",
+    UPDATE_BATTLEFIELD_STATUS = "queue", LFG_PROPOSAL_SHOW = "queue", READY_CHECK = "readyCheck", UPDATE_INVENTORY_DURABILITY = "durability",
 }
 local CAST_RED = { 1, 0.29, 0.24 }
 local CAST_WHITE = { 1, 1, 1 }
@@ -406,22 +405,18 @@ local Buff = {}
 
 local function NewBuffState()
     return {
-        defs = {}, index = {}, have = {}, expires = {}, durations = {}, names = {}, probe = {},
+        defs = {}, index = {}, have = {}, expires = {}, durations = {}, names = {},
         kinds = {}, counts = {}, ends = {}, active = {}, rows = {}, seen = {}, spellNames = {}, spellIcons = {},
-        partyMissing = {}, partyDirty = {}, knownDirty = true, pending = false, combat = false,
+        partyMissing = {}, partyDirty = {}, knownDirty = true, combat = false,
     }
 end
 
 local function runBuffCheck() Buff:Check() end
+local function requestBuffs() Buff:Request() end
 local function runBuffClock() Buff:Clock() end
 
 local function Dead()
     return Plain(UnitIsDeadOrGhost("player")) and true or false
-end
-
-local function Flag(value)
-    if issecretvalue(value) then return nil end
-    return value and true or false
 end
 
 local function KnowsAny(ids)
@@ -432,46 +427,24 @@ local function KnowsAny(ids)
     return false
 end
 
-local function ScanLoop(read, unit, index, have, expires, durations, names)
+local function ScanLoop(read, unit, index, wanted)
     for slot = 1, 40 do
         local data = read(unit, slot, "HELPFUL")
-        if data == nil then return true end
-        if issecretvalue(data) then return false end
+        if data == nil then return false end
+        if issecretvalue(data) then return nil end
         local spellId = data.spellId
-        if issecretvalue(spellId) then return false end
-        local position = index[spellId or 0]
-        if position then
-            have[position] = true
-            if expires then
-                expires[position], durations[position], names[position] = Plain(data.expirationTime), Plain(data.duration), Plain(data.name)
-            end
-        end
+        if issecretvalue(spellId) then return nil end
+        if index[spellId or 0] == wanted then return true end
     end
-    return true
+    return false
 end
 
-local function Scan(unit, index, have, expires, durations, names)
+local function Carries(unit, index, wanted)
     local read = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
-    if not read then return false end
-    local ok, complete = pcall(ScanLoop, read, unit, index, have, expires, durations, names)
-    return ok and complete
-end
-
-local function ReadWeapons()
-    if not GetWeaponEnchantInfo then return nil end
-    local ok, hasMain, mainLeft, _, _, hasOff, offLeft = pcall(GetWeaponEnchantInfo)
-    if not ok then return nil end
-    return Flag(hasMain), Plain(mainLeft), Flag(hasOff), Plain(offLeft)
-end
-
-local function Armed(slot)
-    if slot == "off" then
-        local test = C_PaperDollInfo and C_PaperDollInfo.OffhandHasWeapon
-        if not test then return false end
-        local ok, armed = pcall(test)
-        return ok and Plain(armed) and true or false
-    end
-    return GetInventoryItemID ~= nil and Plain(GetInventoryItemID("player", MAIN_HAND)) ~= nil
+    if not read then return nil end
+    local ok, found = pcall(ScanLoop, read, unit, index, wanted)
+    if ok then return found end
+    return nil
 end
 
 local function Eligible(unit, def)
@@ -517,6 +490,7 @@ end
 
 function Buff:Attach(owner)
     self.addon, self.screen, self.fired = owner.addon, owner.screen, owner.fired
+    self.upkeep = Auras.Upkeep(runBuffCheck)
 end
 
 function Buff:Build()
@@ -626,18 +600,13 @@ end
 function Buff:CountParty(def)
     local state = self.state
     if self.db.buffParty == false then return 0 end
-    local missing, dirty, probe, position = state.partyMissing, state.partyDirty, state.probe, state.partyDef
+    local missing, dirty, position = state.partyMissing, state.partyDirty, state.partyDef
     local count = 0
     for slot = 1, #PARTY_UNITS do
         local unit = PARTY_UNITS[slot]
         if dirty[unit] then
             dirty[unit] = false
-            local lacks = false
-            if Eligible(unit, def) then
-                probe[position] = false
-                if Scan(unit, state.index, probe) then lacks = not probe[position] end
-            end
-            missing[unit] = lacks
+            missing[unit] = Eligible(unit, def) and Carries(unit, state.index, position) == false
         end
         if missing[unit] then count = count + 1 end
     end
@@ -648,26 +617,21 @@ function Buff:Read(defs, now)
     local state = self.state
     local have, expires, durations, names = state.have, state.expires, state.durations, state.names
     for index = 1, #defs do have[index], expires[index], durations[index], names[index] = false, nil, nil, nil end
-    local readable = Scan("player", state.index, have, expires, durations, names)
+    local readable = Auras.Read(state.index, have, expires, durations, names)
     local partyCount = state.partyDef and self:CountParty(defs[state.partyDef]) or 0
     local warn = self.db.buffExpire ~= false
-    local weaponRead, mainHas, mainLeft, offHas, offLeft = false, nil, nil, nil, nil
-    local wake
+    local upkeep = self.upkeep
     for index = 1, #defs do
         local def = defs[index]
         local kind, count, expiration, long = nil, 0, nil, false
         if def.weapon then
-            if not weaponRead then
-                weaponRead = true
-                mainHas, mainLeft, offHas, offLeft = ReadWeapons()
-            end
-            local has, left = mainHas, mainLeft
-            if def.weapon == "off" then has, left = offHas, offLeft end
-            if Armed(def.weapon) then
-                if has == false then
+            local slot = WEAPON_SLOTS[def.weapon]
+            if Auras.Weapon(slot) then
+                local on, ends = Auras.Enchant(slot, now)
+                if on == false then
                     kind, count = "missing", 1
-                elseif has and type(left) == "number" then
-                    expiration, long = now + left / 1000, def.long == true
+                elseif on then
+                    expiration, long = ends, def.long == true
                 end
             end
         elseif readable then
@@ -684,12 +648,14 @@ function Buff:Read(defs, now)
                 kind = kind or "party"
             end
         end
-        if not kind and warn and expiration and Model.Expiring(expiration - now, long, Model.BUFF_WARN) then kind = "expiring" end
+        if expiration then
+            local counts = long and warn
+            local due = upkeep:Due(expiration, counts and Model.BUFF_WARN or 0)
+            if due and counts and not kind and expiration > now then kind = "expiring" end
+        end
         state.kinds[index], state.counts[index], state.ends[index] = kind, count, expiration
-        wake = Model.NextWake(now, expiration, long and warn, Model.BUFF_WARN, wake)
     end
-    if not readable and not (wake and wake <= now + BUFF_RETRY) then wake = now + BUFF_RETRY end
-    return wake
+    upkeep:Readable(readable)
 end
 
 function Buff:Name(def)
@@ -757,7 +723,9 @@ function Buff:Show(defs, now)
     end
     if moved then self:Place() end
     if fresh and self.db.buffChime ~= false and Model.ShouldFire(self.fired, "buffChime", now, BUFF_CHIME_GAP) then
-        self.addon:PlayVoice(self.chimePath, "Master")
+        local context = self.addon.Emitter:Context(state.demoUntil and "preview" or "notice")
+        context.sound, context.channel = CHIME_FILE, "Master"
+        self.addon.Emitter:Emit(context)
     end
     if ticking and not state.clock then
         state.clock = C_Timer.NewTicker(1, runBuffClock)
@@ -792,36 +760,24 @@ function Buff:StopClock()
     end
 end
 
-function Buff:Schedule(wake, now)
-    local state = self.state
-    if state.wakeAt == wake then return end
-    if state.timer then state.timer:Cancel() end
-    state.timer, state.wakeAt = nil, wake
-    if wake then state.timer = C_Timer.NewTimer(wake - now + 0.1, runBuffCheck) end
-end
-
 function Buff:StopTimers()
-    local state = self.state
     self:StopClock()
-    if state.timer then state.timer:Cancel() end
-    state.timer, state.wakeAt = nil, nil
+    self.upkeep:Stop()
 end
 
 function Buff:Request()
     local state = self.state
-    if not state or state.pending or state.combat then return end
-    state.pending = true
-    C_Timer.After(BUFF_SETTLE, runBuffCheck)
+    if state and not state.combat then self.upkeep:Request() end
 end
 
 function Buff:Check()
     local state = self.state
     if not state then return end
-    state.pending = false
     if state.combat then return end
     local now = GetTime()
+    self.upkeep:Begin(now)
     if state.demoUntil and now >= state.demoUntil then state.demoUntil = nil end
-    local defs, wake = DEMO_DEFS, nil
+    local defs = DEMO_DEFS
     if state.demoUntil then
         if #state.defs > 0 then defs = state.defs end
         for index = 1, #defs do
@@ -829,7 +785,7 @@ function Buff:Check()
         end
     elseif self.db.enabled and self.db.buffs and not Dead() then
         defs = self:Defs()
-        wake = self:Read(defs, now)
+        self:Read(defs, now)
     else
         defs = state.defs
         for index = 1, #defs do state.kinds[index] = nil end
@@ -837,7 +793,7 @@ function Buff:Check()
     for index = #defs + 1, Model.BUFF_LANES do state.kinds[index] = nil end
     self:Show(defs, now)
     if state.reshow and self.lanes then self:Reshow() end
-    self:Schedule(wake, now)
+    self.upkeep:Rest()
 end
 
 function Buff:Combat(on)
@@ -893,7 +849,6 @@ end
 function Buff:Apply(db)
     self.db = db
     local wanted = db.enabled and db.buffs
-    self.chimePath = (self.addon.db1.profile.sapath or "") .. CHIME_FILE
     if db.enabled and db.locked == false then self:Build() end
     local frame = self.frame
     if wanted and not frame then
@@ -908,13 +863,14 @@ function Buff:Apply(db)
     local state = self.state
     state.knownDirty = true
     if not wanted then
+        Auras.Watch("buffs", nil)
         self:WatchParty()
         self:StopTimers()
         self:Clear()
         return
     end
     for _, event in ipairs(BUFF_EVENTS) do pcall(frame.RegisterEvent, frame, event) end
-    pcall(frame.RegisterUnitEvent, frame, "UNIT_AURA", "player")
+    Auras.Watch("buffs", requestBuffs)
     pcall(frame.RegisterUnitEvent, frame, "UNIT_INVENTORY_CHANGED", "player")
     state.combat = InCombatLockdown and Plain(InCombatLockdown()) and true or false
     self:Defs()
@@ -1800,6 +1756,35 @@ function Notices:TryPops()
     Defense:Try()
 end
 
+local PARTS = { Defense, Buff, SA_Supplies, SA_Dispels, Breath, Cast, Swap }
+Defense.keys = { "defense" }
+Defense.tab = { key = "defense", label = "Defense pops", groups = { "Defense pops" } }
+Buff.keys = { "buff" }
+Buff.tab = { key = "buffs", label = "Buff reminders", groups = { "Buff reminders" } }
+Breath.keys = { "drown", "breath" }
+Breath.tab = { key = "swimming", label = "Swimming", groups = { "Swimming" } }
+Cast.keys = { "enemy" }
+Cast.tab = { key = "enemycasts", label = "Enemy casts", groups = { "Enemy casts" } }
+Swap.keys = { "gearSwap" }
+Swap.tab = { key = "gearswaps", label = "Gear swaps", groups = { "Gear swaps" } }
+
+local OWN = {}
+local owners = { flash = OWN, chat = OWN, durabilityThreshold = OWN }
+for _, key in pairs(EVENTS) do owners[key] = OWN end
+
+local function ownerOf(path)
+    local owner = owners[path]
+    if owner ~= nil then return owner end
+    owner = false
+    for index = 1, #PARTS do
+        for _, start in ipairs(PARTS[index].keys) do
+            if path:sub(1, #start) == start then owner = PARTS[index] end
+        end
+    end
+    owners[path] = owner
+    return owner
+end
+
 function Notices:TryBuffs()
     Buff:Try()
 end
@@ -1808,24 +1793,36 @@ function Notices:TryCasts()
     Cast:Try()
 end
 
-function Notices:Apply()
+function Notices:Listen(path)
+    local db, frame, heard = self.db, self.frame, self.heard
+    local queue, worn = heard.UPDATE_BATTLEFIELD_STATUS, heard.UPDATE_INVENTORY_DURABILITY
+    for event, key in pairs(EVENTS) do
+        local on = db.enabled and db[key] and true or false
+        if (heard[event] or false) ~= on then
+            heard[event] = on
+            pcall(on and frame.RegisterEvent or frame.UnregisterEvent, frame, event)
+        end
+    end
+    if heard.UPDATE_BATTLEFIELD_STATUS and not queue then self.newPops = SA_COMPAT.QueueWatcher("confirm") end
+    if heard.UPDATE_INVENTORY_DURABILITY and (path == nil or not worn or path == "durabilityThreshold") then
+        self.durability = {}
+        local percent = Model.LowestPercent(ReadDurability())
+        if percent then Model.DurabilityCrossing(self.durability, percent, db.durabilityThreshold or DEFAULT_THRESHOLD) end
+    end
+end
+
+function Notices:Apply(path)
     if not self.db or not self.frame then return end
     local db = self.db
-    self.frame:UnregisterAllEvents()
-    Defense:Apply(db)
-    Buff:Apply(db)
-    Breath:Apply(db)
-    Cast:Apply(db)
-    Swap:Apply(db)
-    self.screen:SetLocked(db.locked ~= false, db.enabled)
-    if not db.enabled then return end
-    for _, event in ipairs(EVENTS) do
-        pcall(self.frame.RegisterEvent, self.frame, event)
+    local part = path and ownerOf(path)
+    if part == OWN then return self:Listen(path) end
+    if part then
+        part:Apply(db)
+    else
+        for index = 1, #PARTS do PARTS[index]:Apply(db) end
+        self:Listen(path)
     end
-    self.newPops = SA_COMPAT.QueueWatcher("confirm")
-    local percent = Model.LowestPercent(ReadDurability())
-    self.durability = {}
-    if percent then Model.DurabilityCrossing(self.durability, percent, db.durabilityThreshold or DEFAULT_THRESHOLD) end
+    self.screen:SetLocked(db.locked ~= false, db.enabled)
 end
 
 function Notices:Test(which)
@@ -1861,16 +1858,12 @@ end
 
 function Notices:Initialize()
     if self.initialized then return end
-    self.fired = {}
+    self.fired, self.heard = {}, {}
     self.durability = {}
     self.frame = CreateFrame("Frame")
     self.frame:SetScript("OnEvent", function(_, event, ...) Notices:OnEvent(event, ...) end)
     self.screen = self.addon.BarUtils:Anchors()
-    Defense:Attach(self)
-    Buff:Attach(self)
-    Breath:Attach(self)
-    Cast:Attach(self)
-    Swap:Attach(self)
+    for index = 1, #PARTS do PARTS[index]:Attach(self) end
     self.initialized = true
 end
 
@@ -1889,22 +1882,15 @@ local function summary(settings)
 end
 
 local PREVIEW_CAP = 22
-local PREVIEW_LOOKS = {
-    defense = { color = POP_GOLD, size = "defenseSize", fallback = POP_SIZE, lines = { "Dodge |cffe9e4d6x3|r", "Parry" } },
-    buffs = { color = BUFF_CYAN, size = "buffSize", fallback = BUFF_SIZE, lines = { "Fortitude: 2", "Inner Fire |cffe9e4d60:45|r" },
-        icons = { "Interface\\Icons\\Spell_Holy_WordFortitude", "Interface\\Icons\\Spell_Holy_InnerFire" }, iconKey = "buffIcon" },
-}
-local NoticesPreview = { height = 64, tabs = { defense = true, buffs = true, swimming = true, enemycasts = true, gearswaps = true } }
 local PREVIEW_CAST_SCALE = 1.15
 local PREVIEW_CAST_FILL = 0.6
 local PREVIEW_CAST_TIME = "1.4"
 local PREVIEW_CASTER = "Hunterman"
 local PREVIEW_SECONDS = "12"
 
-local function previewRing(state)
-    local ring = state.ring
-    if ring then return ring end
-    local stage = state.stage
+local Previews = {}
+
+function Previews.Ring(stage)
     local back = stage:CreateTexture(nil, "ARTWORK")
     back:SetTexture(RING_TEXTURE)
     back:SetPoint("CENTER", stage, "CENTER", 0, 0)
@@ -1914,31 +1900,16 @@ local function previewRing(state)
     number:SetTextColor(BREATH_BLUE[1], BREATH_BLUE[2], BREATH_BLUE[3], 1)
     number:SetFont(POP_FONT, PREVIEW_CAP, "OUTLINE")
     number:SetText(PREVIEW_SECONDS)
-    ring = { back = back, number = number }
-    state.ring = ring
-    return ring
+    return { back = back, number = number, parts = { back, number } }
 end
 
-local function previewPartsShown(group, shown)
-    for index = 1, #group.parts do group.parts[index]:SetShown(shown) end
-end
-
-local function previewClear(state, keep)
-    local tab = state.tab
-    if tab == keep then return end
-    if tab == "enemycasts" and state.card then previewPartsShown(state.card, false) end
-    if tab == "gearswaps" and state.swap then previewPartsShown(state.swap, false) end
-    if tab == "swimming" and state.ring then
-        state.ring.back:SetShown(false)
-        state.ring.number:SetShown(false)
-    end
-    if tab == "defense" or tab == "buffs" then
-        for index = 1, 2 do
-            local line = state.lines[index]
-            line.text:SetText("")
-            line.icon:SetShown(false)
-        end
-    end
+function Previews.StyleRing(ring, _, settings)
+    local size = math.min(PREVIEW_CAP, settings.breathSize or BREATH_SIZE)
+    if ring.size == size then return end
+    ring.size = size
+    local side = math_floor(size * BREATH_RING + 0.5)
+    ring.back:SetSize(side, side)
+    ring.number:SetFont(POP_FONT, size, "OUTLINE")
 end
 
 local function previewText(stage, size, color)
@@ -1957,10 +1928,7 @@ local function previewIcon(stage, texture)
     return icon
 end
 
-local function previewCard(state)
-    local card = state.card
-    if card then return card end
-    local stage = state.stage
+function Previews.Card(stage)
     local icon = previewIcon(stage, CAST_DEMO_ICON)
     local name = previewText(stage, CAST_NAME, CAST_WHITE)
     name:SetText(CAST_DEMO_NAME)
@@ -1972,27 +1940,20 @@ local function previewCard(state)
     trough:SetColorTexture(0, 0, 0, CAST_TROUGH)
     local bar = stage:CreateTexture(nil, "OVERLAY")
     bar:SetColorTexture(CAST_RED[1], CAST_RED[2], CAST_RED[3], 1)
-    card = { icon = icon, name = name, who = who, time = time, trough = trough, bar = bar, parts = { icon, name, who, time, trough, bar } }
-    state.card = card
-    return card
+    return { icon = icon, name = name, who = who, time = time, trough = trough, bar = bar, parts = { icon, name, who, time, trough, bar } }
 end
 
-local function previewCast(state, settings)
+function Previews.StyleCard(card, stage, settings, fresh)
     local scale = math.min(PREVIEW_CAST_SCALE, (settings.enemyCastScale or 100) / 100)
     local named = settings.enemyCastName ~= false
     local timed = settings.enemyCastTime ~= false
-    if state.tab == "enemycasts" and state.size == scale and state.withIcon == named and state.timed == timed then return end
-    local card = previewCard(state)
-    if state.tab ~= "enemycasts" then
-        previewClear(state, "enemycasts")
-        previewPartsShown(card, true)
-    end
-    state.tab, state.size, state.withIcon, state.timed = "enemycasts", scale, named, timed
+    if not fresh and card.scale == scale and card.named == named and card.timed == timed then return end
+    card.scale, card.named, card.timed = scale, named, timed
     local side, space = castPx(CAST_ICON, scale), castPx(CAST_SPACE, scale)
     local width = castPx(CAST_BAR_WIDTH, scale)
     card.icon:SetSize(side, side)
     card.icon:ClearAllPoints()
-    card.icon:SetPoint("LEFT", state.stage, "CENTER", -math_floor((side + space + width) / 2), 0)
+    card.icon:SetPoint("LEFT", stage, "CENTER", -math_floor((side + space + width) / 2), 0)
     card.name:SetFont(CAST_FONT, castPx(CAST_NAME, scale), "")
     card.name:ClearAllPoints()
     card.name:SetPoint("LEFT", card.icon, "RIGHT", space, castPx(CAST_LIFT, scale))
@@ -2013,48 +1974,28 @@ local function previewCast(state, settings)
     card.bar:SetPoint("BOTTOMLEFT", card.trough, "BOTTOMLEFT", 0, 0)
 end
 
-local function previewSwap(state, settings)
+function Previews.Swap(stage)
+    local icon = previewIcon(stage, SWAP_DEMO_ICON)
+    local text = previewText(stage, SWAP_SIZE, SWAP_DEMO_COLOR)
+    text:SetText(SWAP_DEMO_TEXT)
+    return { icon = icon, text = text, parts = { icon, text } }
+end
+
+function Previews.StyleSwap(swap, stage, settings)
     local scale = math.min(PREVIEW_CAST_SCALE, (settings.gearSwapScale or 100) / 100)
-    if state.tab == "gearswaps" and state.size == scale then return end
-    local swap = state.swap
-    if not swap then
-        local icon = previewIcon(state.stage, SWAP_DEMO_ICON)
-        local text = previewText(state.stage, SWAP_SIZE, SWAP_DEMO_COLOR)
-        text:SetText(SWAP_DEMO_TEXT)
-        swap = { icon = icon, text = text, parts = { icon, text } }
-        state.swap = swap
-    end
-    if state.tab ~= "gearswaps" then
-        previewClear(state, "gearswaps")
-        previewPartsShown(swap, true)
-    end
-    state.tab, state.size = "gearswaps", scale
+    if swap.scale == scale then return end
+    swap.scale = scale
     local side, space = castPx(SWAP_ICON, scale), castPx(SWAP_SPACE, scale)
     swap.icon:SetSize(side, side)
     swap.text:SetFont(CAST_FONT, castPx(SWAP_SIZE, scale), "")
     swap.text:ClearAllPoints()
     swap.text:SetPoint("LEFT", swap.icon, "RIGHT", space, 0)
     swap.icon:ClearAllPoints()
-    swap.icon:SetPoint("LEFT", state.stage, "CENTER", -math_floor((side + space + swap.text:GetUnboundedStringWidth()) / 2 + 0.5), 0)
+    swap.icon:SetPoint("LEFT", stage, "CENTER", -math_floor((side + space + swap.text:GetUnboundedStringWidth()) / 2 + 0.5), 0)
 end
 
-local function previewSwim(state, settings)
-    local size = math.min(PREVIEW_CAP, settings.breathSize or BREATH_SIZE)
-    if state.tab == "swimming" and state.size == size then return end
-    local ring = previewRing(state)
-    if state.tab ~= "swimming" then
-        previewClear(state, "swimming")
-        ring.back:SetShown(true)
-        ring.number:SetShown(true)
-    end
-    state.tab, state.size, state.withIcon = "swimming", size, nil
-    local side = math_floor(size * BREATH_RING + 0.5)
-    ring.back:SetSize(side, side)
-    ring.number:SetFont(POP_FONT, size, "OUTLINE")
-end
-
-function NoticesPreview.build(stage)
-    local lines = {}
+function Previews.Words(stage)
+    local lines, parts = {}, {}
     for index = 1, 2 do
         local y = index == 1 and 14 or -14
         local line = stage:CreateFontString(nil, "OVERLAY")
@@ -2065,39 +2006,145 @@ function NoticesPreview.build(stage)
         icon:SetPoint("RIGHT", line, "LEFT", -ICON_GAP, 0)
         icon:Hide()
         lines[index] = { text = line, icon = icon, shift = 0, y = y }
+        parts[index], parts[index + 2] = line, icon
     end
-    return { lines = lines, stage = stage }
+    return { lines = lines, parts = parts }
+end
+
+local function wordStyle(look)
+    return function(words, stage, settings, fresh)
+        local size = math.min(PREVIEW_CAP, settings[look.size] or look.fallback)
+        local withIcon = look.icons ~= nil and settings[look.iconKey] == true
+        if not fresh and words.size == size and words.withIcon == withIcon then return end
+        words.size, words.withIcon = size, withIcon
+        local iconSize = Lanes.IconSize(size)
+        for index = 1, 2 do
+            local line = words.lines[index]
+            local text = line.text
+            text:SetFont(POP_FONT, size, "OUTLINE")
+            text:SetTextColor(look.color[1], look.color[2], look.color[3], 1)
+            text:SetText(look.lines[index])
+            line.icon:SetSize(iconSize, iconSize)
+            local texture = withIcon and look.icons[index] or nil
+            if texture then line.icon:SetTexture(texture) end
+            line.icon:SetShown(texture ~= nil)
+            local shift = texture and (iconSize + ICON_GAP) / 2 or 0
+            if line.shift ~= shift then
+                line.shift = shift
+                text:ClearAllPoints()
+                text:SetPoint("CENTER", stage, "CENTER", shift, line.y)
+            end
+        end
+    end
+end
+
+Defense.preview = { build = Previews.Words, style = wordStyle({
+    color = POP_GOLD, size = "defenseSize", fallback = POP_SIZE, lines = { "Dodge |cffe9e4d6x3|r", "Parry" },
+}) }
+Buff.preview = { build = Previews.Words, style = wordStyle({
+    color = BUFF_CYAN, size = "buffSize", fallback = BUFF_SIZE, lines = { "Fortitude: 2", "Inner Fire |cffe9e4d60:45|r" },
+    icons = { "Interface\\Icons\\Spell_Holy_WordFortitude", "Interface\\Icons\\Spell_Holy_InnerFire" }, iconKey = "buffIcon",
+}) }
+Breath.preview = { build = Previews.Ring, style = Previews.StyleRing }
+Cast.preview = { build = Previews.Card, style = Previews.StyleCard }
+Swap.preview = { build = Previews.Swap, style = Previews.StyleSwap }
+
+local NoticesPreview = { height = 64, heights = {}, tabs = {} }
+local previewOf = {}
+for _, part in ipairs(PARTS) do
+    previewOf[part.tab.key] = part.preview
+    NoticesPreview.tabs[part.tab.key] = true
+    NoticesPreview.heights[part.tab.key] = part.preview.height
+end
+
+function NoticesPreview.build(stage)
+    return { stage = stage, built = {} }
+end
+
+local function showParts(group, shown)
+    for index = 1, #group.parts do group.parts[index]:SetShown(shown) end
 end
 
 function NoticesPreview.update(state, settings, tab)
-    if tab == "swimming" then return previewSwim(state, settings) end
-    if tab == "enemycasts" then return previewCast(state, settings) end
-    if tab == "gearswaps" then return previewSwap(state, settings) end
-    local look = PREVIEW_LOOKS[tab]
-    if not look then return end
-    local size = math.min(PREVIEW_CAP, settings[look.size] or look.fallback)
-    local withIcon = look.icons ~= nil and settings[look.iconKey] == true
-    if state.tab == tab and state.size == size and state.withIcon == withIcon then return end
-    previewClear(state, tab)
-    state.tab, state.size, state.withIcon = tab, size, withIcon
-    local iconSize = Lanes.IconSize(size)
-    for index = 1, 2 do
-        local line = state.lines[index]
-        local text = line.text
-        text:SetFont(POP_FONT, size, "OUTLINE")
-        text:SetTextColor(look.color[1], look.color[2], look.color[3], 1)
-        text:SetText(look.lines[index])
-        line.icon:SetSize(iconSize, iconSize)
-        local texture = withIcon and look.icons[index] or nil
-        if texture then line.icon:SetTexture(texture) end
-        line.icon:SetShown(texture ~= nil)
-        local shift = texture and (iconSize + ICON_GAP) / 2 or 0
-        if line.shift ~= shift then
-            line.shift = shift
-            text:ClearAllPoints()
-            text:SetPoint("CENTER", state.stage, "CENTER", shift, line.y)
-        end
+    local preview = previewOf[tab]
+    if not preview then return end
+    local group = state.built[preview.build]
+    if not group then
+        group = preview.build(state.stage)
+        state.built[preview.build] = group
     end
+    local fresh = state.tab ~= tab
+    if fresh then
+        if state.shown and state.shown ~= group then showParts(state.shown, false) end
+        if state.shown ~= group then showParts(group, true) end
+        state.shown, state.tab = group, tab
+    end
+    preview.style(group, state.stage, settings, fresh)
+end
+
+function Defense.Rows(rows)
+    local Page = SoundAlerter.Page
+    local group = "Defense pops"
+    rows[#rows + 1] = Page.Toggle("defense", "Defense pops", "Show a gold word above your character when an attack does nothing to you: Dodge, Parry, Miss, Block, Resist, Immune, Evade or Reflect. The same word again within 1.5 seconds counts up, like Dodge x3.", false, group)
+    rows[#rows + 1] = Page.When("defense", Page.Toggle("defenseTick", "Soft tick", "Play a quiet click with each avoid.", false, group))
+    rows[#rows + 1] = Page.When("defense", Page.Action("Try it", "Pop Dodge, Dodge and Parry once.", function()
+        local active = module()
+        if active then active:TryPops() end
+    end, false, group))
+    rows[#rows + 1] = Page.When("defense", Page.Range("defenseSize", "Text size", "How big the words are. Unlock the page to drag them where you want.", 14, 34, 1, true, group))
+end
+
+function Buff.Rows(rows)
+    local Page = SoundAlerter.Page
+    local group = "Buff reminders"
+    rows[#rows + 1] = Page.Toggle("buffs", "Buff reminders", "Show a cyan word over you when one of your own class buffs is missing out of combat, like Inner Fire, an armor, a shield, an aspect or a weapon poison. It stays until you rebuff and hides in combat.", false, group)
+    rows[#rows + 1] = Page.When("buffs", Page.Toggle("buffParty", "Party members", "Also count party members missing a buff you can give, like Fortitude: 2. Mana buffs only count mana users.", false, group))
+    rows[#rows + 1] = Page.When("buffs", Page.Toggle("buffExpire", "Expiring soon", "Count down the last minute of a long buff, like Inner Fire 0:45.", false, group))
+    rows[#rows + 1] = Page.When("buffs", Page.Toggle("buffChime", "Soft chime", "Play a quiet chime when a buff goes missing. It does not repeat after combat.", false, group))
+    rows[#rows + 1] = Page.When("buffs", Page.Toggle("buffIcon", "Spell icon", "Show the buff's icon, small, to the left of its name.", false, group))
+    rows[#rows + 1] = Page.When("buffs", Page.Action("Try it", "Show your class reminders for a few seconds.", function()
+        local active = module()
+        if active then active:TryBuffs() end
+    end, false, group))
+    rows[#rows + 1] = Page.When("buffs", Page.Range("buffSize", "Text size", "How big the words are. Unlock the page to drag them where you want.", 14, 34, 1, true, group))
+end
+
+function Cast.Rows(rows)
+    local Page = SoundAlerter.Page
+    local group = "Enemy casts"
+    local function cast(row) return Page.When("enemyCast", row) end
+    rows[#rows + 1] = Page.Toggle("enemyCast", "Enemy casts", "Show a slim red line when an enemy starts a spell with a cast bar: the spell's icon and name, who casts it, the seconds left and a thin bar that drains until the spell goes off. It fades in, ends with the cast, or shows Interrupted or Failed for a moment.", false, group)
+    rows[#rows + 1] = cast(Page.Toggle("enemyCastTarget", "Your target", "Watch the enemy you have targeted.", false, group))
+    rows[#rows + 1] = cast(Page.Toggle("enemyCastFocus", "Your focus", "Watch your focus. An enemy that is also your target shows once.", false, group))
+    rows[#rows + 1] = cast(Page.Toggle("enemyCastArena", "Arena enemies", "Watch the three arena enemies. One that is also your target or focus shows once.", false, group))
+    rows[#rows + 1] = cast(Page.Toggle("enemyCastPlayers", "Players only", "Leave out enemy creatures and bosses.", false, group))
+    rows[#rows + 1] = cast(Page.Toggle("enemyCastWorld", "In the world", "Outdoors, duels included.", false, group))
+    rows[#rows + 1] = cast(Page.Toggle("enemyCastBattleground", "In battlegrounds", "", false, group))
+    rows[#rows + 1] = cast(Page.Toggle("enemyCastArenaZone", "In arenas", "", false, group))
+    rows[#rows + 1] = cast(Page.Toggle("enemyCastInstance", "In dungeons and raids", "Turn Players only off too, to see creature casts.", false, group))
+    rows[#rows + 1] = cast(Page.Toggle("enemyCastName", "Caster name", "Show who casts the spell, in grey after its name.", false, group))
+    rows[#rows + 1] = cast(Page.Toggle("enemyCastTime", "Time left", "Show the seconds left, drawn by the game. The bar drains either way.", false, group))
+    rows[#rows + 1] = cast(Page.Toggle("enemyCastTick", "Soft tick", "Play the quiet click from Defense pops when a cast appears. It is the same click for every spell.", false, group))
+    rows[#rows + 1] = cast(Page.Toggle("enemyInstants", "Enemy instants", "Flash the icon of a buff your enemy target or focus just gained, like Divine Shield, Evasion or a trinket, in a small row above the cast line for 2 seconds. In a duel it also flashes debuffs the opponent just put on you, like Kidney Shot. The game draws these icons itself, so they show even though the spell is hidden, but SoundAlerter cannot see them: no tick, and instants that leave no buff or debuff, like Kick or Arcane Shot, never show. It follows the same unit and place switches as the casts and starts out of combat.", false, group))
+    rows[#rows + 1] = cast(Page.Toggle("enemyCastResult", "Show interrupts", "Keep the line for a moment with a green Interrupted or grey Failed when the cast does not finish.", false, group))
+    rows[#rows + 1] = cast(Page.Action("Try it", "Show a test cast of Aimed Shot.", function()
+        local active = module()
+        if active then active:TryCasts() end
+    end, false, group))
+    rows[#rows + 1] = cast(Page.Range("enemyCastScale", "Size", "How big the cast line is. Unlock the page to drag it where you want.", 70, 150, 5, true, group, " %"))
+    rows[#rows + 1] = cast(Page.Block("What it cannot do", function() return "The game hides which spell an enemy casts. SoundAlerter can show the icon and name, but cannot read them, so every enemy cast with a cast bar shows, heals included, and no spell can have its own voice. Instant spells never get a card: the game sends nothing for them, and Enemy instants shows only those that leave a buff or debuff. It cannot tell whether a cast is aimed at you." end, false, group))
+end
+
+function Swap.Rows(rows)
+    local Page = SoundAlerter.Page
+    local group = "Gear swaps"
+    local function swap(row) return Page.When("gearSwap", row) end
+    rows[#rows + 1] = Page.Toggle("gearSwap", "Gear swaps", "Flash the change on screen for a moment when the Trinket Menu switches between your DPS and Healing weapons, or between its main and alt gear sets: the weapon's or the set's icon and its name, in the Trinket Menu's colours. Silent. It needs the Trinket Menu's weapon or gear button turned on, and follows swaps made there, in the game's equipment manager or by hand. A set that is neither the main nor the alt set does not flash. With this on, it replaces the small word under the folded Trinket Menu.", false, group)
+    rows[#rows + 1] = swap(Page.Action("Try it", "Flash a test swap to Healing weapons.", function()
+        local active = module()
+        if active then active:TrySwaps() end
+    end, false, group))
+    rows[#rows + 1] = swap(Page.Range("gearSwapScale", "Size", "How big the notice is. Unlock the page to drag it where you want.", 70, 150, 5, true, group, " %"))
 end
 
 function SoundAlerter:BuildNoticesOptions()
@@ -2128,79 +2175,27 @@ function SoundAlerter:BuildNoticesOptions()
         local active = module()
         if active then active:Test("all") end
     end, false, group)
-    group = "Defense pops"
-    rows[#rows + 1] = Page.Toggle("defense", "Defense pops", "Show a gold word above your character when an attack does nothing to you: Dodge, Parry, Miss, Block, Resist, Immune, Evade or Reflect. The same word again within 1.5 seconds counts up, like Dodge x3.", false, group)
-    rows[#rows + 1] = Page.When("defense", Page.Toggle("defenseTick", "Soft tick", "Play a quiet click with each avoid.", false, group))
-    rows[#rows + 1] = Page.When("defense", Page.Action("Try it", "Pop Dodge, Dodge and Parry once.", function()
-        local active = module()
-        if active then active:TryPops() end
-    end, false, group))
-    rows[#rows + 1] = Page.When("defense", Page.Range("defenseSize", "Text size", "How big the words are. Unlock the page to drag them where you want.", 14, 34, 1, true, group))
-    group = "Buff reminders"
-    rows[#rows + 1] = Page.Toggle("buffs", "Buff reminders", "Show a cyan word over you when one of your own class buffs is missing out of combat, like Inner Fire, an armor, a shield, an aspect or a weapon poison. It stays until you rebuff and hides in combat.", false, group)
-    rows[#rows + 1] = Page.When("buffs", Page.Toggle("buffParty", "Party members", "Also count party members missing a buff you can give, like Fortitude: 2. Mana buffs only count mana users.", false, group))
-    rows[#rows + 1] = Page.When("buffs", Page.Toggle("buffExpire", "Expiring soon", "Count down the last minute of a long buff, like Inner Fire 0:45.", false, group))
-    rows[#rows + 1] = Page.When("buffs", Page.Toggle("buffChime", "Soft chime", "Play a quiet chime when a buff goes missing. It does not repeat after combat.", false, group))
-    rows[#rows + 1] = Page.When("buffs", Page.Toggle("buffIcon", "Spell icon", "Show the buff's icon, small, to the left of its name.", false, group))
-    rows[#rows + 1] = Page.When("buffs", Page.Action("Try it", "Show your class reminders for a few seconds.", function()
-        local active = module()
-        if active then active:TryBuffs() end
-    end, false, group))
-    rows[#rows + 1] = Page.When("buffs", Page.Range("buffSize", "Text size", "How big the words are. Unlock the page to drag them where you want.", 14, 34, 1, true, group))
-    group = "Enemy casts"
-    local function cast(row) return Page.When("enemyCast", row) end
-    rows[#rows + 1] = Page.Toggle("enemyCast", "Enemy casts", "Show a slim red line when an enemy starts a spell with a cast bar: the spell's icon and name, who casts it, the seconds left and a thin bar that drains until the spell goes off. It fades in, ends with the cast, or shows Interrupted or Failed for a moment.", false, group)
-    rows[#rows + 1] = cast(Page.Toggle("enemyCastTarget", "Your target", "Watch the enemy you have targeted.", false, group))
-    rows[#rows + 1] = cast(Page.Toggle("enemyCastFocus", "Your focus", "Watch your focus. An enemy that is also your target shows once.", false, group))
-    rows[#rows + 1] = cast(Page.Toggle("enemyCastArena", "Arena enemies", "Watch the three arena enemies. One that is also your target or focus shows once.", false, group))
-    rows[#rows + 1] = cast(Page.Toggle("enemyCastPlayers", "Players only", "Leave out enemy creatures and bosses.", false, group))
-    rows[#rows + 1] = cast(Page.Toggle("enemyCastWorld", "In the world", "Outdoors, duels included.", false, group))
-    rows[#rows + 1] = cast(Page.Toggle("enemyCastBattleground", "In battlegrounds", "", false, group))
-    rows[#rows + 1] = cast(Page.Toggle("enemyCastArenaZone", "In arenas", "", false, group))
-    rows[#rows + 1] = cast(Page.Toggle("enemyCastInstance", "In dungeons and raids", "Turn Players only off too, to see creature casts.", false, group))
-    rows[#rows + 1] = cast(Page.Toggle("enemyCastName", "Caster name", "Show who casts the spell, in grey after its name.", false, group))
-    rows[#rows + 1] = cast(Page.Toggle("enemyCastTime", "Time left", "Show the seconds left, drawn by the game. The bar drains either way.", false, group))
-    rows[#rows + 1] = cast(Page.Toggle("enemyCastTick", "Soft tick", "Play the quiet click from Defense pops when a cast appears. It is the same click for every spell.", false, group))
-    rows[#rows + 1] = cast(Page.Toggle("enemyInstants", "Enemy instants", "Flash the icon of a buff your enemy target or focus just gained, like Divine Shield, Evasion or a trinket, in a small row above the cast line for 2 seconds. In a duel it also flashes debuffs the opponent just put on you, like Kidney Shot. The game draws these icons itself, so they show even though the spell is hidden, but SoundAlerter cannot see them: no tick, and instants that leave no buff or debuff, like Kick or Arcane Shot, never show. It follows the same unit and place switches as the casts and starts out of combat.", false, group))
-    rows[#rows + 1] = cast(Page.Toggle("enemyCastResult", "Show interrupts", "Keep the line for a moment with a green Interrupted or grey Failed when the cast does not finish.", false, group))
-    rows[#rows + 1] = cast(Page.Action("Try it", "Show a test cast of Aimed Shot.", function()
-        local active = module()
-        if active then active:TryCasts() end
-    end, false, group))
-    rows[#rows + 1] = cast(Page.Range("enemyCastScale", "Size", "How big the cast line is. Unlock the page to drag it where you want.", 70, 150, 5, true, group, " %"))
-    rows[#rows + 1] = cast(Page.Block("What it cannot do", function() return "The game hides which spell an enemy casts. SoundAlerter can show the icon and name, but cannot read them, so every enemy cast with a cast bar shows, heals included, and no spell can have its own voice. Instant spells never get a card: the game sends nothing for them, and Enemy instants shows only those that leave a buff or debuff. It cannot tell whether a cast is aimed at you." end, false, group))
+    local tabs = { { key = "notices", label = "Notices", groups = { "Requests", "Queues", "Warnings", "How it alerts" } } }
+    for _, part in ipairs(PARTS) do
+        if part.Rows then part.Rows(rows) end
+        tabs[#tabs + 1] = part.tab
+    end
 
-    group = "Gear swaps"
-    local function swap(row) return Page.When("gearSwap", row) end
-    rows[#rows + 1] = Page.Toggle("gearSwap", "Gear swaps", "Flash the change on screen for a moment when the Trinket Menu switches between your DPS and Healing weapons, or between its main and alt gear sets: the weapon's or the set's icon and its name, in the Trinket Menu's colours. Silent. It needs the Trinket Menu's weapon or gear button turned on, and follows swaps made there, in the game's equipment manager or by hand. A set that is neither the main nor the alt set does not flash. With this on, it replaces the small word under the folded Trinket Menu.", false, group)
-    rows[#rows + 1] = swap(Page.Action("Try it", "Flash a test swap to Healing weapons.", function()
-        local active = module()
-        if active then active:TrySwaps() end
-    end, false, group))
-    rows[#rows + 1] = swap(Page.Range("gearSwapScale", "Size", "How big the notice is. Unlock the page to drag it where you want.", 70, 150, 5, true, group, " %"))
-
-    return Page.Module({
+    local options = Page.Module({
         key = "Notices",
         title = "Notices",
         icon = "Interface\\Icons\\INV_Misc_Note_01",
-        desc = "Short cues for things that cost you time when you miss them: duel requests, summons, resurrections, group invites, queue pops, ready checks, low durability and drowning. Defense pops show a gold word above you when an attack misses you, buff reminders show a cyan word when a class buff is missing, enemy casts show a slim red line while an enemy casts a spell with a cast bar, and gear swaps flash the Trinket Menu weapons or gear set you just put on.",
+        desc = "Short cues for things that cost you time when you miss them: duel requests, summons, resurrections, group invites, queue pops, ready checks, low durability and drowning. Defense pops show a gold word above you when an attack misses you, buff reminders show a cyan word when a class buff is missing, enemy casts show a slim red line while an enemy casts a spell with a cast bar, gear swaps flash the Trinket Menu weapons or gear set you just put on, Flask & food lists the flask, elixir, food and weapon buffs you lack and carry an item for, and Debuff removal shows who has a curse, poison, disease or magic debuff you can remove.",
         blurb = "Short cues for things that cost you time when missed. A notice stays silent until its voice file exists; /sa notices files lists them. Queue pops, ready checks and drowning ignore the quiet rules.",
         order = 2.55,
         module = module,
         defaults = function() return dbDefaults.profile.notices end,
         summary = summary,
         preview = NoticesPreview,
-        tabs = {
-            { key = "notices", label = "Notices", groups = { "Requests", "Queues", "Warnings", "How it alerts" } },
-            { key = "defense", label = "Defense pops", groups = { "Defense pops" } },
-            { key = "buffs", label = "Buff reminders", groups = { "Buff reminders" } },
-            { key = "swimming", label = "Swimming", groups = { "Swimming" } },
-            { key = "enemycasts", label = "Enemy casts", groups = { "Enemy casts" } },
-            { key = "gearswaps", label = "Gear swaps", groups = { "Gear swaps" } },
-        },
+        tabs = tabs,
         lock = {
             key = "locked",
-            hint = "Unlocked: drag the gold defense anchor, the cyan buff anchor, the blue breath ring, the red enemy cast line and the gear swap notice. Lock again when you are done.",
+            hint = "Unlocked: drag the gold defense anchor, the cyan buff anchor, the blue breath ring, the red enemy cast line, the gear swap notice, the flask and food list and the debuff cards. Lock again when you are done.",
             screen = function()
                 local active = module()
                 return active and active.screen
@@ -2208,7 +2203,11 @@ function SoundAlerter:BuildNoticesOptions()
         },
         rows = rows,
     })
+    for _, part in ipairs(PARTS) do
+        if part.UsePage then part.UsePage(options.args.page.arg) end
+    end
+    return options
 end
 
 SoundAlerter.Notices = Notices
-SA_Modules.Register({ key = "Notices", module = Notices, db = "notices", title = "Notices", nav = { section = "Alerts", order = 15 }, options = "BuildNoticesOptions", enabled = { "enabled" } })
+SA_Modules.Register({ key = "Notices", module = Notices, db = "notices", whole = true, title = "Notices", nav = { section = "Alerts", order = 15 }, options = "BuildNoticesOptions", enabled = { "enabled" } })

@@ -202,9 +202,6 @@ function FlagAlerts:OnInitialize()
 
     self.flagToastMetrics = {
         toastsShown = 0,
-        toastsSwapped = 0,
-        swapTime = 0,
-        maxSwapTime = 0,
         poolExhaustions = 0,
         pickupToasts = 0,
         dropToasts = 0,
@@ -241,8 +238,6 @@ function FlagAlerts:OnEnable()
 
     self:RegisterEvent("PLAYER_REGEN_DISABLED")
     self:RegisterEvent("PLAYER_REGEN_ENABLED")
-
-    engine:Initialize()
 
     self:ScheduleRepeatingTimer("CleanupPersistentCache", 300)
 
@@ -290,21 +285,6 @@ end
 
 function FlagAlerts:PLAYER_REGEN_ENABLED()
     self.inCombat = false
-    engine:FlushDeferred()
-    engine:UpdateLayout()
-
-    if sadb.flagToastsEnabled then
-        if engine.secureCreationPending then
-            engine:CreateSecurePool()
-        end
-
-        local swappedCount, elapsed = engine:SwapToSecure()
-        local metrics = self.flagToastMetrics
-        metrics.toastsSwapped = metrics.toastsSwapped + swappedCount
-        metrics.swapTime = metrics.swapTime + elapsed
-        metrics.maxSwapTime = math.max(metrics.maxSwapTime, elapsed)
-    end
-
     SoundAlerter:Debug("FlagAlerts", "Left combat - all features restored")
 end
 
@@ -1098,11 +1078,11 @@ function SoundAlerter.FlagAlerts:HandleCommand(msg)
         DEFAULT_CHAT_FRAME:AddMessage(string_format("  Out of Combat: |cff00FF00%d|r (secure pool)", m.toastsOutOfCombat))
         DEFAULT_CHAT_FRAME:AddMessage(" ")
         DEFAULT_CHAT_FRAME:AddMessage("|cff00FFFF[Frame Swaps]|r")
-        DEFAULT_CHAT_FRAME:AddMessage(string_format("  Swaps: |cffFFFFFF%d|r", m.toastsSwapped))
-        if m.toastsSwapped > 0 then
-            local avgSwap = m.swapTime / m.toastsSwapped
+        DEFAULT_CHAT_FRAME:AddMessage(string_format("  Swaps: |cffFFFFFF%d|r", engine.swapMetrics.frames))
+        if engine.swapMetrics.frames > 0 then
+            local avgSwap = engine.swapMetrics.totalTime / engine.swapMetrics.frames
             DEFAULT_CHAT_FRAME:AddMessage(string_format("  Avg Time: |cffFFFFFF%.2fms|r", avgSwap))
-            DEFAULT_CHAT_FRAME:AddMessage(string_format("  Max Time: |cffFFFFFF%.2fms|r", m.maxSwapTime))
+            DEFAULT_CHAT_FRAME:AddMessage(string_format("  Max Time: |cffFFFFFF%.2fms|r", engine.swapMetrics.maxTime))
         else
             DEFAULT_CHAT_FRAME:AddMessage("  No swaps yet")
         end
@@ -1266,7 +1246,7 @@ end
 function FlagAlerts:ShowFlagToast(playerName, playerClass, eventType, side, titleOverride, detailOverride)
     local sadb = SoundAlerter.db1.profile
 
-    local toast = engine:Acquire(self.inCombat)
+    local toast = engine:Acquire()
     if not toast then
         SoundAlerter:Debug("FlagAlerts", "Failed to acquire toast frame")
         return

@@ -10,6 +10,7 @@ local COLOR = {
     window = { 0.059, 0.071, 0.094, 0.98 },
     panel = { 0.09, 0.11, 0.145, 1 },
     line = { 0.165, 0.196, 0.251, 1 },
+    track = { 0.227, 0.263, 0.322 },
     accent = { 1, 0.49, 0.04 },
     text = { 0.906, 0.918, 0.941 },
     muted = { 0.588, 0.627, 0.698 },
@@ -27,8 +28,80 @@ local function try(fn, ...)
     return ok
 end
 
+local undo = {}
+
+local function keep(restore)
+    undo[#undo + 1] = restore
+end
+
+local function keepAlpha(region)
+    if not region.GetAlpha then return end
+    local alpha = region:GetAlpha()
+    keep(function() region:SetAlpha(alpha) end)
+end
+
+local function keepColor(label)
+    if not label.GetTextColor then return end
+    local r, g, b, a = label:GetTextColor()
+    keep(function() label:SetTextColor(r, g, b, a) end)
+end
+
+local function keepFont(label)
+    keepColor(label)
+    if not label.GetFont then return end
+    local inherited = label.GetFontObject and label:GetFontObject()
+    local path, size, flags = label:GetFont()
+    keep(function()
+        if inherited then
+            label:SetFontObject(inherited)
+        elseif path then
+            label:SetFont(path, size, flags)
+        end
+    end)
+end
+
+local function keepPoints(region)
+    if not region.GetNumPoints then return end
+    local points, height = {}, region:GetHeight()
+    for index = 1, region:GetNumPoints() do points[index] = { region:GetPoint(index) } end
+    keep(function()
+        region:ClearAllPoints()
+        region:SetHeight(height)
+        for _, point in ipairs(points) do region:SetPoint(unpack(point, 1, 5)) end
+    end)
+end
+
+local function keepBackdrop(frame)
+    if not frame.GetBackdrop then return end
+    local info = frame:GetBackdrop()
+    local r, g, b, a = frame:GetBackdropColor()
+    local lineR, lineG, lineB, lineA = frame:GetBackdropBorderColor()
+    keep(function()
+        frame:SetBackdrop(info)
+        if info and r then frame:SetBackdropColor(r, g, b, a) end
+        if info and lineR then frame:SetBackdropBorderColor(lineR, lineG, lineB, lineA) end
+    end)
+end
+
+local function hide(region)
+    keepAlpha(region)
+    region:SetAlpha(0)
+end
+
+local function own(widget)
+    local frame = widget.frame
+    frame.saOurs = true
+    if frame.saWatched or not frame.HookScript then return end
+    frame.saWatched = true
+    frame:HookScript("OnHide", function()
+        if frame.IsShown and frame:IsShown() then return end
+        Skin.Remove(widget)
+    end)
+end
+
 local function flatBackdrop(frame, background, border)
     if not (frame and frame.SetBackdrop) then return end
+    keepBackdrop(frame)
     frame:SetBackdrop(BACKDROP)
     frame:SetBackdropColor(background[1], background[2], background[3], background[4] or 1)
     frame:SetBackdropBorderColor(border[1], border[2], border[3], border[4] or 1)
@@ -37,7 +110,7 @@ end
 local function hideTextures(object)
     if not object or not object.GetRegions then return end
     for _, region in ipairs({ object:GetRegions() }) do
-        if region.IsObjectType and region:IsObjectType("Texture") then region:SetAlpha(0) end
+        if region.IsObjectType and region:IsObjectType("Texture") then hide(region) end
     end
 end
 
@@ -46,12 +119,12 @@ local function flattenButton(button)
     hideTextures(button)
     for _, name in ipairs({ "Left", "Middle", "Right", "Center" }) do
         local piece = button[name]
-        if piece and piece.SetAlpha then piece:SetAlpha(0) end
+        if piece and piece.SetAlpha then hide(piece) end
     end
     for _, getter in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetHighlightTexture", "GetDisabledTexture" }) do
         if button[getter] then
             local texture = button[getter](button)
-            if texture and texture.SetAlpha then texture:SetAlpha(0) end
+            if texture and texture.SetAlpha then hide(texture) end
         end
     end
     if not button.saFill then
@@ -63,8 +136,15 @@ local function flattenButton(button)
         button:HookScript("OnEnter", function() fill:SetVertexColor(COLOR.accent[1], COLOR.accent[2], COLOR.accent[3], 0.6) end)
         button:HookScript("OnLeave", function() fill:SetVertexColor(COLOR.line[1], COLOR.line[2], COLOR.line[3], 1) end)
     end
+    local fill = button.saFill
+    fill:SetAlpha(1)
+    fill:Show()
+    keep(function() fill:Hide() end)
     local label = button.GetFontString and button:GetFontString()
-    if label then label:SetTextColor(COLOR.text[1], COLOR.text[2], COLOR.text[3]) end
+    if label then
+        keepColor(label)
+        label:SetTextColor(COLOR.text[1], COLOR.text[2], COLOR.text[3])
+    end
 end
 
 local function skinTreeButtons(tree)
@@ -79,13 +159,27 @@ local function skinTreeButtons(tree)
     end
 end
 
+local function plainTreeButtons(tree)
+    for _, button in ipairs(tree.buttons or {}) do
+        local font = button.GetNormalFontObject and button:GetNormalFontObject()
+        if font and font.GetTextColor and button.text and button.text.SetTextColor then button.text:SetTextColor(font:GetTextColor()) end
+    end
+end
+
 local function skinTree(tree)
     if tree.saSkinned then return end
     tree.saSkinned = true
+    keep(function()
+        tree.saSkinned = nil
+        plainTreeButtons(tree)
+    end)
     try(flatBackdrop, tree.treeframe, COLOR.panel, COLOR.line)
     try(flatBackdrop, tree.border, COLOR.window, COLOR.line)
-    if tree.RefreshTree and hooksecurefunc then
-        try(hooksecurefunc, tree, "RefreshTree", function() try(skinTreeButtons, tree) end)
+    if tree.RefreshTree and hooksecurefunc and not tree.saWatched then
+        tree.saWatched = true
+        try(hooksecurefunc, tree, "RefreshTree", function()
+            if tree.saSkinned then try(skinTreeButtons, tree) end
+        end)
     end
     try(skinTreeButtons, tree)
 end
@@ -133,6 +227,8 @@ function Skin.Badge(widget)
         frame.saBadgeText = badgeText
         text:SetText(badgeText)
     end
+    text:Show()
+    own(widget)
     return true
 end
 
@@ -171,10 +267,6 @@ local function buildChrome(widget, frame, mover, status)
         if PlaySound then PlaySound(799) end
         widget:Hide()
     end)
-    frame:HookScript("OnHide", function()
-        frame.saChromeOn = false
-        close:Hide()
-    end)
     frame.saClose = close
 end
 
@@ -189,6 +281,7 @@ function Skin.Chrome(widget)
     end
     frame.saChromeOn = true
     frame.saClose:Show()
+    own(widget)
     return true
 end
 
@@ -198,6 +291,7 @@ function Skin.Apply(widget)
 
     if not widget.saSkinned then
         widget.saSkinned = true
+        own(widget)
         try(flatBackdrop, frame, COLOR.window, COLOR.line)
 
         try(function()
@@ -205,7 +299,7 @@ function Skin.Apply(widget)
                 if region.IsObjectType and region:IsObjectType("Texture") then
                     local texture = region:GetTexture()
                     if texture == HEADER_TEXTURE or (type(texture) == "string" and texture:find("UI%-DialogBox%-Header")) then
-                        region:SetAlpha(0)
+                        hide(region)
                     end
                 end
             end
@@ -213,12 +307,15 @@ function Skin.Apply(widget)
 
         try(function()
             if widget.titletext then
+                keepPoints(widget.titletext)
+                keepFont(widget.titletext)
                 widget.titletext:ClearAllPoints()
                 widget.titletext:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -9)
                 widget.titletext:SetFont(FONT, 14, "")
                 widget.titletext:SetTextColor(COLOR.accent[1], COLOR.accent[2], COLOR.accent[3])
                 local handle = widget.titletext:GetParent()
                 if handle and handle ~= frame then
+                    keepPoints(handle)
                     handle:ClearAllPoints()
                     handle:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
                     handle:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
@@ -240,7 +337,10 @@ function Skin.Apply(widget)
         end)
 
         try(function()
-            if widget.statustext then widget.statustext:SetTextColor(COLOR.muted[1], COLOR.muted[2], COLOR.muted[3]) end
+            if widget.statustext then
+                keepColor(widget.statustext)
+                widget.statustext:SetTextColor(COLOR.muted[1], COLOR.muted[2], COLOR.muted[3])
+            end
         end)
     end
 
@@ -250,6 +350,77 @@ function Skin.Apply(widget)
     return true
 end
 
+local function flattenSlider(bar)
+    for _, child in ipairs({ bar:GetChildren() }) do
+        if child:IsShown() then
+            child:Hide()
+            keep(function() child:Show() end)
+        end
+    end
+    local original = bar:GetThumbTexture()
+    if original then
+        local file, coords = original:GetTexture(), { original:GetTexCoord() }
+        local width, height = original:GetSize()
+        local r, g, b, a = original:GetVertexColor()
+        keep(function()
+            bar:SetThumbTexture(original)
+            original:SetTexture(file)
+            original:SetTexCoord(unpack(coords))
+            original:SetSize(width, height)
+            original:SetVertexColor(r, g, b, a)
+        end)
+    end
+    hideTextures(bar)
+    bar:SetThumbTexture(FLAT)
+    local thumb = bar:GetThumbTexture()
+    thumb:SetVertexColor(COLOR.track[1], COLOR.track[2], COLOR.track[3], 1)
+    thumb:SetSize(6, 28)
+    local back = bar.saBack
+    if not back then
+        back = bar:CreateTexture(nil, "BACKGROUND")
+        back:SetTexture(FLAT)
+        back:SetVertexColor(COLOR.line[1], COLOR.line[2], COLOR.line[3], 0.4)
+        back:SetPoint("TOP", bar, "TOP", 0, 0)
+        back:SetPoint("BOTTOM", bar, "BOTTOM", 0, 0)
+        back:SetWidth(2)
+        bar.saBack = back
+    end
+    back:SetAlpha(1)
+    back:Show()
+    keep(function() back:Hide() end)
+end
+
+function Skin.Slider(ace)
+    local bar = ace and ace.scrollbar
+    if not bar or bar.saFlat then return end
+    bar.saFlat = true
+    keep(function()
+        bar.saFlat = nil
+        if ace.scrollframe then ace.scrollframe.saFitWidget = nil end
+    end)
+    try(flattenSlider, bar)
+end
+
+function Skin.Pages(container)
+    for _, child in ipairs(container.children or {}) do
+        local first = child.children and child.children[1]
+        if child.type == "ScrollFrame" and first and first.page then Skin.Slider(child) end
+        Skin.Pages(child)
+    end
+end
+
 function Skin.Remove(widget)
-    return widget ~= nil
+    local frame = type(widget) == "table" and widget.frame
+    if not frame or not frame.saOurs then return false end
+    frame.saOurs = nil
+    frame.saChromeOn = false
+    widget.saSkinned = nil
+    if frame.saClose then frame.saClose:Hide() end
+    if frame.saBadge then frame.saBadge:Hide() end
+    for index = #undo, 1, -1 do
+        local restore = undo[index]
+        undo[index] = nil
+        try(restore)
+    end
+    return true
 end

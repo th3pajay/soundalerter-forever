@@ -19,7 +19,8 @@ local WANTED = { 1, 0.69, 0.23 }
 local RED = { 1, 0.16, 0.16 }
 
 local hunt, huntTicker, strip, card, screen, anchor
-local deathFrame, cardPending
+local deathFrame
+local CARD_JOB = "revengeCard"
 local lastPoint = {}
 
 local function Say(text)
@@ -28,12 +29,6 @@ end
 
 local function Today()
     return SA_GlobalSight.Day(GetServerTime())
-end
-
-local function ClassRGB(class)
-    local color = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
-    if color then return color.r, color.g, color.b end
-    return nil
 end
 
 local function ClassName(class)
@@ -46,9 +41,8 @@ local function Zone(mapID)
     return info and info.name ~= "" and info.name or nil
 end
 
-local function Safe(text)
-    return (tostring(text or ""):gsub("|", "||"))
-end
+local Safe, Ago, Colored = SA_EnemyRow.Safe, SA_EnemyRow.Ago, SA_EnemyRow.Colored
+local ClassRGB = SA_EnemyRow.ClassRGB
 
 local function PlayerSpot()
     if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return nil end
@@ -159,7 +153,7 @@ local function FillStrip()
     local seen = Seen()
     if seen and seen.at then
         local band = HitList.Band(seen, PlayerSpot())
-        strip.where:SetText((band and (Safe(band) .. "  ·  ") or "") .. "reported " .. SA_WatchlistView.Ago(math.max(0, time() - seen.at)))
+        strip.where:SetText((band and (Safe(band) .. "  ·  ") or "") .. "reported " .. Ago(time() - seen.at))
     else
         strip.where:SetText("No report yet: waiting for your faction to spot them.")
     end
@@ -434,9 +428,8 @@ local function Ordinal(count)
 end
 
 local function HideCard()
-    cardPending = nil
+    SA_AfterCombat.Cancel(CARD_JOB)
     if card then card.frame:Hide() end
-    if deathFrame then deathFrame:UnregisterEvent("PLAYER_REGEN_ENABLED") end
 end
 
 local function CardButton(parent, label, onClick)
@@ -511,17 +504,11 @@ local function BuildCard()
 end
 
 local function ShowCard(offer)
-    if InCombatLockdown() then
-        cardPending = offer
-        if deathFrame then deathFrame:RegisterEvent("PLAYER_REGEN_ENABLED") end
-        return
-    end
+    if SA_AfterCombat.Hold(CARD_JOB, ShowCard, offer) then return end
     BuildCard()
     Crisp(card)
     card.offer = offer
-    local r, g, b = ClassRGB(offer.class)
-    local colored = r and string.format("|cff%02x%02x%02x%s|r", math.floor(r * 255), math.floor(g * 255), math.floor(b * 255), Safe(offer.name)) or Safe(offer.name)
-    card.title:SetText(colored .. " killed you " .. Ordinal(offer.today) .. " today" .. (offer.likely and " (likely)" or ""))
+    card.title:SetText(Colored(offer.name, offer.class) .. " killed you " .. Ordinal(offer.today) .. " today" .. (offer.likely and " (likely)" or ""))
     local zone = Zone(offer.mapID)
     card.sub:SetText(string.format("%s%s%d this week. Get even?", ClassName(offer.class) and (ClassName(offer.class) .. "  ·  ") or "", zone and (Safe(zone) .. "  ·  ") or "", offer.week))
     FillCard()
@@ -566,11 +553,6 @@ local function OnEvent(_, event)
                 HitList:Died(likelyName, likelyClass, true)
             end
         end)
-    elseif event == "PLAYER_REGEN_ENABLED" then
-        deathFrame:UnregisterEvent("PLAYER_REGEN_ENABLED")
-        local offer = cardPending
-        cardPending = nil
-        if offer then ShowCard(offer) end
     end
 end
 

@@ -1,5 +1,92 @@
 # Changelog
 
+## 0.4.16
+
+## Worth the Trip
+
+![Flask & food: the missing-buff list on a ready check with a flask, an elixir with 4 minutes left, food and an empty main hand, what click, wheel and right-click do, the shopping list beside the bank and a vendor, and the moments the list shows](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/flask-food.png)
+
+### Improved
+
+Damage meter
+- **The Gold tab can use auction prices.** With the Auctionator addon and one auction house scan, Top items ranks your loot by the better of vendor and auction price. Items no vendor buys are now listed when they have an auction price.
+  - Item value shows what your loot is worth at auction next to the vendor value. Net and Gold per hour do not change, so an auction you sell never counts twice.
+  - Grey, bind on pickup and quest items stay at vendor price, and so does anything Auctionator has not seen for three weeks.
+  - "Auction prices" on the Damage Meter page switches it off.
+- **See which zone pays best.** The Zones list on the Gold tab has a Per hour button. It ranks zones by loot coins and looted items for the time you spent there, once you have been there for 10 minutes.
+  - Quest rewards, sales, mail, flights and time away are left out.
+  - Zone time is counted from this version on.
+- **A new Runs tab shows how many dungeon entries you have left this hour.** The game allows 5 per dungeon and hour. The tab lists each dungeon you entered, what is left and when the next entry frees up, and a chat line only you see says so when you enter a fresh one.
+  - The game has no counter, so this is an estimate. "Add one" and "Remove last" correct it.
+  - Going back into the same dungeon does not count again until it is reset.
+  - The limit, sharing it between all dungeons and the chat line are settings on the Damage Meter page.
+- **The Runs tab also shows XP per hour and the time to your next level.** It works for this session, today and the week, and shows quest XP, rested XP, how many more gains like the last one you need, and the XP of your latest dungeon runs.
+  - The dungeon debrief shows the XP of the run.
+
+Notices
+- **New Flask & food tab: see which buffs you lack and use them with a click.** Out of combat, a small list shows each missing flask, elixir, food or weapon buff you carry an item for. It is off by default.
+  - A buff about to end shows the time left and counts down. The number on the icon is how many you carry. Both can be changed.
+  - One click uses one item. The wheel picks another item you carry, right-click lists them all.
+  - It shows in dungeons, raids and on ready checks. A ready check also shows what is only in your bank and what you do not have.
+  - It has its own look: dark oak with an amber line. Seven other looks are in its Theme list, your class colour among them.
+  - You choose the kinds, how early it warns and where it shows, and whether the list runs down or across.
+  - In battlegrounds the game can hide your buffs. Then nothing shows.
+- **Flask & food also reminds you on the move and when a group calls.** The list shows for 30 seconds when a flight ends, you enter a new zone, resurrect, leave an inn or city, a dungeon queue pops, you get a summon or you join a group. A short line above it says why.
+  - Then it rests for 10 minutes. A ready check always gets through.
+  - If you are mounted or fighting, it waits up to 2 minutes.
+  - Out in the world it has its own choice of buffs, starting with food and your main hand.
+  - Landing in a city or walking into one does not count. It reminds you when you leave.
+  - Each moment can be switched off. With Where on Everywhere the list is already up, so the travel and group moments are dimmed.
+- **New shopping list.** A chat line only you see names what your bags lack when you enter a dungeon or raid. A small list beside the bank, auction house, vendor and mailbox windows says what to get, and at a vendor only what they sell. You set how many of each to carry.
+- **New Debuff removal tab: see who has a debuff you can remove.** When you or a party member gets a curse, poison, disease or magic debuff your class can remove, a card shows its icon, the seconds left, the name and the type. It works in combat and is off by default.
+  - It only shows. You pick the target and cast yourself.
+  - A soft sound plays for the debuffs on its list. You can switch each one off, and new ones join when they are seen out of combat.
+  - Cards run down or across, in any of the themes. The new default is Elixir violet.
+  - Everyone keeps a fixed place, because the game hides from addons in combat who has a debuff.
+
+![Debuff removal: a druid sees a curse on themselves and a poison on a party member, each in a fixed place, next to which class removes curse, poison, disease and magic](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/debuff-removal.png)
+
+- **New key binding "Use next missing buff".** One press uses the top item on the list.
+
+Trinket Menu
+- **The Trinket Menu has themes.** The new default is Sapphire: a dark blue plate with a bright line along the top. Pick another under Theme on the Look tab, or Plain for the old look. Set, gear, weapon and waiting keep their colours.
+
+![Themes: the Trinket Menu in Sapphire, Flask & food in Tavern and Debuff removal in Elixir violet, above all eight themes](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/bar-themes.png)
+
+Developer Tools
+- **Save your camera zoom and put it back with one click.** The transmogrifier resets your zoom and maximum camera distance. The top of the page now shows your zoom in yards, with Save and Restore for both.
+  - One saved camera works for all your characters. In combat, Restore waits until you click it again afterwards.
+
+### Fixed
+
+Trinket Menu
+- **The Consumables row counts correctly in combat.** With the weapon button off, a potion used in combat stayed on the old number until the fight was over. Now the count follows your bags at once.
+
+PulseDown
+- **A trinket pulses once when it is ready.** After you put on a trinket and waited out its 30 seconds, it could pulse twice.
+
+Notices
+- **Buff reminders are quieter.** While alerts are quiet, a missing buff still shows but no longer makes a sound.
+  - A fishing pole no longer asks for a weapon buff. The poison, imbue and other weapon reminders now look only at real weapons.
+
+Toasts and pop-ups
+- **Flag and proximity toasts behave better when combat ends.** A flag toast from combat could not be clicked afterwards. Now it can.
+  - Flag toasts could stay away after a reload in combat.
+  - A flag toast under your mouse could turn invisible as the fight ended.
+  - The match, dungeon and setup pills under the minimap no longer cover each other. A result shows first, a question comes back after it.
+  - "Click again to confirm" no longer vanishes early when you asked something else just before.
+
+Hit List, Statistics and Damage Meter
+- **"Last seen" times read the same on every page.** 75 seconds could read "1 min ago" on one page, "just now" on another. Now it is "just now" under a minute, then minutes, hours and days.
+- **No false "is nearby" alerts in battlegrounds and dungeons.** A Hit List report from the zone you came from could sound as if the player was next to you. Now it is only a chat line.
+- **Statistics can show which spells rise and fall.** The numbers behind it were lost at every logout. They are kept from this version on, so the first trends need a few sessions.
+
+Options window
+- **Other addons keep their own window style.** After you closed our options, another addon's settings window could show our name, colours and scrollbar.
+
+Performance
+- **Less work while nothing changes.** Faded resource bars, hidden animated bars and footsteps rest until something happens. Outdated spell data is no longer kept in memory.
+
 ## 0.4.15
 
 ## This Side Up

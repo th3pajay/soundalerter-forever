@@ -59,6 +59,7 @@ function SoundAlerter:ShowConfig()
             pcall(SA_WindowSkin.Chrome, opened)
         end
         if opened and sadb.flatWindow ~= false then pcall(SA_WindowSkin.Apply, opened) end
+        if opened then pcall(SA_WindowSkin.Pages, opened) end
         if opened and opened.frame and not opened.frame.saRemembersPage then
             opened.frame.saRemembersPage = true
             opened.frame:HookScript("OnHide", onWindowHide)

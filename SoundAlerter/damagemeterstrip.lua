@@ -61,6 +61,7 @@ local function Paint(parent, color, layer)
     texture:SetVertexColor(color[1], color[2], color[3], color[4] or 1)
     return texture
 end
+Kit.Paint = Paint
 
 local function Short(value)
     if AbbreviateNumbers then return AbbreviateNumbers(value) end
@@ -131,6 +132,374 @@ function Kit.PlayerColor()
     local colors = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
     if colors then return colors.r, colors.g, colors.b end
     return COLOR.accent[1], COLOR.accent[2], COLOR.accent[3]
+end
+
+do
+Kit.FLAT = Strip.FLAT
+Kit.CIRCLE = Strip.CIRCLE
+Kit.CLASS_ICONS = "Interface\\TargetingFrame\\UI-Classes-Circles"
+Kit.GLOW = "Interface\\AddOns\\SoundAlerter\\Textures\\cp_glow"
+Kit.ROW_H, Kit.ROW_GAP = 18, 2
+Kit.ICON, Kit.BAR_H = 14, 3
+Kit.TIPS = {}
+
+local texts = {}
+Kit.texts = texts
+
+function Kit.Crisp(ppu)
+    local rescaled = ppu ~= Kit.ppu
+    local first = rescaled and 1 or (Kit.fonted or 0) + 1
+    for i = first, #texts do BarUtils:CrispFont(texts[i][1], texts[i][2], ppu) end
+    Kit.ppu, Kit.fonted = ppu, #texts
+    return rescaled, #texts - first + 1
+end
+
+function Kit.CrispNew()
+    if Kit.ppu then Kit.Crisp(Kit.ppu) end
+end
+
+local COLOR = {
+    window = { 0.039, 0.047, 0.063, 0.97 },
+    line = { 1, 1, 1, 0.07 },
+    row = { 1, 1, 1, 0.045 },
+    hover = { 1, 1, 1, 0.05 },
+    black = { 0, 0, 0, 1 },
+    gold = { 1, 0.82, 0 },
+    bad = { 0.91, 0.4, 0.49 },
+    text = { 0.906, 0.918, 0.941 },
+    white = { 1, 1, 1 },
+    muted = { 0.588, 0.627, 0.698 },
+    dim = { 0.478, 0.518, 0.588 },
+    accent = { 1, 0.49, 0.039, 1 },
+    good = { 0.239, 0.863, 0.592 },
+    dmg = { 0.851, 0.467, 0.086 },
+    taken = { 0.835, 0.318, 0.506 },
+    heal = { 0.098, 0.62, 0.439 },
+}
+Kit.COLOR = COLOR
+
+local OUT_COLORS = {
+    { 0.851, 0.467, 0.086 }, { 1, 0.694, 0.361 }, { 0.541, 0.353, 0.122 }, { 0.75, 0.3, 0.1 },
+    { 0.357, 0.396, 0.463 }, { 0.463, 0.506, 0.58 }, { 0.267, 0.302, 0.361 }, { 0.4, 0.42, 0.47 },
+    { 0.3, 0.33, 0.4 }, { 0.55, 0.58, 0.64 }, { 0.35, 0.37, 0.42 }, { 0.45, 0.47, 0.52 }, { 0.25, 0.27, 0.3 },
+}
+local IN_COLORS = {
+    { 0.835, 0.318, 0.506 }, { 0.949, 0.608, 0.741 }, { 0.6, 0.25, 0.4 }, { 0.7, 0.15, 0.3 },
+    { 0.373, 0.812, 0.647 }, { 0.098, 0.62, 0.439 }, { 0.15, 0.5, 0.36 }, { 0.2, 0.7, 0.55 },
+    { 0.224, 0.529, 0.898 }, { 0.561, 0.741, 0.949 }, { 0.4, 0.62, 0.9 }, { 0.3, 0.45, 0.8 }, { 0.5, 0.8, 0.7 },
+}
+Kit.OUT_COLORS, Kit.IN_COLORS = OUT_COLORS, IN_COLORS
+
+function Kit.Edges(frame)
+    local edges = { Paint(frame, COLOR.line, "BORDER"), Paint(frame, COLOR.line, "BORDER"), Paint(frame, COLOR.line, "BORDER"), Paint(frame, COLOR.line, "BORDER") }
+    edges[1]:SetPoint("TOPLEFT") edges[1]:SetPoint("TOPRIGHT") edges[1]:SetHeight(1)
+    edges[2]:SetPoint("BOTTOMLEFT") edges[2]:SetPoint("BOTTOMRIGHT") edges[2]:SetHeight(1)
+    edges[3]:SetPoint("TOPLEFT") edges[3]:SetPoint("BOTTOMLEFT") edges[3]:SetWidth(1)
+    edges[4]:SetPoint("TOPRIGHT") edges[4]:SetPoint("BOTTOMRIGHT") edges[4]:SetWidth(1)
+    return edges
+end
+
+local function Shade(texture, r, g, b, fromAlpha, toAlpha)
+    if texture.SetGradient and CreateColor then
+        texture:SetVertexColor(1, 1, 1, 1)
+        texture:SetGradient("HORIZONTAL", CreateColor(r, g, b, fromAlpha), CreateColor(r, g, b, toAlpha))
+    else
+        texture:SetVertexColor(r, g, b, (fromAlpha + toAlpha) / 2)
+    end
+end
+Kit.Shade = Shade
+
+local function Glow(parent, width, height, point, layer)
+    local texture = parent:CreateTexture(nil, layer or "BACKGROUND")
+    texture:SetTexture(Kit.GLOW)
+    texture:SetSize(width, height)
+    texture:SetPoint("CENTER", parent, point, 0, 0)
+    texture:SetBlendMode("ADD")
+    return texture
+end
+Kit.Glow = Glow
+
+local function Num(value)
+    value = math.floor(value + 0.5)
+    if BreakUpLargeNumbers then return BreakUpLargeNumbers(value) end
+    return string.format("%d", value)
+end
+Kit.Num = Num
+
+local function Live(value)
+    if AbbreviateNumbers then return AbbreviateNumbers(value) end
+    return ""
+end
+Kit.Live = Live
+
+local function Percent(value)
+    return string.format("%d%%", math.floor(value * 100 + 0.5))
+end
+Kit.Percent = Percent
+
+function Kit.ChangeText(change, lowerIsBetter)
+    if not change then return nil, nil end
+    local good = (change >= 0) ~= (lowerIsBetter == true)
+    return string.format("%+d%%", change), good
+end
+
+function Kit.Text(parent, units, color, justify)
+    local text = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    color = color or COLOR.text
+    text:SetTextColor(color[1], color[2], color[3])
+    if justify then text:SetJustifyH(justify) end
+    text:SetWordWrap(false)
+    texts[#texts + 1] = { text, units }
+    return text
+end
+
+local function Bar(row, x, height, y)
+    local bar = CreateFrame("StatusBar", nil, row)
+    bar:SetStatusBarTexture(Kit.FLAT)
+    bar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", x, y)
+    bar:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, y)
+    bar:SetHeight(height)
+    bar:SetMinMaxValues(0, 1)
+    bar:SetValue(0)
+    return bar
+end
+
+function Kit.BarColor(row, r, g, b)
+    row.bar:SetStatusBarColor(r, g, b, 1)
+    row.halo:SetStatusBarColor(r, g, b, 0.16)
+end
+
+function Kit.Row(parent, width, color, kind)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetSize(width, Kit.ROW_H)
+    row.kind = kind
+    local x = 0
+    if kind ~= "target" then
+        row.iconBack = Paint(row, COLOR.black, "ARTWORK")
+        row.iconBack:SetSize(Kit.ICON + 2, Kit.ICON + 2)
+        row.iconBack:SetPoint("LEFT", row, "LEFT", 0, 1)
+        row.icon = row:CreateTexture(nil, "OVERLAY")
+        row.icon:SetSize(Kit.ICON, Kit.ICON)
+        row.icon:SetPoint("CENTER", row.iconBack, "CENTER", 0, 0)
+        row.iconBack:Hide()
+        row.icon:Hide()
+        x = Kit.ICON + 6
+    end
+    row.hl = Paint(row, COLOR.hover)
+    row.hl:SetAllPoints()
+    row.hl:Hide()
+    local track = Paint(row, COLOR.row, "BORDER")
+    track:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", x, 1)
+    track:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 1)
+    track:SetHeight(Kit.BAR_H)
+    row.halo = Bar(row, x, Kit.BAR_H + 2, 0)
+    row.bar = Bar(row, x, Kit.BAR_H, 1)
+    Kit.BarColor(row, color[1], color[2], color[3])
+    row.name = Kit.Text(row, 11, COLOR.white, "LEFT")
+    row.name:SetPoint("LEFT", row, "LEFT", x, 2)
+    row.share = Kit.Text(row, 10, COLOR.muted, "RIGHT")
+    row.share:SetPoint("RIGHT", row, "RIGHT", 0, 2)
+    row.value = Kit.Text(row, 11, COLOR.white, "RIGHT")
+    row.value:SetPoint("RIGHT", row.share, "LEFT", -6, 0)
+    row.name:SetPoint("RIGHT", row.value, "LEFT", -6, 0)
+    row:EnableMouse(true)
+    row:SetScript("OnEnter", Kit.RowEnter)
+    row:SetScript("OnLeave", Kit.RowLeave)
+    row:Hide()
+    return row
+end
+
+local function FillBar(bar, maxValue, value, sweep)
+    bar:SetMinMaxValues(0, maxValue)
+    if sweep then bar:SetValue(0) end
+    if ease then bar:SetValue(value, ease) else bar:SetValue(value) end
+end
+
+local function Fill(row, maxValue, value, sweep)
+    FillBar(row.bar, maxValue, value, sweep)
+    FillBar(row.halo, maxValue, value, sweep)
+end
+Kit.Fill = Fill
+
+function Kit.SetIcon(row, texture, coords)
+    if not row.icon then return end
+    if texture then
+        row.icon:SetTexture(texture)
+        if coords then
+            row.icon:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+        else
+            row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        end
+    end
+    row.icon:SetShown(texture ~= nil)
+    row.iconBack:SetShown(texture ~= nil)
+end
+
+function Kit.SetClassIcon(row, class)
+    local coords = class and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[class]
+    Kit.SetIcon(row, coords and Kit.CLASS_ICONS or nil, coords)
+end
+
+function Kit.LiveIcon(row, spellID)
+    if not row.icon then return end
+    local shown = false
+    if not Kit.iconRefused and C_Spell and C_Spell.GetSpellTexture then
+        local ok, texture = pcall(C_Spell.GetSpellTexture, spellID)
+        shown = ok and pcall(row.icon.SetTexture, row.icon, texture)
+        if not shown then Kit.iconRefused = true end
+    end
+    if shown then row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+    row.icon:SetShown(shown)
+    row.iconBack:SetShown(shown)
+end
+
+function Kit.RowEnter(row)
+    row.hl:Show()
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+    if not row.item or Kit.Busy and Kit.Busy() then
+        GameTooltip:AddLine("Details show after the fight", 0.6, 0.65, 0.72)
+    else
+        Kit.TIPS[row.kind](row, row.item)
+    end
+    GameTooltip:Show()
+end
+
+function Kit.RowLeave(row)
+    row.hl:Hide()
+    if GameTooltip then GameTooltip:Hide() end
+end
+
+function Kit.Rows(parent, count, width, color, x, y, kind)
+    local rows = {}
+    for i = 1, count do
+        local row = Kit.Row(parent, width, color, kind)
+        row:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y - (i - 1) * (Kit.ROW_H + Kit.ROW_GAP))
+        rows[i] = row
+    end
+    return rows
+end
+
+function Kit.Label(parent, x, y, width, left, right)
+    local a = Kit.Text(parent, 10, COLOR.muted, "LEFT")
+    a:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    a:SetText(left or "")
+    local b = Kit.Text(parent, 10, COLOR.muted, "RIGHT")
+    b:SetPoint("TOPRIGHT", parent, "TOPLEFT", x + width, y)
+    b:SetText(right or "")
+    return a, b
+end
+
+function Kit.Segments(parent, x, y, width, colors)
+    local bar = CreateFrame("Frame", nil, parent)
+    bar:SetSize(width, 14)
+    bar:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    bar.parts, bar.colors = {}, colors
+    for i = 1, Model.SLOTS do
+        local part = Paint(bar, colors[i], "ARTWORK")
+        part:SetHeight(14)
+        part:Hide()
+        bar.parts[i] = part
+    end
+    bar.empty = Paint(bar, COLOR.row)
+    bar.empty:SetAllPoints()
+    return bar
+end
+
+function Kit.SegmentWidths(counts, width, gap, out)
+    local total, shown = 0, 0
+    for i = 1, Model.SLOTS do
+        total = total + counts[i]
+        if counts[i] > 0 then shown = shown + 1 end
+    end
+    for i = 1, Model.SLOTS do out[i] = 0 end
+    if total == 0 then return out, 0 end
+    local room = width - gap * (shown - 1)
+    for i = 1, Model.SLOTS do
+        if counts[i] > 0 then out[i] = math.max(1, room * counts[i] / total) end
+    end
+    return out, total
+end
+
+local widths = {}
+function Kit.SetSegments(bar, counts)
+    local _, total = Kit.SegmentWidths(counts, bar:GetWidth(), 2, widths)
+    local x = 0
+    for i = 1, Model.SLOTS do
+        local part = bar.parts[i]
+        if widths[i] > 0 then
+            part:ClearAllPoints()
+            part:SetPoint("TOPLEFT", bar, "TOPLEFT", x, 0)
+            part:SetWidth(widths[i])
+            part:Show()
+            x = x + widths[i] + 2
+        else
+            part:Hide()
+        end
+    end
+    bar.empty:SetShown(total == 0)
+end
+
+local lowered, parts = {}, {}
+for i = 1, Model.SLOTS do lowered[i] = string.lower(Model.SLOT_NAMES[i]) end
+
+function Kit.CountsText(counts)
+    local n = 0
+    for i = 1, Model.SLOTS do
+        if counts[i] > 0 then
+            n = n + 1
+            parts[n] = lowered[i] .. " " .. counts[i]
+        end
+    end
+    if n == 0 then return "Nothing counted yet." end
+    local text = table.concat(parts, ", ", 1, n)
+    return text:sub(1, 1):upper() .. text:sub(2)
+end
+
+function Kit.SetCounts(bar, note, counts)
+    local seen = bar.seen
+    if seen then
+        local same = true
+        for i = 1, Model.SLOTS do
+            if seen[i] ~= counts[i] then
+                same = false
+                break
+            end
+        end
+        if same then return false end
+    else
+        seen = {}
+        bar.seen = seen
+    end
+    for i = 1, Model.SLOTS do seen[i] = counts[i] end
+    Kit.SetSegments(bar, counts)
+    note:SetText(Kit.CountsText(counts))
+    return true
+end
+
+function Kit.KeyValue(parent, x, y, width)
+    local key = Kit.Text(parent, 11, COLOR.muted, "LEFT")
+    key:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    local value = Kit.Text(parent, 11, COLOR.white, "RIGHT")
+    value:SetPoint("TOPRIGHT", parent, "TOPLEFT", x + width, y)
+    local rule = Paint(parent, COLOR.line, "BORDER")
+    rule:SetHeight(1)
+    rule:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y - 15)
+    rule:SetWidth(width)
+    return { key = key, value = value, rule = rule }
+end
+
+local function ClassColor(class)
+    local r, g, b = SA_EnemyRow.ClassRGB(class)
+    if r then return r, g, b end
+    return COLOR.dmg[1], COLOR.dmg[2], COLOR.dmg[3]
+end
+Kit.ClassColor = ClassColor
+
+local function FirstName(name)
+    return name:match("^(%S+)") or name
+end
+Kit.FirstName = FirstName
 end
 
 local function Plate(texture)

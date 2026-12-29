@@ -85,31 +85,10 @@ local function NewEditBox(parent, height, fontSize)
     return box
 end
 
-function Profile:Arm(key)
-    if self.armed == key then
-        self.armed = nil
-        self:BindStage()
-        self:BindActive()
-        self:BindBlocks()
-        return true
-    end
-    self.armed = key
-    self.armToken = (self.armToken or 0) + 1
-    local token = self.armToken
-    if C_Timer and C_Timer.After then
-        C_Timer.After(Model.ARM_SECONDS, function()
-            if self.armToken == token and self.armed == key then
-                self.armed = nil
-                self:BindStage()
-                self:BindActive()
-                self:BindBlocks()
-            end
-        end)
-    end
+function Profile:BindArmed()
     self:BindStage()
     self:BindActive()
     self:BindBlocks()
-    return false
 end
 
 function Profile:Toast(text)
@@ -141,7 +120,7 @@ end
 function Profile:UseSelected()
     local name = self.sel
     if not name or name == self.current then return end
-    self.armed = nil
+    self.confirm:Forget()
     self.spec.use(name)
     self:Toast("Now using " .. name)
     self:Refresh(false)
@@ -150,7 +129,7 @@ end
 function Profile:CopySelected()
     local name = self.sel
     if not name or name == self.current then return end
-    if not self:Arm("copy:" .. name) then return end
+    if not self.confirm:Press("copy:" .. name) then return end
     self.spec.copy(name)
     self:Toast("Copied settings from " .. name)
     self:Refresh(true)
@@ -160,7 +139,7 @@ end
 function Profile:DeleteSelected()
     local name = self.sel
     if not name or not Model.CanDelete(name, self.current) then return end
-    if not self:Arm("delete:" .. name) then return end
+    if not self.confirm:Press("delete:" .. name) then return end
     self.spec.delete(name)
     self.sel = self.current
     self:Toast("Deleted " .. name)
@@ -282,7 +261,7 @@ end
 function Profile:Select(name)
     if self.sel == name then return end
     self.sel = name
-    self.armed = nil
+    self.confirm:Forget()
     if self.renaming then self:EndRename() end
     self:CloseTransfer()
     self:BindPills()
@@ -516,8 +495,8 @@ function Profile:BindStage()
     SetIf(stage.summary, "cached", Model.SummaryText(detail))
     stage.use.frame:SetShown(not active)
     stage.copy.frame:SetShown(not active)
-    SetLabel(stage.copy, self.armed == "copy:" .. name and "Overwrite?" or "Copy here")
-    SetLabel(stage.delete, self.armed == "delete:" .. name and "Really delete?" or "Delete")
+    SetLabel(stage.copy, self.confirm:Is("copy:" .. name) and "Overwrite?" or "Copy here")
+    SetLabel(stage.delete, self.confirm:Is("delete:" .. name) and "Really delete?" or "Delete")
     Enable(stage.delete, Model.CanDelete(name, self.current))
     if self:PlaceActions() ~= stage.height then self:Layout() end
 end
@@ -545,7 +524,7 @@ function Profile:CreateProfile()
     end
     self.spec.create(clean)
     self.nameBox:SetText("")
-    self.armed = nil
+    self.confirm:Forget()
     self.sel = clean
     self:Toast("Created and using " .. clean)
     self:Refresh(true)
@@ -641,7 +620,7 @@ function Profile:BuildActiveCard(parent)
         hint = "Puts every setting of the active profile back to its default. Other profiles are not touched.",
         button = "Reset profile",
         onClick = function()
-            if not self:Arm("reset") then return end
+            if not self.confirm:Press("reset") then return end
             spec.reset()
             self:Toast(self.current .. " reset to defaults")
             self:Refresh(true)
@@ -653,7 +632,7 @@ end
 function Profile:BindActive()
     SetIf(self.activeCard.title, "cached", "Active profile: " .. (self.current or ""))
     self.newDefaultRow.control:Set(self.newDefault == self.current)
-    SetLabel(self.resetRow.button, self.armed == "reset" and "Click again to reset" or "Reset profile")
+    SetLabel(self.resetRow.button, self.confirm:Is("reset") and "Click again to reset" or "Reset profile")
 end
 
 local BLOCK_CLASS_COLORS = {
@@ -817,7 +796,7 @@ end
 function Profile:SetBlockMode(mode)
     if self.blockMode == mode then return end
     self.blockMode = mode
-    self.armed = nil
+    self.confirm:Forget()
     self:BindBlocks()
     self:Layout()
 end
@@ -868,9 +847,9 @@ end
 
 function Profile:ApplyBlocks(replace)
     if not self.incoming then return end
-    if replace and not self:Arm("replace") then return end
+    if replace and not self.confirm:Press("replace") then return end
     local result = self.spec.trackerApply(self.incoming, self.inPicked, self.choices, replace)
-    self.armed = nil
+    self.confirm:Forget()
     self.choices = {}
     self:Toast(self.current .. ": " .. SA_TrackerBlocks.ResultText(result, replace))
     self:Refresh(true)
@@ -976,7 +955,7 @@ function Profile:BindBlocks()
         for _, row in ipairs(self.diffRows) do row.frame:Hide() end
     end
     SetLabel(self.mergeButton, "Merge into " .. (self.current or ""))
-    SetLabel(self.replaceButton, self.armed == "replace" and "Really replace?" or "Replace picked blocks")
+    SetLabel(self.replaceButton, self.confirm:Is("replace") and "Really replace?" or "Replace picked blocks")
     local anyIn = next(self.inPicked) ~= nil
     Enable(self.mergeButton, anyIn)
     Enable(self.replaceButton, anyIn)
@@ -1206,7 +1185,7 @@ end
 
 function Profile:Reset()
     self.sel = nil
-    self.armed = nil
+    self.confirm:Forget()
     if self.blocksCard then
         self.blockMode = "export"
         self.blockPicked, self.inPicked, self.choices = {}, {}, {}
@@ -1226,6 +1205,7 @@ local function BuildPage(spec)
     local frame = CreateFrame("Frame", nil, UIParent)
     frame:Hide()
     local page = { frame = frame, spec = spec, pills = {}, names = {}, details = {}, chars = {}, stamp = 0 }
+    page.confirm = SA_ConfirmClick.New(Model.ARM_SECONDS, function() page:BindArmed() end)
     for name, method in pairs(Profile) do page[name] = method end
     page:BuildHeader()
     local body = CreateFrame("Frame", nil, frame)
@@ -1234,7 +1214,7 @@ local function BuildPage(spec)
     page.body = body
     page:BuildView()
     frame:SetScript("OnHide", function()
-        page.armed = nil
+        page.confirm:Forget()
         if page.renaming then page:EndRename() end
         Kit.HideTip()
     end)

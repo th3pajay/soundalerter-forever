@@ -32,24 +32,10 @@ local function hitList()
     return SoundAlerter.HitList
 end
 
-local function Safe(text)
-    return (tostring(text or ""):gsub("|", "||"))
-end
-
-local function ClassRGB(class)
-    local color = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
-    if color then return color.r, color.g, color.b end
-    return nil
-end
+local Safe, Ago, Colored = SA_EnemyRow.Safe, SA_EnemyRow.Ago, SA_EnemyRow.Colored
 
 local function Hex(r, g, b, text)
     return string.format("|cff%02x%02x%02x%s|r", math.floor(r * 255), math.floor(g * 255), math.floor(b * 255), text)
-end
-
-local function Colored(name, class)
-    local r, g, b = ClassRGB(class)
-    if not r then return Safe(name) end
-    return Hex(r, g, b, Safe(name))
 end
 
 local function Zone(mapID)
@@ -456,7 +442,7 @@ local function FillTakedown(row, item, now, withHunter)
     row.name:SetText(Colored(item.t, item.c) .. (withHunter and (" by " .. Safe(item.h)) or "") .. (zone and ("  ·  " .. Safe(zone)) or ""))
     K.Tint(row.name, K.COLOR.text)
     row.value:SetText("")
-    row.right:SetText((item.u and "not ranked, " or item.ok and "confirmed, " or "") .. SA_WatchlistView.Ago(math.max(0, now - item.m * 60)))
+    row.right:SetText((item.u and "not ranked, " or item.ok and "confirmed, " or "") .. Ago(now - item.m * 60))
     K.Tint(row.right, item.ok and CONFIRMED or CLAIMED)
     row.frame:Show()
 end

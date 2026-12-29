@@ -859,6 +859,18 @@ local DESC_MAX_LEN = 400
 local DESC_FORMAT = 2
 local GetTime = GetTime
 
+function SoundAlerter:DropStaleSpellCaches()
+    local version = GetBuildInfo()
+    local saved = SoundAlerterSpellDB
+    if saved and (saved.version ~= version or saved.scanKey ~= SCAN_KEY or time() - (tonumber(saved.lastUpdate) or 0) > DB_MAX_AGE) then
+        SoundAlerterSpellDB = nil
+    end
+    local store = SoundAlerterSpellDescDB
+    if store and (store.version ~= version or store.format ~= DESC_FORMAT) then
+        SoundAlerterSpellDescDB = nil
+    end
+end
+
 function SoundAlerter:EnsureDescriptionStore()
     local db = self.spellDatabase
     local version = GetBuildInfo()

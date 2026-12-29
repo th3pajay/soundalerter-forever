@@ -162,15 +162,18 @@ SA_COMPAT.ContainerSlots = function(bag)
     return SA_COMPAT.Plain(count) or 0
 end
 
-SA_COMPAT.ContainerItemID = function(bag, slot)
-    return SA_COMPAT.Plain(C_Container.GetContainerItemID(bag, slot))
-end
+local equipLocs, itemIcons = {}, {}
 
 SA_COMPAT.ItemBasics = function(itemID)
+    if not itemID then return nil end
+    local knownIcon = itemIcons[itemID]
+    if knownIcon then return equipLocs[itemID], knownIcon end
     local info = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
-    if not info or not itemID then return nil end
+    if not info then return nil end
     local _, _, _, equipLoc, icon = info(itemID)
-    return SA_COMPAT.Plain(equipLoc), SA_COMPAT.Plain(icon)
+    equipLoc, icon = SA_COMPAT.Plain(equipLoc), SA_COMPAT.Plain(icon)
+    if equipLoc and icon then equipLocs[itemID], itemIcons[itemID] = equipLoc, icon end
+    return equipLoc, icon
 end
 
 SA_COMPAT.ItemName = function(itemID)
@@ -187,10 +190,10 @@ SA_COMPAT.ItemCooldown = function(itemID)
     return SA_COMPAT.Plain(start), SA_COMPAT.Plain(duration), SA_COMPAT.Plain(enable)
 end
 
-SA_COMPAT.ItemCount = function(itemID)
+SA_COMPAT.ItemCount = function(itemID, bank)
     local read = C_Item and C_Item.GetItemCount
     if not read then return nil end
-    return SA_COMPAT.Plain(read(itemID, false, false))
+    return SA_COMPAT.Plain(read(itemID, bank == true, false))
 end
 
 SA_COMPAT.ItemCounts = function(itemID)

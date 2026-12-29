@@ -26,7 +26,8 @@ local PAGE_KEYS = { sortKey = true, sortDesc = true, search = true, tooltip = tr
     ["filters.players"] = true, ["filters.known"] = true, ["filters.maps"] = true, ["filters.bags"] = true }
 
 local counts, worn, carried = {}, {}, {}
-local readCount, readEquipped, readCooldown
+local readEquipped, readCooldown
+local unknown = false
 local frame
 
 PvPKit.stats = { bagReads = 0, bagMs = 0, bagMax = 0, cooldownEvents = 0, cooldownReads = 0, cooldownSets = 0, tooltips = 0, tooltipLines = 0 }
@@ -64,19 +65,19 @@ end
 function PvPKit:ReadCounts()
     local started = Clock()
     local ids = Catalog.KitIDs()
-    for i = 1, #ids do
-        local id = ids[i]
-        local value = readCount and Plain(readCount(id)) or 0
-        counts[id] = type(value) == "number" and value or 0
-        local item = Catalog.Item(id)
-        if item.slot ~= "" and readEquipped then
-            worn[id] = Plain(readEquipped(id)) == true
-        end
-    end
     local n = 0
+    unknown = false
     for i = 1, #ids do
         local id = ids[i]
-        if counts[id] > 0 or worn[id] then
+        local count = SA_Stock.Count(id)
+        if not count then count, unknown = 0, true end
+        if readEquipped and Catalog.Item(id).slot ~= "" then
+            local on = Plain(readEquipped(id)) == true
+            worn[id] = on
+            if on and count == 0 then count = 1 end
+        end
+        counts[id] = count
+        if count > 0 then
             n = n + 1
             carried[n] = id
         end
@@ -256,6 +257,7 @@ function PvPKit:CheckQueue()
     local db = self.db
     if not self.newQueues or self.newQueues() == 0 then return false end
     self:ReadCounts()
+    if unknown then return false end
     local low, n = Rules.Low(counts, db.restockAt, self.low)
     if n == 0 then return false end
     local addon = self.addon
@@ -330,6 +332,11 @@ function PvPKit:HookTooltip()
     return self.hookPath
 end
 
+local function onBags()
+    PvPKit:ReadCounts()
+    PvPKit:RefreshStrip()
+end
+
 function PvPKit:ApplyEvents()
     local db = self.db
     local strip = db ~= nil and self:StripShown() or false
@@ -337,10 +344,9 @@ function PvPKit:ApplyEvents()
     local bags = strip or restock
     self.bagsLive = bags
     self.newQueues = restock and (self.newQueues or SA_COMPAT.QueueWatcher("queued")) or nil
-    Want("BAG_UPDATE_DELAYED", bags)
+    SA_Stock.Watch("pvpkit", bags and onBags or nil)
     Want("PLAYER_EQUIPMENT_CHANGED", strip)
     Want("UPDATE_BATTLEFIELD_STATUS", restock)
-    Want("PLAYER_ENTERING_WORLD", bags)
     return bags
 end
 
@@ -357,8 +363,8 @@ function PvPKit:OnEvent(event)
     elseif event == "UPDATE_BATTLEFIELD_STATUS" then
         self:CheckQueue()
     else
-        self:ReadCounts()
-        self:RefreshStrip()
+        SA_Stock.Recheck()
+        onBags()
     end
 end
 
@@ -371,7 +377,6 @@ end
 
 function PvPKit:Initialize()
     if self.initialized then return end
-    readCount = C_Item and C_Item.GetItemCount
     readEquipped = C_Item and C_Item.IsEquippedItem
     readCooldown = SA_COMPAT.ItemCooldown
     frame = CreateFrame("Frame")
@@ -1064,4 +1069,4 @@ end
 
 PvPKit.Table, PvPKit.Farm, PvPKit.Carried, PvPKit.Preview = Table, Farm, Carried, Preview
 SoundAlerter.PvPKit = PvPKit
-SA_Modules.Register({ key = "PvPKit", module = PvPKit, db = "pvpKit", title = "PvP Kit", nav = { section = "Tools", order = 34 }, options = "BuildPvPKitOptions" })
+SA_Modules.Register({ key = "PvPKit", module = PvPKit, db = "pvpKit", whole = true, title = "PvP Kit", nav = { section = "Tools", order = 34 }, options = "BuildPvPKitOptions" })

@@ -80,7 +80,7 @@ Anchor.__index = Anchor
 local Group = {}
 Group.__index = Group
 
-local waiting, waiter, dragging = {}, nil, nil
+local waiter, dragging
 local SNAP_NEAR = 8
 
 local function Near(a, b, near)
@@ -138,22 +138,14 @@ local function plateDragStop(plate)
 	end
 end
 
-local function onWaiterEvent(_, event)
-	if event == "PLAYER_REGEN_DISABLED" then
-		if dragging then plateDragStop(dragging.plate) end
-		return
-	end
-	waiter:UnregisterEvent("PLAYER_REGEN_ENABLED")
-	for anchor in pairs(waiting) do
-		waiting[anchor] = nil
-		anchor:Place()
-	end
+local function onCombat()
+	if dragging then plateDragStop(dragging.plate) end
 end
 
 local function ensureWaiter()
 	if waiter then return waiter end
 	waiter = CreateFrame("Frame")
-	waiter:SetScript("OnEvent", onWaiterEvent)
+	waiter:SetScript("OnEvent", onCombat)
 	return waiter
 end
 
@@ -200,11 +192,7 @@ function Anchor:Place()
 		if self.auto then return end
 		x, y = self.x, self.y
 	end
-	if InCombatLockdown() and frame:IsProtected() then
-		waiting[self] = true
-		ensureWaiter():RegisterEvent("PLAYER_REGEN_ENABLED")
-		return
-	end
+	if InCombatLockdown() and frame:IsProtected() and SA_AfterCombat.Hold(self, self.Place, self) then return end
 	BarUtils:Place(frame, x, y, self.last)
 end
 
@@ -250,7 +238,7 @@ function Group:Remove(anchor)
 	for index = #list, 1, -1 do
 		if list[index] == anchor then table.remove(list, index) end
 	end
-	waiting[anchor] = nil
+	SA_AfterCombat.Cancel(anchor)
 	showPlate(anchor, false)
 end
 

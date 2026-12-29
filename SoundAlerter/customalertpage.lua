@@ -23,6 +23,8 @@ local KIND_LABEL = { spell = "Spell", resource = "Resource" }
 
 local Custom = {}
 
+local CONFIRM_SECONDS = 4
+
 local function SetIf(region, key, value)
     if region[key] ~= value then
         region[key] = value
@@ -43,26 +45,6 @@ end
 
 function Custom:Alert()
     return self.key and self:Custom()[self.key] or nil
-end
-
-function Custom:Arm(key)
-    if self.armed == key then
-        self.armed = nil
-        return true
-    end
-    self.armed = key
-    self.armToken = (self.armToken or 0) + 1
-    local token = self.armToken
-    if C_Timer and C_Timer.After then
-        C_Timer.After(4, function()
-            if self.armToken == token and self.armed == key then
-                self.armed = nil
-                self:BindEditor()
-            end
-        end)
-    end
-    self:BindEditor()
-    return false
 end
 
 function Custom:Changed(field)
@@ -192,7 +174,7 @@ end
 function Custom:Select(key)
     if key == self.key then return end
     self.key = key
-    self.armed = nil
+    self.confirm:Forget()
     local index
     for position, candidate in ipairs(self.keys) do
         if candidate == key then index = position end
@@ -222,7 +204,7 @@ end
 function Custom:RemoveAlert()
     local custom = self:Custom()
     local key = self.key
-    if not key or not self:Arm("remove") then return end
+    if not key or not self.confirm:Press("remove") then return end
     Model.Remove(custom, key)
     self.spec.invalidate()
     self.spec.rebuild()
@@ -945,7 +927,7 @@ function Custom:BindEditor()
     self:BindShow(alert)
     self:BindSound(alert)
     self:BindPlacement()
-    SetLabel(self.removeButton, self.armed == "remove" and "Really remove?" or "Remove")
+    SetLabel(self.removeButton, self.confirm:Is("remove") and "Really remove?" or "Remove")
     self:Layout()
 end
 
@@ -965,7 +947,7 @@ end
 
 function Custom:Refresh()
     if not self.spec.db() then return end
-    self.armed = nil
+    self.confirm:Forget()
     local custom = self:Custom()
     for _, alert in pairs(custom) do Model.Normalize(alert) end
     self.keys = Model.Sorted(custom, self.keys)
@@ -981,6 +963,7 @@ local function BuildPage(spec)
     local frame = CreateFrame("Frame", nil, UIParent)
     frame:Hide()
     local page = { frame = frame, spec = spec, keys = {}, top = 1, ctx = {} }
+    page.confirm = SA_ConfirmClick.New(CONFIRM_SECONDS, function() page:BindEditor() end)
     for name, method in pairs(Custom) do page[name] = method end
     page:BuildHeader()
     local body = CreateFrame("Frame", nil, frame)
@@ -990,7 +973,7 @@ local function BuildPage(spec)
     page:BuildRail()
     page:BuildEditor()
     frame:SetScript("OnHide", function()
-        page.armed = nil
+        page.confirm:Forget()
         Kit.HideTip()
     end)
     return page
