@@ -379,6 +379,28 @@ function SoundAlerter:EnsureNamesLower()
     return lower
 end
 
+function SoundAlerter:FindSpellByName(name)
+    self:EnsureSpellDatabase()
+    local db = self.spellDatabase
+    local wanted, names = string_lower(name), db.names
+    local matches = {}
+    for index = 1, #names do
+        if string_lower(names[index]) == wanted then matches[index] = true end
+    end
+    local bestID, bestRank
+    if next(matches) then
+        local ids, packed = db.ids, db.packed
+        for index = 1, #packed do
+            local rank = packed[index] % PACK
+            if matches[(packed[index] - rank) / PACK] then
+                local id = ids[index]
+                if not bestID or rank > bestRank or rank == bestRank and id < bestID then bestID, bestRank = id, rank end
+            end
+        end
+    end
+    return bestID, db.isBuilding
+end
+
 function SoundAlerter:TrimDerivedNames()
     local db = self.spellDatabase
     db.nameToIdx = nil

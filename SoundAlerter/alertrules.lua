@@ -550,6 +550,7 @@ local VOICE = {
     disarm = "disarm.mp3",
     incapacitate = "incapacitated.mp3",
     interrupt = "lockout.mp3",
+    hidden = "controlled.mp3",
 }
 
 local SETTING = {
@@ -560,6 +561,7 @@ local SETTING = {
     disarm = "lossOfControlDisarm",
     incapacitate = "lossOfControlIncapacitate",
     interrupt = "lossOfControlInterrupt",
+    hidden = "lossOfControlHidden",
 }
 
 local SPEAK_SPACING = 2
@@ -613,8 +615,6 @@ end
 do
 SA_FlagCache = {}
 
-SA_FlagCache.EPOCH_FLOOR = 1000000000
-
 function SA_FlagCache.Prune(cache, now, window)
     local removed = 0
     for name, entry in pairs(cache) do
@@ -631,11 +631,6 @@ function SA_FlagCache.Prune(cache, now, window)
         end
     end
     return removed
-end
-
-function SA_FlagCache.Normalize(lastSeen, now)
-    if lastSeen == nil or lastSeen < SA_FlagCache.EPOCH_FLOOR then return now end
-    return lastSeen
 end
 end
 

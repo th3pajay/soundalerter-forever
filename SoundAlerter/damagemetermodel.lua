@@ -11,7 +11,6 @@ Model.WORLD_MAX = 60
 Model.TOP_SPELLS = 5
 Model.RUN_PULLS = 40
 Model.PARTY = 5
-Model.TREND = 0.25
 Model.SPELL_CAP = 60
 Model.KICK_HIDDEN = "?"
 Model.ICON_CAP = 300
@@ -20,6 +19,7 @@ Model.MEMBER_CAP = 12
 Model.MEMBER_FIELDS = { "damage", "healing", "taken", "interrupts", "dispels", "deaths" }
 Model.MEMBER_SPELL_FIELDS = { "damage", "healing", "taken" }
 Model.MEMBER_SPELL_CAP = 12
+Model.PULL_SPELLS, Model.PULL_OTHERS = 5, 3
 
 Model.KINDS = { "world", "pvp", "run" }
 
@@ -199,6 +199,26 @@ local function topSpells(spells, limit)
     return list
 end
 
+function Model.PackSpells(spells, limit, casts)
+    if not spells or not next(spells) then return nil end
+    local list, out = topSpells(spells, limit), {}
+    for i = 1, #list do
+        local name = list[i][1]
+        out[#out + 1] = name
+        out[#out + 1] = list[i][2]
+        out[#out + 1] = casts and casts[name] or 0
+    end
+    return out
+end
+
+local function unpackSpells(flat, amounts, casts)
+    for name in pairs(amounts) do amounts[name] = nil end
+    for i = 1, #(flat or {}), 3 do
+        amounts[flat[i]] = flat[i + 1]
+        if casts and flat[i + 2] > 0 then casts[flat[i]] = flat[i + 2] end
+    end
+end
+
 function Model.Average(session)
     local damage, seconds = 0, 0
     local fights = session.fights
@@ -211,21 +231,6 @@ function Model.Average(session)
     end
     if seconds == 0 then return 0 end
     return damage / seconds
-end
-
-function Model.Trend(session, out)
-    for i = #out, 1, -1 do out[i] = nil end
-    local run
-    local fights = session.fights
-    for i = 1, #fights do
-        local fight = fights[i]
-        if fight.seconds >= Model.MIN_SECONDS then
-            local dps = fight.damage / fight.seconds
-            run = run and (run * (1 - Model.TREND) + dps * Model.TREND) or dps
-        end
-        out[i] = run or 0
-    end
-    return out
 end
 
 local function summary(session)
@@ -632,11 +637,6 @@ local function byDamage(a, b)
     return a.name < b.name
 end
 
-local function byTotal(a, b)
-    if a.total ~= b.total then return a.total > b.total end
-    return a.name < b.name
-end
-
 local OWN_SPELLS = { damage = "spells", healing = "healSpells", taken = "takenSpells" }
 
 function Model.MemberBreakdown(member, field, session)
@@ -665,74 +665,42 @@ end
 
 Model.METRIC_COLUMN = { damage = 3, healing = 4, taken = 5 }
 
-function Model.MemberValue(fight, name, column)
-    local party = fight and fight.party
-    if not party then return nil end
-    for i = 1, #party do
-        local member = party[i]
-        if member[1] == name then return member[column] or 0 end
-    end
-    return nil
-end
-
-local rosterAll, rosterPool, rosterIndex = {}, {}, {}
-
-function Model.PartyRoster(points, count, limit, out, column)
-    column = column or Model.METRIC_COLUMN.damage
-    for i = #out, 1, -1 do out[i] = nil end
-    for i = #rosterAll, 1, -1 do rosterAll[i] = nil end
-    for name in pairs(rosterIndex) do rosterIndex[name] = nil end
-    for i = 1, count do
-        local party = points[i].party
-        if party and #party > 1 then
-            for p = 1, #party do
-                local member = party[p]
-                local name = member[1]
-                local entry = rosterIndex[name]
-                if not entry then
-                    local n = #rosterAll + 1
-                    entry = rosterPool[n]
-                    if not entry then
-                        entry = {}
-                        rosterPool[n] = entry
-                    end
-                    entry.name, entry.class, entry.total, entry.me = name, member[2], 0, nil
-                    rosterAll[n], rosterIndex[name] = entry, entry
-                end
-                entry.total = entry.total + (member[column] or 0)
-                entry.class = member[2] or entry.class
-                if member[6] then entry.me = true end
-            end
-        end
-    end
-    table.sort(rosterAll, byTotal)
-    local me
-    for i = 1, #rosterAll do
-        if rosterAll[i].me then
-            me = rosterAll[i]
-            out[1] = me
-            break
-        end
-    end
-    for i = 1, #rosterAll do
-        if #out >= limit then break end
-        if rosterAll[i] ~= me then out[#out + 1] = rosterAll[i] end
-    end
-    return #out
-end
-
 function Model.RankMembers(members, field, limit, out)
     for i = #out, 1, -1 do out[i] = nil end
     local total = 0
     for _, m in pairs(members or {}) do
-        if m[field] > 0 then
+        local value = m[field]
+        if value and value > 0 then
             out[#out + 1] = m
-            total = total + m[field]
+            total = total + value
         end
     end
     table.sort(out, function(a, b) if a[field] ~= b[field] then return a[field] > b[field] end return a.name < b.name end)
     for i = #out, limit + 1, -1 do out[i] = nil end
     return out, total
+end
+
+local function utility(m) return (m.interrupts or 0) + (m.dispels or 0) + (m.deaths or 0) end
+
+function Model.RankUtility(members, out)
+    for i = #out, 1, -1 do out[i] = nil end
+    for _, m in pairs(members or {}) do out[#out + 1] = m end
+    table.sort(out, function(a, b)
+        local left, right = utility(a), utility(b)
+        if left ~= right then return left > right end
+        return a.name < b.name
+    end)
+    return out
+end
+
+function Model.BestPull(session)
+    local fights, best, index = session.fights, 0, nil
+    for i = 1, #fights do
+        local fight = fights[i]
+        local dps = fight.seconds >= Model.MIN_SECONDS and fight.damage / fight.seconds or 0
+        if dps > best then best, index = dps, i end
+    end
+    return index and math.max(session.count, #fights) - #fights + index, best
 end
 
 local function Short(n)
@@ -785,6 +753,9 @@ function Model.Fold(db, fight, now)
         end
         entry.party = party
     end
+    entry.sp = Model.PackSpells(fight.spells, Model.PULL_SPELLS, fight.casts)
+    entry.tk = Model.PackSpells(fight.takenSpells, Model.PULL_OTHERS)
+    entry.hl = Model.PackSpells(fight.healSpells, Model.PULL_OTHERS)
     local fights = session.fights
     fights[#fights + 1] = entry
     while #fights > Model.SESSION_FIGHTS do table.remove(fights, 1) end
@@ -821,30 +792,6 @@ function Model.Clock(seconds)
     return string.format("%d:%02d", minutes, seconds % 60)
 end
 
-function Model.FightDps(fight)
-    if not fight or fight.seconds <= 0 then return 0 end
-    return fight.damage / fight.seconds
-end
-
-local trendAll = {}
-
-function Model.Timeline(session, limit, points, trend)
-    for i = #points, 1, -1 do points[i] = nil end
-    for i = #trend, 1, -1 do trend[i] = nil end
-    local fights = session.fights
-    Model.Trend(session, trendAll)
-    local first = math.max(1, #fights - limit + 1)
-    local top = 0
-    for i = first, #fights do
-        local n = #points + 1
-        points[n], trend[n] = fights[i], trendAll[i]
-        local dps = Model.FightDps(fights[i])
-        if dps > top then top = dps end
-        if trendAll[i] > top then top = trendAll[i] end
-    end
-    return #points, top
-end
-
 local function pullEntry(out, i)
     local pool = out.pool
     if not pool then
@@ -860,7 +807,7 @@ local function pullEntry(out, i)
     return entry
 end
 
-function Model.Pulls(source, out, metric)
+function Model.Pulls(source, out, metric, own)
     for i = #out, 1, -1 do out[i] = nil end
     metric = Model.METRIC_COLUMN[metric] and metric or "damage"
     local column = Model.METRIC_COLUMN[metric]
@@ -869,9 +816,9 @@ function Model.Pulls(source, out, metric)
         for i, fight in ipairs(source.fights) do
             local e = pullEntry(out, i)
             e.t0, e.s, e.d, e.party, e.boss, e.deaths = fight.at - start - fight.seconds, fight.seconds, fight.damage, fight.party, fight.boss and fight.name or nil, fight.deaths
-            e.name, e.id = fight.name, fight.id
+            e.name, e.id, e.fight = fight.name, fight.id, fight
             local party = fight.party
-            if party and #party > 0 then
+            if party and #party > 0 and not own then
                 local sum = 0
                 for p = 1, #party do sum = sum + (party[p][column] or 0) end
                 e.v = sum
@@ -883,7 +830,7 @@ function Model.Pulls(source, out, metric)
         for i, pull in ipairs(source.pulls or {}) do
             local e = pullEntry(out, i)
             e.t0, e.s, e.d, e.party, e.boss, e.deaths = pull.o - pull.s, pull.s, pull.d, nil, pull.b, nil
-            e.name, e.id = nil, nil
+            e.name, e.id, e.fight = nil, nil, nil
             e.v = metric == "damage" and pull.d or 0
         end
     end
@@ -892,7 +839,7 @@ end
 
 function Model.PullLayout(pulls, width, gap)
     local n = #pulls
-    if n == 0 then return 0, 0, 0 end
+    if n == 0 then return 0, 0, 0, 0 end
     local t0 = pulls[1].t0
     local t1, top, longest = t0, 0, 0
     for i = 1, n do
@@ -911,10 +858,10 @@ function Model.PullLayout(pulls, width, gap)
         pull.x, pull.w = (i - 1) * step, w
         pull.lw = longest > 0 and math.max(1, pull.s / longest * w) or w
     end
-    return math.max(1, t1 - t0), top, step
+    return math.max(1, t1 - t0), top, step, longest
 end
 
-local function compareRow(out, n, label, now, history, field, lower, best, percent)
+local function compareRow(out, n, label, now, history, field, lower, best, percent, clock)
     local sum, count = 0, 0
     for _, item in ipairs(history) do
         local value = field(item)
@@ -925,7 +872,7 @@ local function compareRow(out, n, label, now, history, field, lower, best, perce
         end
     end
     local row = out[n] or {}
-    row.label, row.now, row.lower, row.percent = label, now, lower, percent
+    row.label, row.now, row.lower, row.percent, row.clock, row.neutral = label, now, lower, percent, clock, nil
     row.average = count > 0 and sum / count or nil
     row.best = best
     out[n] = row
@@ -965,6 +912,70 @@ function Model.Share(session)
     return (me[field] or 0) / total, field
 end
 
+function Model.PullIndex(session, fight)
+    local fights = session and session.fights
+    if not fights or not fight then return nil end
+    for i = #fights, 1, -1 do
+        if fights[i] == fight then return math.max(session.count, #fights) - #fights + i end
+    end
+    return nil
+end
+
+local noCounts = Model.NewCounts()
+
+function Model.PullScope(session, fight, out)
+    out.pull, out.fight, out.session = Model.PullIndex(session, fight), fight, session
+    out.kind, out.name, out.instance, out.epoch = session.kind, session.name, session.instance, session.epoch
+    out.title, out.boss = fight.name, fight.boss
+    out.start, out.lastAt, out.count = fight.at - fight.seconds, fight.at, 1
+    out.seconds, out.damage, out.healing, out.taken, out.deaths = fight.seconds, fight.damage, fight.healing, fight.taken, fight.deaths or 0
+    out.spells, out.takenSpells, out.healSpells = out.spells or {}, out.takenSpells or {}, out.healSpells or {}
+    out.casts, out.kicks, out.targets, out.members = out.casts or {}, out.kicks or {}, out.targets or {}, {}
+    for name in pairs(out.casts) do out.casts[name] = nil end
+    unpackSpells(fight.sp, out.spells, out.casts)
+    unpackSpells(fight.tk, out.takenSpells)
+    unpackSpells(fight.hl, out.healSpells)
+    out.hits, out.avoid = noCounts, noCounts
+    out.detail = fight.sp ~= nil or fight.tk ~= nil or fight.hl ~= nil
+    local known = session.members or {}
+    for _, m in ipairs(fight.party or {}) do
+        local saved = known[m[1]]
+        out.members[m[1]] = { name = m[1], class = m[2], damage = m[3] or 0, healing = m[4] or 0, taken = m[5] or 0, me = m[6], guid = saved and saved.guid, lastId = fight.id }
+    end
+    if not next(out.members) then
+        for name, m in pairs(known) do
+            if m.me then out.members[name] = { name = name, class = m.class, damage = fight.damage, healing = fight.healing, taken = fight.taken, me = true, guid = m.guid, lastId = fight.id } end
+        end
+    end
+    return out
+end
+
+local function pullRow(out, n, label, now, average, lower, percent, clock, neutral)
+    local row = out[n] or {}
+    row.label, row.now, row.average, row.best = label, now, average, nil
+    row.lower, row.percent, row.clock, row.neutral = lower, percent, clock, neutral
+    out[n] = row
+    return n
+end
+
+function Model.PullCompare(session, scope, out)
+    for i = #out, 1, -1 do out[i] = nil end
+    local fights, seconds, taken, healing = session.fights, 0, 0, 0
+    for i = 1, #fights do
+        seconds, taken, healing = seconds + fights[i].seconds, taken + fights[i].taken, healing + fights[i].healing
+    end
+    if #fights < 2 or seconds <= 0 or scope.seconds <= 0 then return out, 0 end
+    local n = pullRow(out, 1, "DPS", scope.damage / scope.seconds, Model.Average(session))
+    n = pullRow(out, n + 1, "Length", scope.seconds, seconds / #fights, true, nil, true, true)
+    n = pullRow(out, n + 1, "Taken per second", scope.taken / scope.seconds, taken / seconds, true)
+    n = pullRow(out, n + 1, "Healing per second", scope.healing / scope.seconds, healing / seconds)
+    local flat = scope.fight.sp
+    if flat and scope.damage > 0 and session.damage > 0 and session.spells[flat[1]] then
+        pullRow(out, n + 1, flat[1], flat[2] / scope.damage, session.spells[flat[1]] / session.damage, nil, true, nil, true)
+    end
+    return out, #fights
+end
+
 local compareHistory = {}
 
 function Model.CompareRows(store, session, out)
@@ -981,7 +992,7 @@ function Model.CompareRows(store, session, out)
     n = compareRow(out, n + 1, "Healing", session.healing, history, itemHealing, false)
     n = compareRow(out, n + 1, "Deaths", session.deaths, history, itemDeaths, true)
     if session.kind == "run" then
-        n = compareRow(out, n + 1, "Run time", session.lastAt - session.start, history, itemTime, true)
+        n = compareRow(out, n + 1, "Run time", session.lastAt - session.start, history, itemTime, true, nil, nil, true)
         local share, of = Model.Share(session)
         if share then
             shareField = of
@@ -994,6 +1005,8 @@ function Model.CompareRows(store, session, out)
 end
 
 Model.SLOT_NAMES = { "Hit", "Crit", "Glancing", "Crushing", "Miss", "Dodge", "Parry", "Block", "Resist", "Immune", "Absorb", "Reflect", "Evade" }
+Model.IS_AVOIDED = {}
+for i = 1, Model.SLOTS do Model.IS_AVOIDED[Model.SLOT_NAMES[i]] = Model.AVOIDED[i] or nil end
 
 local function byAmount(a, b)
     if a[2] ~= b[2] then return a[2] > b[2] end
@@ -1036,20 +1049,6 @@ function Model.AvoidRate(counts)
     return avoided / total
 end
 
-local function lastFight(session)
-    return session.fights[#session.fights]
-end
-
-local function perFight(session, field)
-    if session.count == 0 then return 0 end
-    return session[field] / session.count
-end
-
-local function fightDps(fight)
-    if not fight or fight.seconds <= 0 then return 0 end
-    return fight.damage / fight.seconds
-end
-
 function Model.CurrentSession(store, zone)
     local kind = Model.KindOf(zone, false) or "world"
     local session = store.current[kind]
@@ -1057,11 +1056,9 @@ function Model.CurrentSession(store, zone)
     return session, kind
 end
 
-function Model.LastRun(store, session)
-    if session and session.kind == "run" then return session end
-    if store.current.run then return store.current.run end
-    local list = store.history.run
-    return list[#list]
+function Model.FightDps(fight)
+    if not fight or fight.seconds <= 0 then return 0 end
+    return fight.damage / fight.seconds
 end
 
 function Model.BestDps(store, kind)
@@ -1079,98 +1076,29 @@ local function Ratio(value, best)
 end
 Model.Ratio = Ratio
 
-function Model.FightRatios(store, fight, kind)
-    local dps = fight.seconds > 0 and fight.damage / fight.seconds or 0
+function Model.FightRatios(store, fight, kind, session)
     local record = store.records[kind] or RATIO_EMPTY
+    local taken = 0
+    for _, other in ipairs(session and session.fights or RATIO_EMPTY) do
+        if (other.taken or 0) > taken then taken = other.taken end
+    end
     local out = fightRatios
-    out[1], out[2], out[3] = Ratio(dps, record.dps), Ratio(fight.damage, record.damage), Ratio(fight.healing, record.healing)
-    return dps, out
+    out[1], out[2], out[3] = Ratio(fight.damage, record.damage), Ratio(fight.healing, record.healing), Ratio(fight.taken or 0, taken)
+    return out
 end
 
 function Model.SessionRatios(store, session)
-    local dps = Model.Average(session)
     local history = store.history[session.kind]
-    local damage, healing = 0, 0
+    local damage, healing, taken = 0, 0, 0
     for i = 1, #history do
         local item = history[i]
         if item.damage > damage then damage = item.damage end
         if item.healing > healing then healing = item.healing end
+        if (item.taken or 0) > taken then taken = item.taken end
     end
     local out = sessionRatios
-    out[1], out[2], out[3] = Ratio(dps, (store.records[session.kind] or RATIO_EMPTY).dps), Ratio(session.damage, damage), Ratio(session.healing, healing)
-    return dps, out
-end
-
-local function HelpHeroes(session, store)
-    local counted = 0
-    local fights = session.fights
-    for i = 1, #fights do
-        if fights[i].seconds >= Model.MIN_SECONDS then counted = counted + 1 end
-    end
-    local saved, records = 0, 0
-    if store then
-        for _, kind in ipairs(Model.KINDS) do
-            saved = saved + #store.history[kind]
-            local record = store.records[kind]
-            if record and record.dps > 0 then records = records + 1 end
-        end
-    end
-    return {
-        { label = session.kind == "run" and "Pulls" or "Fights", value = session.count, note = "this session" },
-        { label = "In averages", value = counted, note = Model.MIN_SECONDS .. " s or longer" },
-        { label = "Saved", value = saved, note = "earlier sessions" },
-        { label = "Records", text = records .. " / " .. #Model.KINDS, note = "world, PvP, runs" },
-    }
-end
-
-function Model.Heroes(tab, session, store)
-    if tab == "?" then return HelpHeroes(session, store) end
-    local last = lastFight(session)
-    if tab == "GRAPH" then
-        local record = store and store.records[session.kind]
-        local average = Model.Average(session)
-        local wall = session.lastAt - session.start
-        return {
-            { label = "Best DPS", value = record and record.dps > 0 and record.dps or nil, note = record and "your record" or "no record yet" },
-            { label = "Average", value = average, note = session.count .. (session.count == 1 and " fight" or " fights") },
-            { label = "Time fighting", text = Model.Clock(session.seconds), note = wall > 0 and ("of " .. Model.Clock(wall)) or nil },
-            { label = session.kind == "run" and "Pulls" or "Fights", value = session.count, note = session.kind == "run" and session.name or nil },
-        }
-    end
-    if tab == "DEF" then
-        local avoid = Model.AvoidRate(session.avoid)
-        return {
-            { label = "Taken", value = session.taken, change = last and Model.Change(last.taken, perFight(session, "taken")) },
-            { label = "Avoided", value = avoid, percent = true, note = avoid and "of attacks on you" or "no attacks yet" },
-            { label = "Healing", value = session.healing, change = last and Model.Change(last.healing, perFight(session, "healing")) },
-            { label = "Deaths", value = session.deaths, note = "this session" },
-        }
-    end
-    if tab == "PARTY" then
-        local ranked, total = Model.RankMembers(session.members, "damage", Model.MEMBER_CAP, {})
-        local rank, mine, interrupts, myInterrupts = nil, nil, 0, 0
-        for i, m in ipairs(ranked) do
-            if m.me then rank, mine = i, m.damage end
-        end
-        for _, m in pairs(session.members) do
-            interrupts = interrupts + m.interrupts
-            if m.me then myInterrupts = m.interrupts end
-        end
-        return {
-            { label = "Your rank", text = rank and (rank .. " / " .. #ranked) or "-", note = #ranked > 1 and "by damage" or "solo" },
-            { label = "Your share", value = (mine and total > 0) and mine / total or nil, percent = true, note = "of group damage" },
-            { label = "Group DPS", value = session.seconds > 0 and total / session.seconds or 0, note = "while you fought" },
-            { label = "Interrupts", value = interrupts, note = myInterrupts .. " yours" },
-        }
-    end
-    local top, total = Model.Ranked(session.spells, 1, {})
-    local crit = Model.CritRate(session.hits)
-    return {
-        { label = "DPS", value = fightDps(last), change = last and Model.Change(fightDps(last), Model.Average(session)) },
-        { label = "Damage", value = session.damage, change = last and Model.Change(last.damage, perFight(session, "damage")) },
-        { label = "Crit", value = crit, percent = true, note = crit and "of your hits" or "no hits yet" },
-        { label = "Top ability", text = top[1] and top[1][1] or "-", note = top[1] and total > 0 and string.format("%d%% of damage", math.floor(top[1][2] / total * 100 + 0.5)) or nil },
-    }
+    out[1], out[2], out[3] = Ratio(session.damage, damage), Ratio(session.healing, healing), Ratio(session.taken or 0, taken)
+    return out
 end
 
 SA_MeterModel = Model

@@ -969,7 +969,7 @@ function DamageMeter:CheckEntry()
         if db.runChat then
             local used, left, free = SA_DungeonRuns.State(list, map, db.runLimit, db.runShared, now)
             if db.runShared then used = SA_DungeonRuns.Used(list, nil, now) end
-            self.addon:Print(SA_DungeonRuns.Line(name, used, left, db.runLimit, free, SoundAlerter.DamageMeterRuns.At))
+            self.addon:Print(SA_DungeonRuns.Line(name, used, left, db.runLimit, free, SoundAlerter.DamageMeterEarned.At))
         end
     end
     self:WatchResets()
@@ -1270,8 +1270,8 @@ function DamageMeter:LiveOwnRow(name)
     return row
 end
 
-function DamageMeter:ToggleWindow()
-    SoundAlerter.DamageMeterWindow:Toggle(self)
+function DamageMeter:ToggleWindow(cell)
+    SoundAlerter.DamageMeterWindow:Toggle(self, cell)
 end
 
 function DamageMeter:NewSession(shown)
@@ -1345,6 +1345,8 @@ local function OnStrip(reason, changed)
         strip:OnFold(changed)
     elseif reason == "reset" then
         strip:OnReset()
+    elseif reason == "gold" then
+        strip:OnGold()
     end
 end
 
@@ -1376,5 +1378,14 @@ function DamageMeter:Apply(changedKey)
     end
 end
 
+function SoundAlerter:OpenDamageMeter()
+    if not (DamageMeter.db and DamageMeter.db.enabled) then
+        self:Print("The Damage Meter is switched off. Turn it on under Displays, Damage Meter.")
+        return false
+    end
+    DamageMeter:ToggleWindow()
+    return true
+end
+
 SoundAlerter.DamageMeter = DamageMeter
-SA_Modules.Register({ key = "DamageMeter", module = DamageMeter, db = "damageMeter", title = "Damage meter", nav = { section = "Displays", order = 32 }, options = "BuildDamageMeterOptions", enabled = { "enabled" } })
+SA_Modules.Register({ key = "DamageMeter", module = DamageMeter, db = "damageMeter", title = "Damage Meter", nav = { section = "Displays", order = 32 }, options = "BuildDamageMeterOptions", enabled = { "enabled" } })

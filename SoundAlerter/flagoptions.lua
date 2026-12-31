@@ -5,9 +5,9 @@ local EVENTS = {
     { "flagDropAudio", "Drops", "DROP", "Flag drops", "A flag is dropped." },
     { "flagCaptureAudio", "Captures", "CAPTURE", "Flag captures", "A flag is captured." },
     { "flagReturnAudio", "Returns", "RETURN", "Flag returns", "A flag is returned to base." },
-    { "baseAssaultAudio", "Base assaults", "ASSAULT", "Base assaults", "An Arathi Basin base is assaulted." },
-    { "baseTakenAudio", "Bases taken", "TAKEN", "Bases taken", "An Arathi Basin base is taken." },
-    { "baseDefendAudio", "Base defends", "DEFEND", "Base defends", "An Arathi Basin base is defended." },
+    { "baseAssaultAudio", "Base assaults", "ASSAULT", "Base assaults", "A base is assaulted." },
+    { "baseTakenAudio", "Bases taken", "TAKEN", "Bases taken", "A base is taken." },
+    { "baseDefendAudio", "Base defends", "DEFEND", "Base defends", "A base is defended." },
 }
 local TEAMS = { { "enemy", "Enemy team" }, { "friendly", "Friendly team" }, { "both", "Both teams" } }
 local PREVIEW_CLASSES = {
@@ -85,9 +85,6 @@ local function write(key, value)
     end
     if scope ~= "f" then return end
     active:SetSetting(name, value)
-    if name == "flagToasts.positionX" or name == "flagToasts.positionY" then
-        active:UpdateFlagToastLayout()
-    end
 end
 
 local function previewEvent(eventType)
@@ -106,9 +103,9 @@ local function testToasts()
         DEFAULT_CHAT_FRAME:AddMessage("|cffFF0000SoundAlerter:|r FlagAlerts module not loaded. Try /reload|r")
         return
     end
-    active:ShowFlagToast("TestEnemy", "ROGUE", "PICKUP", "HORDE_TEAM")
+    active:ShowFlagToast("TestEnemy", "ROGUE", "PICKUP", "enemy")
     SoundAlerter:ScheduleTimer(function()
-        active:ShowFlagToast("TestFriendly", "PALADIN", "PICKUP", "ALLIANCE_TEAM")
+        active:ShowFlagToast("TestFriendly", "PALADIN", "PICKUP", "friendly")
     end, 1.2)
     DEFAULT_CHAT_FRAME:AddMessage("|cff00FF00SoundAlerter:|r Test flag toasts displayed at actual alert position!")
 end
@@ -182,7 +179,8 @@ function SoundAlerter:BuildFlagOptions()
     local spec = Page.Spec({
         title = "Battleground Alerts",
         icon = "Interface\\Icons\\INV_BannerPVP_02",
-        blurb = "Tracks battleground objectives. Supported: Warsong Gulch and Twin Peaks (flag pickup, drop and capture), Eye of the Storm (pickup and drop only), Arathi Basin (base assaulted, taken and defended). Alterac Valley is coming soon. Battlegrounds only.",
+        blurb = "Warsong Gulch flags, Arathi Basin and Darkspear bases. Later: Alterac.",
+        about = "Warsong Gulch: flags picked up, dropped, captured and returned. Arathi Basin: bases assaulted, taken and defended. Darkspear: the same for its four bases, not tested in a match yet. Alterac Valley is not built yet. Works in battlegrounds only.",
         get = view,
         set = write,
         defaults = function()
@@ -190,10 +188,18 @@ function SoundAlerter:BuildFlagOptions()
         end,
         summary = summary,
         preview = FlagPreview,
+        lock = {
+            key = "f.flagToasts.locked",
+            hint = "Unlocked: drag the sample toasts. They show while flag toasts are on.",
+            screen = function()
+                local active = flags()
+                return active and active:Mover().screen
+            end,
+        },
         tabs = {
             { key = "events", label = "Flag events", groups = { "Flag events" } },
             { key = "visual", label = "Visual alerts", groups = { "Visual alerts" } },
-            { key = "chat", label = "Chat & bases", groups = { "Chat", "Arathi Basin bases", "Performance" } },
+            { key = "chat", label = "Chat & bases", groups = { "Chat", "Bases", "Performance" } },
             { key = "debrief", label = "Debrief", groups = { "Debrief", "Sections" } },
         },
         rows = debriefRows({
@@ -201,9 +207,9 @@ function SoundAlerter:BuildFlagOptions()
             Page.Playable(Page.Toggle("f.flagDropAudio", "Flag drops", "A flag is dropped.", false, "Flag events"), function() previewEvent("DROP") end),
             Page.Playable(Page.Toggle("f.flagCaptureAudio", "Flag captures", "A flag is captured.", false, "Flag events"), function() previewEvent("CAPTURE") end),
             Page.Playable(Page.Toggle("f.flagReturnAudio", "Flag returns", "A flag is returned to base.", false, "Flag events"), function() previewEvent("RETURN") end),
-            Page.Playable(Page.Toggle("f.baseAssaultAudio", "Base assaults", "Arathi Basin: a base is assaulted or claimed. You hear the base name, then \"attacked\" (enemy) or \"assaulted\" (your team), such as \"Stables attacked\".", false, "Arathi Basin bases"), function() previewBase("ASSAULT") end),
-            Page.Playable(Page.Toggle("f.baseTakenAudio", "Bases taken", "Arathi Basin: a team takes control of a base. You hear the base name, then \"lost\" (enemy) or \"captured\" (your team), such as \"Gold Mine lost\".", false, "Arathi Basin bases"), function() previewBase("TAKEN") end),
-            Page.Playable(Page.Toggle("f.baseDefendAudio", "Base defends", "Arathi Basin: an assaulted base is won back. You hear the base name, then \"retaken\" (enemy) or \"defended\" (your team), such as \"Farm defended\".", false, "Arathi Basin bases"), function() previewBase("DEFEND") end),
+            Page.Playable(Page.Toggle("f.baseAssaultAudio", "Base assaults", "Arathi Basin and Darkspear: a base is assaulted or claimed. You hear the base name, then \"attacked\" (enemy) or \"assaulted\" (your team), such as \"Stables attacked\".", false, "Bases"), function() previewBase("ASSAULT") end),
+            Page.Playable(Page.Toggle("f.baseTakenAudio", "Bases taken", "Arathi Basin and Darkspear: a team takes control of a base. You hear the base name, then \"lost\" (enemy) or \"captured\" (your team), such as \"Gold Mine lost\".", false, "Bases"), function() previewBase("TAKEN") end),
+            Page.Playable(Page.Toggle("f.baseDefendAudio", "Base defends", "Arathi Basin and Darkspear: an assaulted base is won back. You hear the base name, then \"retaken\" (enemy) or \"defended\" (your team), such as \"Farm defended\".", false, "Bases"), function() previewBase("DEFEND") end),
             Page.Action("Play all", "Hear every flag event once, one after another, ignoring the switches.", function()
                 local active = flags()
                 if active then active:PreviewAll(active.previewClass or "ROGUE") end
@@ -213,13 +219,11 @@ function SoundAlerter:BuildFlagOptions()
             Page.Playable(Page.Toggle("f.flagToastsEnabled", "Show toast notifications", "A toast for each flag carrier, styled like Proximity Alerts.", false, "Visual alerts"), testToasts),
             Page.Toggle("f.flagChatEnabled", "Send chat messages", "Announce flag events in chat channels.", false, "Chat"),
             Page.When("f.flagToastsEnabled", Page.Toggle("t.rainbowBorder", "Rainbow border on toasts", "Animated rainbow border on toast notifications (shared with Proximity Alerts).", true, "Visual alerts")),
-            Page.When("f.flagToastsEnabled", Page.Toggle("f.flagTeamBackgroundColors", "Team-based background colors", "Color-code the toast background: red marks an enemy flag carrier and green marks a friendly one, so you can tell which team picked up the flag without reading the toast.", true, "Visual alerts")),
+            Page.When("f.flagToastsEnabled", Page.Toggle("f.flagTeamBackgroundColors", "Team-based background colours", "Colour-code the toast background: red marks an enemy flag carrier and green marks a friendly one, so you can tell which team picked up the flag without reading the toast.", true, "Visual alerts")),
             Page.When("f.flagTeamBackgroundColors", Page.Toggle("f.flagEnemyRedBackground", "Enemy team: red background", "Show a red transparent background when an enemy team member picks up the flag.", true, "Visual alerts")),
             Page.When("f.flagTeamBackgroundColors", Page.Toggle("f.flagFriendlyGreenBackground", "Friendly team: green background", "Show a green transparent background when a friendly team member picks up the flag.", true, "Visual alerts")),
-            Page.When("f.flagTeamBackgroundColors", Page.Select("f.flagEnemyTexture", "Enemy team: background texture", "Texture pattern for enemy flag carrier toasts, combined with the red color.", TEXTURES, true, "Visual alerts")),
-            Page.When("f.flagTeamBackgroundColors", Page.Select("f.flagFriendlyTexture", "Friendly team: background texture", "Texture pattern for friendly flag carrier toasts, combined with the green color.", TEXTURES, true, "Visual alerts")),
-            Page.When("f.flagToastsEnabled", Page.Range("f.flagToasts.positionX", "Horizontal position", "0 is the center of the screen, negative is left, positive is right.", -600, 600, 10, true, "Visual alerts")),
-            Page.When("f.flagToastsEnabled", Page.Range("f.flagToasts.positionY", "Vertical position", "0 is the top of the screen, negative is lower (recommended -200 to -400). Default -300, below the proximity alerts.", -800, 200, 10, true, "Visual alerts")),
+            Page.When("f.flagTeamBackgroundColors", Page.Select("f.flagEnemyTexture", "Enemy team: background texture", "Texture pattern for enemy flag carrier toasts, combined with the red colour.", TEXTURES, true, "Visual alerts")),
+            Page.When("f.flagTeamBackgroundColors", Page.Select("f.flagFriendlyTexture", "Friendly team: background texture", "Texture pattern for friendly flag carrier toasts, combined with the green colour.", TEXTURES, true, "Visual alerts")),
             Page.When("f.flagChatEnabled", Page.Block("Chat channels and text", function() return SA_VoiceModel.AreaSummary(SoundAlerter.db1.profile, "battleground") .. " Each flag and base event has its own text. Lines are sent during combat too." end, false, "Chat")),
             Page.When("f.flagChatEnabled", Page.Action("Open chat settings", "Pick channels for battleground lines and edit their text.", function() SA_Actions.OpenChatSettings("battleground") end, false, "Chat")),
             Page.Action("Show performance metrics", "Display processing time, cache hit rate and other performance data.", function()
@@ -230,7 +234,7 @@ function SoundAlerter:BuildFlagOptions()
                     SoundAlerter:Print("|cffFF0000Error: FlagAlerts module not loaded|r")
                 end
             end, true, "Performance"),
-            Page.Danger(Page.Action("Reset metrics", "Clear performance tracking data.", function()
+            Page.Confirm("Click again to reset", Page.Action("Reset metrics", "Clear performance tracking data.", function()
                 local active = flags()
                 if active then
                     active:ResetMetrics()

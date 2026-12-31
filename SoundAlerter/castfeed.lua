@@ -944,4 +944,4 @@ function CastFeed:RunTest()
 end
 
 SoundAlerter.CastFeed = CastFeed
-SA_Modules.Register({ key = "CastFeed", module = CastFeed, db = "castFeed", title = "Cast feed", nav = { section = "Displays", order = 23 }, options = "BuildCastFeedOptions", enabled = { "enabled" } })
+SA_Modules.Register({ key = "CastFeed", module = CastFeed, db = "castFeed", title = "Cast Feed", nav = { section = "Displays", order = 23 }, options = "BuildCastFeedOptions", enabled = { "enabled" } })

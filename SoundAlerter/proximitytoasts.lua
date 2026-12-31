@@ -70,6 +70,7 @@ end
 
 function ProximityToasts:Apply(changedKey)
     if changedKey == "toastStyle" then self:ApplyStyle() end
+    self:ApplyLock()
 end
 
 local SafeUnitName = SA_COMPAT.SafeUnitName
@@ -531,32 +532,18 @@ local function ReleaseContent(toast)
     toast.spellIcon:Hide()
 end
 
-local function ArmSecureButton(button, unitName)
-    local safeUnitName = SanitizeMacroText(unitName)
-    button:SetAttribute("type1", "macro")
-    button:SetAttribute("macrotext1", "/target " .. safeUnitName)
-
+local function ArmClick(button, unitName)
+    button:SetAttribute("macrotext1", "/target " .. SanitizeMacroText(unitName))
     if ProximityToasts.db.enableFocusTarget then
         button:SetAttribute("shift-type1", "macro")
         ApplyFocusMacro(button, unitName)
     end
-
-    button:SetAlpha(1)
-    button:Show()
 end
 
 local function CopyContent(oldFrame, newFrame)
     newFrame.view = oldFrame.view
     if newFrame.view then
         ApplyView(newFrame, newFrame.view)
-    end
-
-    if newFrame.secureButton and oldFrame.userData.unitName then
-        if not InCombatLockdown() then
-            ArmSecureButton(newFrame.secureButton, oldFrame.userData.unitName)
-        else
-            SoundAlerter:Debug("ProximityToasts", "CopyToastData skipped the secure config, in combat (should not happen)")
-        end
     end
 end
 
@@ -604,6 +591,7 @@ local engine = SA_Toast.New({
     tickBorder = TickBorder,
     buildContent = BuildContent,
     onSecureCreated = HookSecureButton,
+    armClick = ArmClick,
     onMenu = OpenMenu,
     onRelease = ReleaseContent,
     copyContent = CopyContent,
@@ -703,10 +691,6 @@ function ProximityToasts:SubscribeCasts()
     })
 end
 
-function ProximityToasts:UpdateLayout()
-    engine:UpdateLayout()
-end
-
 function ProximityToasts:ShouldShowToast(guid)
     if not guid then return true end
 
@@ -780,50 +764,10 @@ function ProximityToasts:RefreshWatched()
     end
 end
 
-function ProximityToasts:ShowToast(sighting)
+function ProximityToasts:Fill(toast, sighting, unitName, secondName, fullName)
     local settings = self.db
-    local unitName, className, distance, guid, level = sighting.name, sighting.class, sighting.band, sighting.guid, sighting.level
-    local unitToken, customTitle, nearbyCount, secondName = sighting.unit, sighting.title, sighting.nearby, sighting.second
-    if unitName and not secondName then
-        local main, rest = SA_Watchlist.Split(unitName, false)
-        if main and rest ~= "" then unitName, secondName = main, rest end
-    end
-    local fullName = SA_EnemyUnit.Full(unitName, secondName)
-
-    if not self.initialized then
-        SoundAlerter:Debug("ProximityToasts", "toast blocked: not initialized")
-        return
-    end
-
-    if not settings or not (settings.enabled or sighting.test) then
-        SoundAlerter:Debug("ProximityToasts", "toast blocked: toasts disabled in options (%s)", tostring(unitName))
-        return
-    end
-
-    if not unitName then
-        SoundAlerter:Debug("ProximityToasts", "toast blocked: no unit name (class %s)", tostring(className))
-        return
-    end
-
-    if guid and not sighting.test and not self:ShouldShowToast(guid) then
-        SoundAlerter:Debug("ProximityToasts", "toast blocked: %s is on the toast cooldown", unitName)
-        return
-    end
-
-    local maxConcurrent = settings.maxConcurrent or 3
-    if #engine.active >= maxConcurrent then
-        local oldest = engine.active[1]
-        if oldest then engine:Release(oldest) end
-    end
-
-    local toast = engine:Acquire()
-    if not toast then
-        SoundAlerter:Debug("ProximityToasts", "toast blocked: no free toast frame for %s", unitName)
-        return
-    end
-
-    SoundAlerter:Debug("ProximityToasts", "showing toast for %s (%s), %d/%d active", unitName, className or "UNKNOWN", #engine.active, maxConcurrent)
-
+    local className, distance, level = sighting.class, sighting.band, sighting.level
+    local unitToken, customTitle, nearbyCount = sighting.unit, sighting.title, sighting.nearby
     if settings.useClassColors and className then
 
         local r, g, b = GetClassColor(className)
@@ -877,6 +821,53 @@ function ProximityToasts:ShowToast(sighting)
     toast.view = view
     ApplyView(toast, view)
     PaintBorder(toast, view)
+end
+
+function ProximityToasts:ShowToast(sighting)
+    local settings = self.db
+    local unitName, className, guid = sighting.name, sighting.class, sighting.guid
+    local unitToken, secondName = sighting.unit, sighting.second
+    if unitName and not secondName then
+        local main, rest = SA_Watchlist.Split(unitName, false)
+        if main and rest ~= "" then unitName, secondName = main, rest end
+    end
+    local fullName = SA_EnemyUnit.Full(unitName, secondName)
+
+    if not self.initialized then
+        SoundAlerter:Debug("ProximityToasts", "toast blocked: not initialized")
+        return
+    end
+
+    if not settings or not (settings.enabled or sighting.test) then
+        SoundAlerter:Debug("ProximityToasts", "toast blocked: toasts disabled in options (%s)", tostring(unitName))
+        return
+    end
+
+    if not unitName then
+        SoundAlerter:Debug("ProximityToasts", "toast blocked: no unit name (class %s)", tostring(className))
+        return
+    end
+
+    if guid and not sighting.test and not self:ShouldShowToast(guid) then
+        SoundAlerter:Debug("ProximityToasts", "toast blocked: %s is on the toast cooldown", unitName)
+        return
+    end
+
+    local maxConcurrent = settings.maxConcurrent or 3
+    if #engine.active >= maxConcurrent then
+        local oldest = engine.active[1]
+        if oldest then engine:Release(oldest) end
+    end
+
+    local toast = engine:Acquire()
+    if not toast then
+        SoundAlerter:Debug("ProximityToasts", "toast blocked: no free toast frame for %s", unitName)
+        return
+    end
+
+    SoundAlerter:Debug("ProximityToasts", "showing toast for %s (%s), %d/%d active", unitName, className or "UNKNOWN", #engine.active, maxConcurrent)
+
+    self:Fill(toast, sighting, unitName, secondName, fullName)
 
     if toast.userData then
         toast.userData.unitName = unitName
@@ -886,21 +877,47 @@ function ProximityToasts:ShowToast(sighting)
         toast.userData.unitToken = unitToken
     end
 
-    if toast.secureButton and unitName then
-        if not InCombatLockdown() then
-            ArmSecureButton(toast.secureButton, unitName)
-        else
-            SoundAlerter:Debug("ProximityToasts", "secure button config skipped, in combat")
-        end
-    end
-
     engine:Start(toast, sighting.duration or settings.displayDuration or 3.0)
+end
+
+local SAMPLES = {
+    { name = "Shadowstep", second = "Nightwhisper", class = "ROGUE", level = 60, band = "Close", nearby = 3 },
+    { name = "Moonfang", second = "Ironwood", class = "DRUID", level = 58, band = "Nearby", nearby = 1 },
+    { name = "Frostveil", second = "Emberlane", class = "MAGE", level = 60, band = "Close", nearby = 2 },
+    { name = "Grimtusk", second = "Stonefist", class = "WARRIOR", level = 59, band = "Nearby", nearby = 1 },
+    { name = "Hexwort", second = "Duskmire", class = "WARLOCK", level = 60, band = "Nearby", nearby = 1 },
+}
+
+function ProximityToasts:Mover()
+    if not self.mover then
+        self.mover = SA_ToastMover.New({
+            engine = engine,
+            name = "Proximity toasts",
+            tint = { 1, 0.49, 0.04 },
+            count = function() return math.max(1, math.min(self.db.maxConcurrent or 3, #SAMPLES)) end,
+            save = function(x, y)
+                local defaults = dbDefaults.profile.proximityToasts
+                self.db.positionX, self.db.positionY = x or defaults.positionX, y or defaults.positionY
+            end,
+            fill = function(toast, index)
+                local sample = SAMPLES[index]
+                self:Fill(toast, sample, sample.name, sample.second, sample.name)
+            end,
+        })
+    end
+    return self.mover
+end
+
+function ProximityToasts:ApplyLock()
+    local unlocked = self.db.enabled and self.db.locked == false
+    if unlocked or self.mover then self:Mover():SetLocked(not unlocked) end
 end
 
 local function SwitchProfile(module)
     engine:ReleaseAll()
     wipe(module.lastToastTime)
     module:ApplyStyle()
+    module:ApplyLock()
 end
 
 function ProximityToasts:OnDisable()
@@ -1093,6 +1110,7 @@ local Plain = SA_COMPAT.Plain
 local ZONING_WINDOW = 10
 local DEFAULT_COOLDOWN = 60
 local DETECTED_DELAY = 0.8
+local SNEAKS = { ROGUE = true, DRUID = true }
 local RESCAN_EVERY = 1
 local CLEANUP_EVERY = 30
 local RETRY_KEEP = 60
@@ -1212,11 +1230,48 @@ local function classFile(name)
     return file
 end
 
-local function playDetected()
+local burst = {}
+
+local function speak(file)
     local emitter = SoundAlerter.Emitter
     local context = emitter:Context("proximity")
-    context.sound, context.channel = "detected.mp3", "Master"
+    context.sound, context.channel = file, "Master"
     emitter:Emit(context)
+end
+
+local function burstStep()
+    local held = burst.held
+    if burst.stage == "first" then
+        burst.stage, burst.held, burst.sneak = held and "second" or "tail", nil, false
+        C_Timer.After(DETECTED_DELAY, burstStep)
+        speak(held or "detected.mp3")
+        return
+    end
+    local said = burst.stage == "second"
+    burst.stage, burst.held, burst.sneak = nil, nil, false
+    if said then
+        if held then
+            burst.stage, burst.held, burst.sneak = "tail", held, true
+            C_Timer.After(DETECTED_DELAY, burstStep)
+        end
+        speak("detected.mp3")
+    elseif held then
+        burst.stage = "first"
+        C_Timer.After(DETECTED_DELAY, burstStep)
+        speak(held)
+    end
+end
+
+local function burstWord(file, class)
+    if not burst.stage then
+        burst.stage, burst.held, burst.sneak = "first", nil, false
+        C_Timer.After(DETECTED_DELAY, burstStep)
+        return file
+    end
+    local sneak = SNEAKS[class] or false
+    if burst.stage == "second" and not sneak then return nil end
+    if file and (not burst.held or sneak and not burst.sneak) then burst.held, burst.sneak = file, sneak end
+    return nil
 end
 
 local function fire(sighting)
@@ -1233,8 +1288,7 @@ local function fire(sighting)
         context.sound = "sharedintel.mp3"
     elseif not shared and not silent and not (watched and SoundAlerter:WatchFiredNow(guid)) then
         local classAudioFile = unitClass == nil and "enemy" or SoundAlerter.CLASS_AUDIO_MAP[unitClass]
-        if classAudioFile then context.sound = classFile(classAudioFile) end
-        C_Timer.After(DETECTED_DELAY, playDetected)
+        context.sound = burstWord(classAudioFile and classFile(classAudioFile), unitClass)
     end
     emitter:Emit(context)
     if toastSettings.enabled then ProximityToasts:ShowToast(sighting) end

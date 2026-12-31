@@ -98,6 +98,12 @@ Model.LEVELS = {
     { 1, 0.3, 0.3 },
 }
 
+Model.LEVEL_TEXT = { "1/2", "1/4", "0" }
+
+function Model.LevelText(count)
+    return Model.LEVEL_TEXT[math.max(1, math.min(count, #Model.LEVEL_TEXT))]
+end
+
 function Model.New()
     return { count = 0, version = 0 }
 end

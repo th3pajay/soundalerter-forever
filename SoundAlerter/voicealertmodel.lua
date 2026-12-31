@@ -627,7 +627,7 @@ Model.INTERRUPT_ROWS = {
     { key = "interruptReadyVoice", label = "Say when interrupt is ready", hint = "Uses the cooldown learned from your own casts, else the spell's usual cooldown." },
 }
 
-Model.LOSS_MASTER = { key = "lossOfControlVoice", label = "Speak control effects on you", hint = "Stun, fear, root and the rest, from the game's own data." }
+Model.LOSS_MASTER = { key = "lossOfControlVoice", label = "Speak control effects on you", hint = "Says stun, fear, root and the rest. In dungeons and battlegrounds the game hides which one in combat, so you hear \"controlled\"." }
 
 Model.LOSS_ROWS = {
     { key = "lossOfControlDedupe", label = "Skip if a spell alert just spoke" },
@@ -638,6 +638,7 @@ Model.LOSS_ROWS = {
     { key = "lossOfControlDisarm", label = "Disarm" },
     { key = "lossOfControlIncapacitate", label = "Incapacitate" },
     { key = "lossOfControlInterrupt", label = "Spell lockout" },
+    { key = "lossOfControlHidden", label = "Kind hidden by the game" },
 }
 
 Model.INTERRUPT_MIN = { key = "interruptMinCast", label = "Minimum cast time", hint = "Ignore interrupts of shorter casts. 0 announces all.", min = 0, max = 3, step = 0.1, unit = " s" }
@@ -718,7 +719,7 @@ Model.CHAT_AREAS = {
     { key = "spells", label = "Spell alerts", icon = "Interface\\Icons\\Spell_Nature_Polymorph", hint = "CC, stealth, enemy cooldowns and interrupts." },
     { key = "proximity", label = "Proximity", icon = "Interface\\Icons\\Ability_Hunter_SniperShot", toggle = "proximityChat", page = "ProximityAlerts", pageLabel = "Proximity Alerts", hint = "Enemies spotted near you. Several within 1.5 s become one line." },
     { key = "battleground", label = "Battlegrounds", icon = "Interface\\Icons\\INV_BannerPVP_02", toggle = "flagChatEnabled", page = "BattlegroundAlerts", pageLabel = "Battleground Alerts", hint = "Flag and base events." },
-    { key = "custom", label = "Custom alerts", icon = "Interface\\Icons\\INV_Misc_Note_01", page = "CustomAlerts", pageLabel = "Custom Alerts", hint = "Each custom alert has its own chat switch and text. This card only sets where those lines go." },
+    { key = "custom", label = "Custom Alerts", icon = "Interface\\Icons\\INV_Misc_Note_01", page = "CustomAlerts", pageLabel = "Custom Alerts", hint = "Each custom alert has its own chat switch and text. This card only sets where those lines go." },
 }
 
 Model.CHAT_TEXTS = {

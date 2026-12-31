@@ -6,6 +6,7 @@ Model.MIN_LENGTH = 30
 Model.MAX_ENEMIES = 80
 Model.TOP_SPELLS = 3
 
+Model.HIDDEN_LIMIT = 60
 Model.HARD_CONTROL = { stun = true, fear = true, incapacitate = true, silence = true }
 
 local KIND_LABEL = { arena = "Arena", battleground = "BG" }
@@ -56,7 +57,7 @@ end
 
 function Model.Sync(match, clock)
     local cc = match.cc
-    if clock < (cc.seen or 0) then cc.untilAt = math.min(cc.untilAt, clock) end
+    if clock < (cc.seen or 0) then cc.untilAt, cc.openAt = math.min(cc.untilAt, clock), nil end
     cc.seen = clock
 end
 
@@ -84,8 +85,32 @@ function Model.Trim(match, now, latest)
     return true
 end
 
+function Model.OpenHidden(match, now, timed)
+    Model.Sync(match, now)
+    local cc = match.cc
+    cc.count, cc.any = cc.count + 1, true
+    if not timed then return end
+    cc.timed = cc.timed + 1
+    cc.openAt = cc.openAt or now
+end
+
+local function hiddenSeconds(cc, now)
+    if not cc.openAt then return 0, now end
+    local finish = math.min(now, cc.openAt + Model.HIDDEN_LIMIT)
+    return math.max(0, finish - math.max(cc.openAt, cc.untilAt)), finish
+end
+
+function Model.CloseHidden(match, now)
+    local cc = match.cc
+    if not cc.openAt then return false end
+    local seconds, finish = hiddenSeconds(cc, now)
+    cc.seconds, cc.untilAt, cc.openAt = cc.seconds + seconds, math.max(cc.untilAt, finish), nil
+    return true
+end
+
 function Model.ControlEnded(match, now)
-    return Model.Trim(match, now, now)
+    local closed = Model.CloseHidden(match, now)
+    return Model.Trim(match, now, now) or closed
 end
 
 local function topSpells(spells, nameOf)
@@ -171,7 +196,10 @@ function Model.Close(match, now, clock, nameOf)
     if length > Model.STALE then length = math.max(0, (match.last or match.started or now) - (match.started or now)) end
     if length < Model.MIN_LENGTH and match.alerts == 0 then return nil end
     if match.gameLength and match.gameLength <= length then length = match.gameLength end
-    if clock then Model.Sync(match, clock) end
+    if clock then
+        Model.Sync(match, clock)
+        Model.CloseHidden(match, clock)
+    end
     local cc = match.cc
     local seconds
     if cc.timed > 0 then
@@ -193,6 +221,7 @@ function Model.Close(match, now, clock, nameOf)
         ccCount = cc.count,
         ccSeconds = seconds,
         ccPartial = cc.timed > 0 and cc.timed < cc.count or nil,
+        ccAny = cc.any,
         damage = totals and totals.damage > 0 and totals.damage or nil,
         healing = totals and totals.healing > 0 and totals.healing or nil,
         damageSpells = totals and totals.damage > 0 and topSpells(totals.spells, nameOf) or nil,
@@ -209,10 +238,11 @@ function Model.Clock(seconds)
     return string.format("%d:%02d", math.floor(seconds / 60), seconds % 60)
 end
 
-local function controlText(count, seconds, partial)
+local function controlText(count, seconds, partial, any)
     if (count or 0) == 0 then return "no CC" end
-    if not seconds then return "CC x" .. count end
-    return "CC " .. seconds .. "s" .. (partial and "+" or "") .. " x" .. count
+    local text = any and "Controlled " or "CC "
+    if seconds then text = text .. seconds .. "s" .. (partial and "+" or "") .. " " end
+    return text .. "x" .. count .. (any and " (any kind)" or "")
 end
 
 function Model.Amount(value)
@@ -253,10 +283,11 @@ end
 
 function Model.LiveRow(match, now, clock)
     local cc = match.cc
-    local seconds = cc.timed > 0 and math.floor(math.max(0, cc.seconds - math.max(0, cc.untilAt - (clock or 0))) + 0.5) or nil
+    local running = clock and hiddenSeconds(cc, clock) or 0
+    local seconds = cc.timed > 0 and math.floor(math.max(0, cc.seconds - math.max(0, cc.untilAt - (clock or 0))) + running + 0.5) or nil
     return LIVE .. "Live" .. RESET .. "  " .. (KIND_LABEL[match.kind] or match.kind) .. "  " .. match.zone ..
         "  " .. GOLD .. Model.Clock(now - match.started) .. RESET ..
-        "  " .. match.alerts .. " alerts  " .. controlText(cc.count, seconds, cc.timed > 0 and cc.timed < cc.count)
+        "  " .. match.alerts .. " alerts  " .. controlText(cc.count, seconds, cc.timed > 0 and cc.timed < cc.count, cc.any)
 end
 
 function Model.Summary(list)
@@ -290,7 +321,7 @@ function Model.Row(record, now, ago)
     return GREY .. (ago and ago(now, record.at) or "") .. RESET .. "  " .. (KIND_LABEL[record.kind] or record.kind) ..
         "  " .. record.zone .. result .. "  " .. GOLD .. Model.Clock(record.length) .. RESET ..
         "  " .. record.alerts .. " alerts  " .. (record.enemies or 0) .. " enemies  " ..
-        controlText(record.ccCount, record.ccSeconds, record.ccPartial) ..
+        controlText(record.ccCount, record.ccSeconds, record.ccPartial, record.ccAny) ..
         (meter ~= "" and ("  " .. meter) or "") ..
         (spells ~= "" and ("  " .. GREY .. spells .. RESET) or "")
 end
@@ -337,7 +368,7 @@ function Model.ExportLines(lines, list, categories)
         lines[#lines + 1] = string.format("%d. %s %s %s | %d alerts (%s) | %d enemies | %s | %s | %s", index,
             date("%Y-%m-%d %H:%M", record.at or 0), KIND_LABEL[record.kind] or record.kind, record.zone,
             record.alerts or 0, #parts > 0 and table.concat(parts, ", ") or "none", record.enemies or 0,
-            controlText(record.ccCount, record.ccSeconds, record.ccPartial), Model.Clock(record.length),
+            controlText(record.ccCount, record.ccSeconds, record.ccPartial, record.ccAny), Model.Clock(record.length),
             record.build and ("build " .. record.build) or "unknown build")
         if record.result then lines[#lines] = lines[#lines] .. " | " .. RESULT_TEXT[record.result] end
         local spells = spellText(record.spells)

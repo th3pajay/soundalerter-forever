@@ -1,9 +1,9 @@
-﻿## Interface: 110105, 20506, 16001
-## AllowLoadGameType: standard, camelot
+﻿## Interface: 16001
+## AllowLoadGameType: camelot
 ## Title: SoundAlerter
 ## Notes: Voice alerts and chat announcements for critical PvP spells (CC, interrupts, cooldowns).
 ## Author: th3pajay
-## Version: 0.4.16
+## Version: 0.4.17
 ## IconTexture: Interface\AddOns\SoundAlerter\Textures\addon_icon.tga
 ## AddonCompartmentFunc: SoundAlerter_OnAddonCompartmentClick
 ## AddonCompartmentFuncOnEnter: SoundAlerter_OnAddonCompartmentEnter
@@ -51,6 +51,7 @@ globalsight.lua
 wantedmark.lua
 globalpanel.lua
 globalmap.lua
+realmstore.lua
 globalstatsmodel.lua
 globalstats.lua
 hitlistmodel.lua
@@ -63,7 +64,9 @@ hitlisthistory.lua
 spellist.lua
 voicealertmodel.lua
 toast.lua
+toastmover.lua
 proximitytoasts.lua
+carrierclass.lua
 flagalerts.lua
 tidemodel.lua
 bartexture.lua
@@ -89,6 +92,7 @@ speedmodel.lua
 speedmeter.lua
 trinketmodel.lua
 trinketswap.lua
+trinketchoice.lua
 trinketcontrols.lua
 trinketmenu.lua
 pvpkitdata.lua
@@ -99,6 +103,7 @@ minimaptracking.lua
 footstepsmodel.lua
 menufx.lua
 confirmclick.lua
+pagehost.lua
 modulepage.lua
 windowskin.lua
 generaloptions.lua
@@ -107,10 +112,13 @@ bgresultmodel.lua
 damagemetermodel.lua
 rundebriefmodel.lua
 damagemeter.lua
+damagemeterkit.lua
 damagemeterstrip.lua
+damagemetertape.lua
 damagemeterwindow.lua
-damagemetergraph.lua
+damagemeterpages.lua
 dungeonruns.lua
+damagemeterearned.lua
 damagemeterpost.lua
 damagemeteroptions.lua
 honormodel.lua

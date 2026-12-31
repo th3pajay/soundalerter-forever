@@ -453,6 +453,8 @@ function Model.Alpha(alert, values, comboMax)
     return alpha
 end
 
+Model.HIDDEN = "hidden"
+
 function Model.FiltersPass(alert, state)
     if alert.combat == "in" and not state.combat then return false end
     if alert.combat == "out" and state.combat then return false end
@@ -460,6 +462,7 @@ function Model.FiltersPass(alert, state)
     if alert.form ~= 0 and alert.form ~= state.form then return false end
     if alert.aura ~= "" then
         local up = state.auras and state.auras[alert.aura]
+        if up == Model.HIDDEN then return false end
         if up ~= nil and (alert.auraWant == "missing") == up then return false end
     end
     local item = alert.item

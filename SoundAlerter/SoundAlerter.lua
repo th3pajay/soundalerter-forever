@@ -153,7 +153,7 @@ local ALERT_SETTINGS = {
 	"battleVoices", "engineAuraSounds", "procVoices", "class", "drinking", "trinketalert", "trinketalerttext",
 	"interrupt", "interruptFocusVoice", "interruptMinCast", "interruptPets", "interruptReadyVoice", "interruptemote",
 	"interruptenemy", "interruptself", "InterruptEnemyText", "InterruptSelfText",
-	"lossOfControlVoice", "lossOfControlDedupe", "lossOfControlDisarm", "lossOfControlFear", "lossOfControlIncapacitate",
+	"lossOfControlVoice", "lossOfControlDedupe", "lossOfControlDisarm", "lossOfControlFear", "lossOfControlHidden", "lossOfControlIncapacitate",
 	"lossOfControlInterrupt", "lossOfControlRoot", "lossOfControlSilence", "lossOfControlStun",
 	"chatAreaChannels", "chatauraApplied", "chatauraRemoved", "chatcastStart", "chatdownfriend",
 	"auraRemovedChat", "castStartChat", "ccDownChat", "enemybuffchat", "enemychat", "friendchat", "selfchat",
@@ -310,6 +310,10 @@ function SoundAlerter:OnInitialize()
     end
 
     local existingInstall = SoundAlerterDB ~= nil
+    if RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled() then
+        local main, second = (UnitNameUnmodified or UnitName)("player")
+        SA_CharacterKey.Move(SoundAlerterDB, Plain(main), Plain(second), Plain(GetRealmName()))
+    end
     local defaultProfile = SA_ProfileModel.NewCharacterDefault(SoundAlerterDB) or "Default"
     self.db1 = LibStub("AceDB-3.0"):New("SoundAlerterDB", dbDefaults, defaultProfile)
     SA_ProfileCleanup.Run(SoundAlerterDB)
@@ -724,7 +728,7 @@ end
 
 function SoundAlerter:SaveStatisticsHistory()
     local statistics = self:GetModule("Statistics", true)
-    if statistics then statistics:SaveSessionHistory() end
+    if statistics then statistics:SuspendSession() end
 end
 
 function SoundAlerter:SecretsCommand()
@@ -741,6 +745,7 @@ local HELP = {
     "/sa hit up||down||clear <name>|r - Vote on the global list",
     "/sa global|r - Is sharing working: channel, messages, enemies; |cffFFFFFF/sa global mute <name>|r or |cffFFFFFFunmute <name>|r",
     "/sa debrief [run||bg]|r - Open your latest battleground or dungeon debrief",
+    "/sa meter open|r - Open or close the damage meter window",
     "/sa footsteps clear|r - Erase the footsteps trail",
     "/sa help more|r - Commands for testing and troubleshooting",
 }
@@ -821,7 +826,11 @@ function SoundAlerter:HandleCommand(input)
     elseif command == "probe" then
         self:PrintProbeReport()
     elseif command == "meter" then
-        if self.Statistics and self.Statistics.PrintMeter then self.Statistics:PrintMeter() end
+        if rest == "open" then
+            self:OpenDamageMeter()
+        elseif self.Statistics and self.Statistics.PrintMeter then
+            self.Statistics:PrintMeter()
+        end
     elseif command == "perf" then
         self:PerfReport()
     elseif command == "debrief" then
@@ -1161,7 +1170,7 @@ function SoundAlerter:LOSS_OF_CONTROL_ADDED(event, first, second)
     if not emitter:Open("lossOfControl") then return end
     local ok, data = pcall(C_LossOfControl.GetActiveLossOfControlData, index)
     if not ok or type(data) ~= "table" then return end
-    local category = SA_LossOfControl.Category(Plain(data.locType))
+    local category = issecretvalue(data.locType) and "hidden" or SA_LossOfControl.Category(data.locType)
     if not category then return end
     local now = GetTime()
     if not SA_LossOfControl.ShouldSpeak(sadb, lossOfControlState, category, now) then return end
@@ -1330,6 +1339,20 @@ function SoundAlerter:StealthWatchTick()
     self.stealthTimer = nil
 end
 
+local PARTY_UNITS = { "party1", "party2", "party3", "party4" }
+local ARENA_UNITS = { "arena1", "arena2", "arena3", "arena4", "arena5" }
+
+local function SameUnit(unit, other)
+    return unit == other or Plain(UnitIsUnit(unit, other)) == true
+end
+
+local function AnyUnit(unit, list)
+    for index = 1, #list do
+        if SameUnit(unit, list[index]) then return true end
+    end
+    return false
+end
+
 function SoundAlerter:MatchesUidFilter(unit, filterKey, customName)
     if not filterKey or filterKey == "any" then return true end
     if filterKey == "custom" then
@@ -1338,25 +1361,15 @@ function SoundAlerter:MatchesUidFilter(unit, filterKey, customName)
         return name ~= nil and name == customName
     end
     if not unit then return false end
-    if filterKey == "party" then
-        for i = 1, 4 do
-            if UnitIsUnit(unit, "party"..i) then return true end
-        end
-        return false
-    end
-    if filterKey == "arena" then
-        for i = 1, 5 do
-            if UnitIsUnit(unit, "arena"..i) then return true end
-        end
-        return false
-    end
-    return UnitIsUnit(unit, filterKey)
+    if filterKey == "party" then return AnyUnit(unit, PARTY_UNITS) end
+    if filterKey == "arena" then return AnyUnit(unit, ARENA_UNITS) end
+    return SameUnit(unit, filterKey)
 end
 
 function SoundAlerter:MatchesTypeFilter(unit, filterKey)
     if not filterKey or filterKey == FILTER_TYPE_ANY then return true end
     if not unit or not UnitExists(unit) then return false end
-    if filterKey == FILTER_TYPE_ME then return UnitIsUnit(unit, "player") end
+    if filterKey == FILTER_TYPE_ME then return SameUnit(unit, "player") end
     if filterKey == FILTER_TYPE_HOSTILE_PLAYER then return HostilePlayer(unit) end
     if filterKey == FILTER_TYPE_FRIENDLY then return Plain(UnitIsEnemy("player", unit)) == false end
     if filterKey == FILTER_TYPE_HOSTILE_UNIT then return Plain(UnitIsEnemy("player", unit)) == true end
@@ -1816,8 +1829,9 @@ function SoundAlerter:UNIT_SPELLCAST_SUCCEEDED(event, unit, castGUID, spellID)
 end
 
 function SoundAlerter:UNIT_SPELLCAST_INTERRUPTED(event, unit, castGUID, spellID, interruptedBy)
-    if unit ~= "player" and unit ~= "target" and unit ~= "focus" and unit ~= "mouseover" then return end
+    if not unit then return end
     castStartedAt[unit] = nil
+    if unit ~= "player" and unit ~= "target" and unit ~= "focus" and unit ~= "mouseover" then return end
     local open = emitter:Open("interrupt")
     if not open and (unit == "player" or not interrupts:Watched()) then return end
     if open and sadb.debugmode then

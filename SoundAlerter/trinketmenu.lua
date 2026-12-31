@@ -217,7 +217,7 @@ end
 function TrinketMenu:ForgetBags()
     self.bagCache, self.bagWeapons, self.flyoutItems, self.weaponFlyout = nil, nil, nil, nil
     self.consumablesDirty = true
-    for _, state in pairs(self.consumableStates) do state.fresh = false end
+    self.choice:Stale()
     self.controls:Stale()
 end
 
@@ -1169,16 +1169,6 @@ function TrinketMenu:ConsumablesShown()
     return self.db.enabled and self.db.consumables and self.buttons ~= nil
 end
 
-function TrinketMenu:ConsumableState(key)
-    local states = self.consumableStates
-    local state = states[key]
-    if not state then
-        state = { key = key, ids = Model.Consumables().byKey[key].ids, list = {}, flyout = {}, signature = false, shown = false, pending = false, fresh = false }
-        states[key] = state
-    end
-    return state
-end
-
 function TrinketMenu:ConsumableCounts()
     self:BagTrinkets()
     return self.consumableCounts
@@ -1187,24 +1177,18 @@ end
 function TrinketMenu:ArmConsumables()
     if not self:ConsumablesShown() or InCombatLockdown() then return end
     self.consumablesDirty = false
-    local counts, active = self:ConsumableCounts(), self.db.consumableActive
     for _, key in ipairs(Model.Consumables().keys) do
-        local state, button = self:ConsumableState(key), self.buttons[key]
-        if button then
-            local chosen = Model.ResolveActive(active[key] or 0, state.ids, counts)
-            local list, count, start = Model.CycleList(state.ids, counts, chosen, state.list)
-            local signature = table.concat(list, ",") .. ":" .. start .. ":" .. chosen
-            if signature ~= state.signature then
-                local before = button:GetAttribute("cons-count") or 0
-                state.signature = signature
-                button:SetAttribute("cons-count", count)
-                for index = 1, count do button:SetAttribute("cons-macro" .. index, Model.ConsumableMacro(list[index], key)) end
-                for index = count + 1, before do button:SetAttribute("cons-macro" .. index, nil) end
-                button:SetAttribute("cons-index", start)
-                state.shown = count > 0 and list[start] or chosen
-                button:SetAttribute("*macrotext1", Model.ConsumableMacro(state.shown, key))
-                self.controls:Wheel(button)
-            end
+        local button = self.buttons[key]
+        local list, count, start, shown
+        if button then list, count, start, shown = self.choice:Plan(key) end
+        if list then
+            local before = button:GetAttribute("cons-count") or 0
+            button:SetAttribute("cons-count", count)
+            for index = 1, count do button:SetAttribute("cons-macro" .. index, Model.ConsumableMacro(list[index], key)) end
+            for index = count + 1, before do button:SetAttribute("cons-macro" .. index, nil) end
+            button:SetAttribute("cons-index", start)
+            button:SetAttribute("*macrotext1", Model.ConsumableMacro(shown, key))
+            self.controls:Wheel(button)
         end
     end
 end
@@ -1223,10 +1207,10 @@ local function Pop(face)
 end
 
 function TrinketMenu:PaintConsumable(key)
-    local state, button = self:ConsumableState(key), self.buttons[key]
+    local button = self.buttons[key]
     if not button then return end
     local face, counts = button.face, self:ConsumableCounts()
-    local shown = state.shown or Model.ResolveActive(self.db.consumableActive[key] or 0, state.ids, counts)
+    local shown = self.choice:Shown(key)
     if face.shownID ~= shown then
         face.shownID = shown
         local _, icon = COMPAT.ItemBasics(shown)
@@ -1234,13 +1218,13 @@ function TrinketMenu:PaintConsumable(key)
     end
     local count = counts[shown] or 0
     SetCharges(face, tostring(count), count > 0 and "plenty" or "spent")
-    local pending = state.pending
-    face.badge:SetShown(pending ~= false)
+    local pending = self.choice:Waiting(key)
+    face.badge:SetShown(pending ~= nil)
     if pending then
         local _, icon = COMPAT.ItemBasics(pending)
         face.badge.icon:SetTexture(icon or UNKNOWN_ICON)
     end
-    SetWaiting(face, pending ~= false)
+    SetWaiting(face, pending ~= nil)
 end
 
 function TrinketMenu:PaintConsumables()
@@ -1248,37 +1232,13 @@ function TrinketMenu:PaintConsumables()
 end
 
 function TrinketMenu:PickConsumable(key, id)
-    local state = self:ConsumableState(key)
-    if Fighting() then
-        state.pending = id
-        self:PaintConsumable(key)
-        return
-    end
-    state.pending = false
-    self:SetSetting("consumableActive." .. key, id)
-    self:ArmConsumables()
+    if self.choice:Pick(key, id) then self:ArmConsumables() end
     self:PaintConsumable(key)
 end
 
-function TrinketMenu:SettlePending()
-    if not self.consumableStates then return end
-    for key, state in pairs(self.consumableStates) do
-        if state.pending then
-            local id = state.pending
-            state.pending = false
-            self:SetSetting("consumableActive." .. key, id)
-        end
-    end
-end
-
 local function TurnConsumable(button)
-    local menu = TrinketMenu
-    local state = menu:ConsumableState(button.consKey)
-    state.pending = false
-    local id = state.list[button:GetAttribute("cons-index") or 1]
-    if not id or id == state.shown then return end
-    state.shown = id
-    menu.db.consumableActive[button.consKey] = id
+    local id = TrinketMenu.choice:Turn(button.consKey, button:GetAttribute("cons-index") or 1)
+    if not id then return end
     Pop(button.face)
     ApplyCooldown(button.face, Model.Cooldown(COMPAT.ItemCooldown(id)))
 end
@@ -1286,27 +1246,14 @@ end
 function TrinketMenu:ConsumableTip(button)
     if not self.db.tooltips then return end
     local key = button.consKey
-    local state = self:ConsumableState(key)
+    local pending = self.choice:Waiting(key)
     GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
-    if state.shown then
-        GameTooltip:SetItemByID(state.shown)
-    else
-        GameTooltip:AddLine(Model.Consumables().byKey[key].name)
-    end
-    if state.pending then
-        GameTooltip:AddLine("Switches to " .. (COMPAT.ItemName(state.pending) or "your pick") .. " when combat ends", WAIT_COLOR[1], WAIT_COLOR[2], WAIT_COLOR[3])
+    GameTooltip:SetItemByID(self.choice:Shown(key))
+    if pending then
+        GameTooltip:AddLine("Switches to " .. (COMPAT.ItemName(pending) or "your pick") .. " when combat ends", WAIT_COLOR[1], WAIT_COLOR[2], WAIT_COLOR[3])
     end
     GameTooltip:AddLine(self.controls:Hint(button), MUTED[1], MUTED[2], MUTED[3], true)
     GameTooltip:Show()
-end
-
-function TrinketMenu:ConsumableChoices(key)
-    local state = self:ConsumableState(key)
-    if not state.fresh then
-        Model.ConsumableFlyout(state.ids, self:ConsumableCounts(), state.flyout)
-        state.fresh = true
-    end
-    return state.flyout
 end
 
 function TrinketMenu:CreateConsumableButton(key)
@@ -2131,8 +2078,8 @@ function TrinketMenu:PaintCooldowns()
     end
     if self:ConsumablesShown() then
         for _, key in ipairs(Model.Consumables().keys) do
-            local state, button = self.consumableStates[key], self.buttons[key]
-            if state and state.shown and button then ApplyCooldown(button.face, Model.Cooldown(COMPAT.ItemCooldown(state.shown))) end
+            local button = self.buttons[key]
+            if button then ApplyCooldown(button.face, Model.Cooldown(COMPAT.ItemCooldown(self.choice:Shown(key)))) end
         end
     end
     self.controls:Cool()
@@ -2285,12 +2232,9 @@ end
 
 Kinds.consumable = {
     secure = true, key = ItemKey, verb = "use", tileVerb = "show on the bar",
-    choices = function(button) return TrinketMenu:ConsumableChoices(button.consKey) end,
+    choices = function(button) return TrinketMenu.choice:List(button.consKey) end,
     rolls = function(button) return (button:GetAttribute("cons-count") or 0) > 1 end,
-    current = function(button)
-        local state = TrinketMenu:ConsumableState(button.consKey)
-        return state.pending or state.shown
-    end,
+    current = function(button) return TrinketMenu.choice:Target(button.consKey) end,
     turned = TurnConsumable,
     choose = function(button, id) TrinketMenu:PickConsumable(button.consKey, id) end,
     fill = function(tile, entry)
@@ -2462,7 +2406,7 @@ function TrinketMenu:OnEvent(event, arg)
         self.controls:Combat(false)
         if not self.bar then return end
         self:ArmWeapon()
-        self:SettlePending()
+        self.choice:Settle()
         self:ArmConsumables()
         self:Paint()
         self.swap:CombatEnded()
@@ -2598,7 +2542,14 @@ end
 function TrinketMenu:Initialize()
     if self.initialized then return end
     self.equipped = {}
-    self.consumableStates, self.consumableCounts = {}, {}
+    self.consumableCounts = {}
+    self.choice = SA_TrinketChoice.New({
+        fighting = Fighting,
+        counts = function() return self:ConsumableCounts() end,
+        saved = function(key) return self.db.consumableActive[key] end,
+        save = function(key, id) self:SetSetting("consumableActive." .. key, id) end,
+        turned = function(key, id) self.db.consumableActive[key] = id end,
+    })
     self.idleSince = GetTime()
     self.screen = BarUtils:Anchors()
     self.screen:SetSnap(SNAP_GAP)
@@ -2619,7 +2570,7 @@ local function SwitchProfile(module)
     module.weaponLast, module.gearLast = nil, nil
     module.swap:Cancel()
     if module.bar then module.controls:Reset() end
-    for _, state in pairs(module.consumableStates) do state.pending, state.signature, state.shown = false, false, false end
+    module.choice:Reset()
     module:ForgetGear()
     module:Apply(nil)
 end

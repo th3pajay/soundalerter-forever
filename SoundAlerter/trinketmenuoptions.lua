@@ -264,12 +264,12 @@ function SoundAlerter:BuildTrinketMenuOptions()
         Page.Experimental(Page.Block("Experimental", function()
             return "Same on every button: click to use or equip, mouse wheel for the next choice, right-click for all choices. Swaps wait until combat ends."
         end, false, "General")),
-        Page.Toggle("flyout", "Lists on hover", "Hovering any button opens its list: bag trinkets, sets, weapons or consumables. With this off, right-click still opens it.", false, "General"),
-        Page.Toggle("tooltips", "Tooltips", "Show the item tooltip and the click hints on hover.", false, "General"),
-        Page.Action("Test", "Show a sample cooldown and the waiting glow.", function()
+        Page.Action("Try it", "Show a sample cooldown and the waiting glow.", function()
             local active = menu()
             if active then active:RunTest() end
         end, false, "General"),
+        Page.Toggle("flyout", "Lists on hover", "Hovering any button opens its list: bag trinkets, sets, weapons or consumables. With this off, right-click still opens it.", false, "General"),
+        Page.Toggle("tooltips", "Tooltips", "Show the item tooltip and the click hints on hover.", false, "General"),
         Page.Select("theme", "Theme", "Colours of the plate, its top line, the trinkets, the consumables and the lists. Set, gear, weapon and waiting keep their own colours.", SA_BarTheme.OPTIONS, false, "Look"),
         Page.Select("orientation", "Orientation", "Stack the buttons top to bottom or left to right.", SA_TrinketModel.ORIENTATIONS, false, "Look"),
         Page.Toggle("swapOrder", "Bottom trinket first", "Put the bottom trinket slot first on the bar.", false, "Look"),
@@ -281,7 +281,7 @@ function SoundAlerter:BuildTrinketMenuOptions()
         Page.Range("iconSize", "Icon size", "Size of each button.", 20, 64, 1, false, "Look", " px"),
         Page.Range("spacing", "Spacing", "Gap between the buttons.", 0, 16, 1, true, "Look", " px"),
         Page.Toggle("fade", "Fade when idle", "Fade the bar after a while without the mouse over it.", false, "Look"),
-        Page.When("fade", Page.Range("fadeAlpha", "Faded opacity", "How visible the bar stays once faded.", 0, 0.9, 0.05, true, "Look")),
+        Page.When("fade", Page.Shown(100, Page.Range("fadeAlpha", "Faded opacity", "How visible the bar stays once faded.", 0, 0.9, 0.05, true, "Look", "%"))),
         Page.When("fade", Page.Range("fadeDelay", "Fade after", "Seconds without the mouse before the bar fades.", 1, 15, 0.5, true, "Look", " s")),
         Page.Toggle("collapse", "Collapse to a diamond", "Show a small diamond instead of the bar. Hover the diamond to open the bar, also in combat.", false, "Look"),
         Page.When("collapse", Page.Toggle("combatOpen", "Open the bar in combat", "The bar unfolds when combat starts and folds back to the diamond after it, once the mouse is off it.", false, "Look")),
@@ -314,7 +314,8 @@ function SoundAlerter:BuildTrinketMenuOptions()
         title = "Trinket Menu",
         icon = ICON,
         desc = "Your two trinkets with cooldowns, a bag flyout for swapping, three saved sets, a gear set switch, a weapon switch and an optional consumables row.",
-        blurb = "Experimental. Your trinkets on a small bar: use them, swap them from your bags, switch between three saved sets and between two equipment sets. These swaps wait until combat ends. The optional weapon button swaps at once, also in combat.",
+        blurb = "Experimental. Use and swap your trinkets on a small bar.",
+        about = "Experimental. Your trinkets on a small bar: use them, swap them from your bags, switch between three saved sets and between two equipment sets. These swaps wait until combat ends. The optional weapon button swaps at once, also in combat.",
         order = 2.92,
         module = menu,
         defaults = function() return dbDefaults.profile.trinketMenu end,

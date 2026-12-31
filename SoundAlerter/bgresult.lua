@@ -6,8 +6,9 @@ local COLOR, Paint, Outline, Text, Tint = Kit.COLOR, Kit.Paint, Kit.Outline, Kit
 local Debrief = SoundAlerter.DebriefFrame
 local MinimapPill = SoundAlerter.MinimapPill
 local DK = Debrief.Kit
-local crisp, flat, shade, barShade, grow, sectionLabel, recessed = DK.crisp, DK.flat, DK.shade, DK.barShade, DK.grow, DK.sectionLabel, DK.recessed
-local setClassIcon, spellIcon, ordinal, place, footRule = DK.setClassIcon, DK.spellIcon, DK.ordinal, DK.place, DK.footRule
+local INK = SoundAlerter.DamageMeterKit.COLOR
+local crisp, flat, tint, ink, grow, sectionLabel, track = DK.crisp, DK.flat, DK.tint, DK.ink, DK.grow, DK.sectionLabel, DK.track
+local setClassIcon, spellIcon, ordinal, place, footRule, meterRow, setBar = DK.setClassIcon, DK.spellIcon, DK.ordinal, DK.place, DK.footRule, DK.meterRow, DK.setBar
 
 local UI = {}
 
@@ -17,34 +18,26 @@ local COLUMNS_PER_ROW, MAX_CELLS = 4, 8
 local CARD_NAME = "SoundAlerterBGResultCard"
 local PILL_HEIGHT, PILL_STRIPE, PILL_TEXT_X = 22, 3, 10
 local CARD_FILL = { 0.082, 0.094, 0.118 }
-local CELL_FILL = Debrief.CELL_FILL
+local CELL_FILL = { 0.106, 0.122, 0.153 }
 local BEST_FILL = { 0.137, 0.122, 0.063 }
 local GOLD = { 1, 0.82, 0 }
 local LOSS = { 1, 0.36, 0.36 }
 local D_PAD, D_HEAD, D_FOOT, D_GAP, D_LABEL, D_INNER = Debrief.PAD, Debrief.HEAD, Debrief.FOOT, Debrief.GAP, Debrief.LABEL, Debrief.INNER
-local TITLE_FONT = Debrief.TITLE_FONT
-local WASH_HEIGHT, CREST_SIZE = 56, 34
-local TUG_ROW, TUG_VALUE, TUG_BAR = 34, 60, 12
+local ACCENT = Debrief.ACCENT
+local HERO_HEIGHT, CREST_SIZE = 64, 40
+local TUG_ROW, TUG_VALUE, TUG_BAR = 30, 60, 6
 local TUG_TRACK = D_INNER - 2 * (TUG_VALUE + 8)
 local STEP_GAP, STEP_HEIGHT, ME_LINE, CLASS_ICON = 6, 112, 20, 22
 local STEP_WIDTH = (D_INNER - 2 * STEP_GAP) / 3
 local STEP_BLOCKS = { 56, 40, 28 }
 local STEP_SLOTS = { 2, 1, 3 }
 local MEDALS = { { 1, 0.82, 0 }, { 0.784, 0.816, 0.855 }, { 0.788, 0.541, 0.294 } }
-local REC_ROW, REC_GAP, REC_RIGHT, MINI_WIDTH, MINI_HEIGHT = 22, 3, 104, 64, 5
-local SPELL_ROW, SPELL_ICON, SPELL_NAME, SPELL_VALUE, SPELL_BAR = 21, 16, 128, 56, 9
-local SPELL_TRACK = D_INNER - SPELL_NAME - SPELL_VALUE - 8
+local REC_ROW, REC_GAP, REC_RIGHT, MINI_WIDTH = 22, 3, 104, 64
+local SPELL_ICON = 16
 local MAX_TUG, MAX_RECORDS, MAX_SPELLS = 3, 5, 5
-local BLOCK_TOP, BLOCK_BOTTOM = { 0.165, 0.192, 0.251 }, { 0.094, 0.114, 0.149 }
-local ME_TOP, ME_BOTTOM = { 0.251, 0.188, 0.110 }, { 0.141, 0.106, 0.067 }
-local NEW_LEFT, NEW_RIGHT = { 0.227, 0.188, 0.063 }, { 0.133, 0.125, 0.059 }
-local MINI_LOW, MINI_HIGH = { 0.54, 0.39, 0.13 }, { 1, 0.82, 0 }
-local SPELL_TOP, SPELL_BOTTOM = { 1, 0.69, 0.4 }, { 0.78, 0.35, 0 }
-local DIM = Debrief.DIM
-local GREY = Debrief.GREY
-local FACTION_COLOR = { [0] = { 0.78, 0.2, 0.23 }, [1] = { 0.23, 0.48, 0.84 } }
+local FACTION_COLOR = { [0] = { 0.78, 0.2, 0.23 }, [1] = { 0.224, 0.529, 0.898 } }
 local CREST_ATLAS = { [0] = "questlog-questtypeicon-horde", [1] = "questlog-questtypeicon-alliance" }
-local NEW_TAG = "|cffffd100NEW|r  "
+local NEW_TAG = "|cffffd100new|r  "
 
 UI.CARD_WIDTH = CARD_WIDTH
 
@@ -150,46 +143,48 @@ end
 local pill, popup, current
 
 local function buildHeader(frame)
-    local wash = flat(frame, "BORDER")
-    wash:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -D_HEAD)
-    wash:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -1, -D_HEAD)
-    wash:SetHeight(WASH_HEIGHT)
-    local rule = flat(frame, "BORDER", 1)
-    rule:SetHeight(1)
-    rule:SetPoint("BOTTOMLEFT", wash, "BOTTOMLEFT", 0, 0)
-    rule:SetPoint("BOTTOMRIGHT", wash, "BOTTOMRIGHT", 0, 0)
+    local top = D_HEAD + 10
     local crest = frame:CreateTexture(nil, "ARTWORK")
     crest:SetSize(CREST_SIZE, CREST_SIZE)
-    crest:SetPoint("LEFT", wash, "LEFT", D_PAD, 0)
-    local result = crisp(frame, frame, 22, COLOR.text, "LEFT", TITLE_FONT)
-    result:SetPoint("TOPLEFT", wash, "TOPLEFT", D_PAD + CREST_SIZE + 10, -9)
-    local meta = crisp(frame, frame, 11, COLOR.muted)
-    meta:SetPoint("TOPLEFT", result, "BOTTOMLEFT", 0, -4)
-    frame.wash, frame.rule, frame.crest, frame.result, frame.meta = wash, rule, crest, result, meta
+    crest:SetPoint("TOPLEFT", frame, "TOPLEFT", D_PAD, -(top + 2))
+    local result = crisp(frame, frame, 22, INK.text)
+    result:SetPoint("TOPLEFT", frame, "TOPLEFT", D_PAD + CREST_SIZE + 10, -top)
+    local map = crisp(frame, frame, 12, GOLD)
+    map:SetPoint("TOPLEFT", frame, "TOPLEFT", D_PAD + CREST_SIZE + 10, -(top + 29))
+    local length = crisp(frame, frame, 14, INK.white, "RIGHT")
+    length:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -D_PAD, -(top + 5))
+    local honor = crisp(frame, frame, 11, INK.white, "RIGHT")
+    honor:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -D_PAD, -(top + 29))
+    frame.crest, frame.result, frame.place, frame.length, frame.honor = crest, result, map, length, honor
     frame.crestFaction = false
 end
 
 local function buildTug(frame)
     local tug = CreateFrame("Frame", nil, frame)
+    sectionLabel(frame, tug)
+    tug.label:SetText("Your team")
+    tug.enemy = crisp(frame, tug, 10, INK.muted, "RIGHT")
+    tug.enemy:SetPoint("TOPRIGHT", tug, "TOPRIGHT", 0, 0)
+    tug.enemy:SetText("Enemy team")
     tug.rows = {}
     for index = 1, MAX_TUG do
         local row = CreateFrame("Frame", nil, tug)
         row:SetSize(D_INNER, TUG_ROW)
-        row:SetPoint("TOPLEFT", tug, "TOPLEFT", 0, -((index - 1) * TUG_ROW))
-        row.label = crisp(frame, row, 9.5, DIM, "CENTER")
+        row:SetPoint("TOPLEFT", tug, "TOPLEFT", 0, -(D_LABEL - 8 + (index - 1) * TUG_ROW))
+        row.label = crisp(frame, row, 10, INK.muted, "CENTER")
         row.label:SetPoint("TOP", row, "TOP", 0, 0)
-        local track = recessed(row, TUG_TRACK, TUG_BAR)
-        track:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", TUG_VALUE + 8, 3)
-        row.us = crisp(frame, row, 11.5, COLOR.text, "RIGHT")
-        row.us:SetPoint("RIGHT", track, "LEFT", -8, 0)
-        row.them = crisp(frame, row, 11.5, COLOR.text)
-        row.them:SetPoint("LEFT", track, "RIGHT", 8, 0)
+        local back = track(row, TUG_TRACK, TUG_BAR)
+        back:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", TUG_VALUE + 8, 3)
+        row.us = crisp(frame, row, 11.5, INK.white, "RIGHT")
+        row.us:SetPoint("RIGHT", back, "LEFT", -8, 0)
+        row.them = crisp(frame, row, 11.5, INK.white)
+        row.them:SetPoint("LEFT", back, "RIGHT", 8, 0)
         row.left = flat(row, "OVERLAY")
         row.left:SetHeight(TUG_BAR)
-        row.left:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", 0, 0)
+        row.left:SetPoint("BOTTOMLEFT", back, "BOTTOMLEFT", 0, 0)
         row.right = flat(row, "OVERLAY")
         row.right:SetHeight(TUG_BAR)
-        row.right:SetPoint("BOTTOMRIGHT", track, "BOTTOMRIGHT", 0, 0)
+        row.right:SetPoint("BOTTOMRIGHT", back, "BOTTOMRIGHT", 0, 0)
         grow(frame, row.left, "LEFT")
         grow(frame, row.right, "RIGHT")
         tug.rows[index] = row
@@ -210,15 +205,14 @@ local function buildPodium(frame)
         step.block = flat(step, "ARTWORK")
         step.block:SetSize(STEP_WIDTH, STEP_BLOCKS[rank])
         step.block:SetPoint("BOTTOMLEFT", step, "BOTTOMLEFT", 0, 0)
-        shade(step.block, "VERTICAL", BLOCK_BOTTOM, BLOCK_TOP)
         local edge = flat(step, "OVERLAY")
         edge:SetVertexColor(medal[1], medal[2], medal[3], 1)
         edge:SetSize(STEP_WIDTH, 2)
         edge:SetPoint("TOPLEFT", step.block, "TOPLEFT", 0, 0)
-        step.rank = crisp(frame, step, 17, medal, "CENTER", TITLE_FONT)
+        step.rank = crisp(frame, step, 17, medal, "CENTER")
         step.rank:SetPoint("CENTER", step.block, "CENTER", 0, 0)
         step.rank:SetText(tostring(rank))
-        step.amount = crisp(frame, step, 11, COLOR.muted, "CENTER")
+        step.amount = crisp(frame, step, 11, INK.white, "CENTER")
         step.amount:SetPoint("BOTTOM", step.block, "TOP", 0, 5)
         step.who = crisp(frame, step, 12.5, COLOR.text, "CENTER")
         step.who:SetPoint("BOTTOM", step.amount, "TOP", 0, 3)
@@ -233,7 +227,7 @@ local function buildPodium(frame)
         step.icon.class = false
         podium.steps[slot] = step
     end
-    podium.mine = crisp(frame, podium, 11.5, COLOR.muted)
+    podium.mine = crisp(frame, podium, 11, INK.muted)
     podium.mine:SetPoint("TOPLEFT", podium, "TOPLEFT", 0, -(D_LABEL + STEP_HEIGHT + 6))
     return podium
 end
@@ -241,7 +235,7 @@ end
 local function buildRecords(frame)
     local records = CreateFrame("Frame", nil, frame)
     sectionLabel(frame, records)
-    records.label:SetText("PERSONAL RECORDS")
+    records.label:SetText("Personal records")
     records.rows = {}
     for index = 1, MAX_RECORDS do
         local row = CreateFrame("Frame", nil, records)
@@ -250,20 +244,19 @@ local function buildRecords(frame)
         row.fill = flat(row, "BACKGROUND")
         row.fill:SetAllPoints(row)
         row.edge = flat(row, "BORDER")
-        row.edge:SetVertexColor(MINI_HIGH[1], MINI_HIGH[2], MINI_HIGH[3], 1)
+        tint(row.edge, GOLD)
         row.edge:SetWidth(2)
         row.edge:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
         row.edge:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
-        row.left = crisp(frame, row, 11.5, COLOR.text)
+        row.left = crisp(frame, row, 11, INK.white)
         row.left:SetPoint("LEFT", row, "LEFT", 9, 0)
-        row.right = crisp(frame, row, 11, DIM, "RIGHT")
+        row.right = crisp(frame, row, 10.5, INK.muted, "RIGHT")
         row.right:SetPoint("RIGHT", row, "RIGHT", -8, 0)
-        row.mini = recessed(row, MINI_WIDTH, MINI_HEIGHT)
+        row.mini = track(row, MINI_WIDTH)
         row.mini:SetPoint("RIGHT", row, "RIGHT", -(REC_RIGHT + 8), 0)
         row.progress = flat(row, "OVERLAY")
-        row.progress:SetHeight(MINI_HEIGHT)
+        row.progress:SetHeight(Debrief.BAR)
         row.progress:SetPoint("LEFT", row.mini, "LEFT", 0, 0)
-        shade(row.progress, "HORIZONTAL", MINI_LOW, MINI_HIGH)
         records.rows[index] = row
     end
     return records
@@ -272,32 +265,11 @@ end
 local function buildSpells(frame)
     local spells = CreateFrame("Frame", nil, frame)
     sectionLabel(frame, spells)
-    spells.label:SetText("TOP SPELLS · DAMAGE")
+    spells.label:SetText("Your top spells, damage")
     spells.rows = {}
     for index = 1, MAX_SPELLS do
-        local row = CreateFrame("Frame", nil, spells)
-        row:SetSize(D_INNER, SPELL_ROW)
-        row:SetPoint("TOPLEFT", spells, "TOPLEFT", 0, -(D_LABEL + (index - 1) * SPELL_ROW))
-        local ring = flat(row, "ARTWORK")
-        ring:SetVertexColor(0, 0, 0, 1)
-        ring:SetSize(SPELL_ICON + 2, SPELL_ICON + 2)
-        ring:SetPoint("LEFT", row, "LEFT", 0, 0)
-        row.icon = row:CreateTexture(nil, "OVERLAY")
-        row.icon:SetSize(SPELL_ICON, SPELL_ICON)
-        row.icon:SetPoint("CENTER", ring, "CENTER", 0, 0)
-        row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-        row.name = crisp(frame, row, 11.5, COLOR.text)
-        row.name:SetPoint("LEFT", ring, "RIGHT", 6, 0)
-        row.name:SetWidth(SPELL_NAME - SPELL_ICON - 12)
-        local track = recessed(row, SPELL_TRACK, SPELL_BAR)
-        track:SetPoint("LEFT", row, "LEFT", SPELL_NAME, 0)
-        row.bar = flat(row, "OVERLAY")
-        row.bar:SetHeight(SPELL_BAR)
-        row.bar:SetPoint("LEFT", track, "LEFT", 0, 0)
-        shade(row.bar, "VERTICAL", SPELL_BOTTOM, SPELL_TOP)
-        row.value = crisp(frame, row, 11, COLOR.muted, "RIGHT")
-        row.value:SetPoint("RIGHT", row, "RIGHT", 0, 0)
-        grow(frame, row.bar, "LEFT")
+        local row = meterRow(frame, spells, D_INNER, SPELL_ICON)
+        row:SetPoint("TOPLEFT", spells, "TOPLEFT", 0, -(D_LABEL + (index - 1) * Debrief.ROW))
         spells.rows[index] = row
     end
     return spells
@@ -305,20 +277,11 @@ end
 
 local function fillHeader(frame, record)
     local result = record.result
-    local color = result == "won" and COLOR.on or result == "lost" and LOSS or GREY
     frame.result:SetText(result == "won" and "Victory" or result == "lost" and "Defeat" or "Match over")
-    Tint(frame.result, color)
-    if frame.washColor ~= color then
-        frame.washColor = color
-        if frame.wash.SetGradient and CreateColor then
-            frame.wash:SetVertexColor(1, 1, 1, 1)
-            frame.wash:SetGradient("HORIZONTAL", CreateColor(color[1], color[2], color[3], 0.3), CreateColor(color[1], color[2], color[3], 0))
-        else
-            frame.wash:SetVertexColor(color[1], color[2], color[3], 0.15)
-        end
-        frame.rule:SetVertexColor(color[1], color[2], color[3], 0.3)
-    end
-    frame.meta:SetText((record.map or "?") .. " · " .. Model.Clock(record.length) .. " · +" .. (record.me[Model.HONOR] or 0) .. " honor")
+    ink(frame.result, result == "won" and INK.good or result == "lost" and INK.bad or INK.text)
+    frame.place:SetText(record.map or "?")
+    frame.length:SetText(Model.Clock(record.length) .. " long")
+    frame.honor:SetText("+" .. (record.me[Model.HONOR] or 0) .. " honor")
     local faction = record.faction
     if frame.crestFaction ~= faction then
         frame.crestFaction = faction
@@ -334,31 +297,29 @@ end
 
 local function fillTug(tug, record, rows)
     local faction = record.faction
-    local ours, theirs = FACTION_COLOR[faction] or COLOR.on, FACTION_COLOR[faction == 0 and 1 or 0]
-    local oursLow, oursHigh = barShade(ours)
-    local theirsLow, theirsHigh = barShade(theirs)
+    local ours, theirs = FACTION_COLOR[faction] or INK.good, FACTION_COLOR[faction == 0 and 1 or 0]
     for index = 1, MAX_TUG do
         local row, data = tug.rows[index], rows[index]
         if data then
             local total = data.us + data.them
             local share = total > 0 and data.us / total or 0.5
-            row.label:SetText(string.upper(data.label))
+            row.label:SetText(data.label)
             row.us:SetText(Model.Short(data.us))
             row.them:SetText(Model.Short(data.them))
             row.left:SetWidth(math.max(1, share * TUG_TRACK))
             row.right:SetWidth(math.max(1, (1 - share) * TUG_TRACK))
-            shade(row.left, "VERTICAL", oursLow, oursHigh)
-            shade(row.right, "VERTICAL", theirsLow, theirsHigh)
+            tint(row.left, ours)
+            tint(row.right, theirs)
             row:Show()
         else
             row:Hide()
         end
     end
-    return #rows * TUG_ROW
+    return D_LABEL - 8 + #rows * TUG_ROW
 end
 
 local function fillPodium(podium, record, data)
-    podium.label:SetText("TEAM " .. string.upper(data.name) .. " PODIUM")
+    podium.label:SetText("Your team's podium, " .. data.name)
     local stat, me = data.stat, record.me
     for slot = 1, 3 do
         local step, row = podium.steps[slot], data.top[STEP_SLOTS[slot]]
@@ -368,14 +329,14 @@ local function fillPodium(podium, record, data)
             step.amount:SetText(Model.Short(row[stat]))
             setClassIcon(step.icon, row[Model.CLASS])
             local mine = row == me
-            shade(step.block, "VERTICAL", mine and ME_BOTTOM or BLOCK_BOTTOM, mine and ME_TOP or BLOCK_TOP)
+            tint(step.block, mine and ACCENT or INK.row, mine and 0.25 or nil)
             step:Show()
         else
             step:Hide()
         end
     end
     if data.place > Model.PODIUM then
-        podium.mine:SetText("You: " .. ordinal(data.place) .. " of " .. data.of .. " · " .. Model.Short(data.value) .. " " .. data.name)
+        podium.mine:SetText("You: " .. ordinal(data.place) .. " of " .. data.of .. ", " .. Model.Short(data.value) .. " " .. data.name)
         podium.mine:Show()
         return D_LABEL + STEP_HEIGHT + ME_LINE
     end
@@ -395,18 +356,15 @@ local function fillRecords(records, list)
                 row.right:SetText("was " .. Model.Short(data.prior))
                 progress = 1
             else
-                row.right:SetText("best " .. Model.Short(data.prior) .. (data.percent and (" · " .. data.percent .. "%") or ""))
+                row.right:SetText("best " .. Model.Short(data.prior) .. (data.percent and (", " .. data.percent .. "%") or ""))
                 progress = data.prior > 0 and math.min(1, data.value / data.prior) or 0
             end
             local hasBar = progress ~= nil
             row.mini:SetShown(hasBar)
             row.progress:SetShown(hasBar and progress > 0)
             if hasBar then row.progress:SetWidth(math.max(1, progress * MINI_WIDTH)) end
-            if data.new then
-                shade(row.fill, "HORIZONTAL", NEW_LEFT, NEW_RIGHT)
-            else
-                shade(row.fill, "HORIZONTAL", CELL_FILL, CELL_FILL)
-            end
+            tint(row.fill, INK.row)
+            tint(row.progress, data.new and GOLD or ACCENT, 1)
             row.edge:SetShown(data.new)
             row:Show()
         else
@@ -424,14 +382,14 @@ local function fillSpells(spells, list)
         if data and index <= count then
             row.name:SetText(data[1])
             row.value:SetText(Model.Short(data[2]))
-            row.bar:SetWidth(math.max(1, top > 0 and data[2] / top * SPELL_TRACK or 1))
+            setBar(row, top > 0 and data[2] / top or 0)
             row.icon:SetTexture(spellIcon(data[3]))
             row:Show()
         else
             row:Hide()
         end
     end
-    return D_LABEL + count * SPELL_ROW
+    return D_LABEL + count * Debrief.ROW
 end
 
 local function bgStore()
@@ -468,7 +426,7 @@ local function buildView(frame)
     local link = CreateFrame("Button", nil, frame)
     link:SetSize(150, 20)
     link:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -D_PAD, 5)
-    local label = crisp(frame, link, 11.5, COLOR.accent, "RIGHT")
+    local label = crisp(frame, link, 11, ACCENT, "RIGHT")
     label:SetAllPoints(link)
     label:SetText("All battlegrounds >")
     link:SetScript("OnClick", openBG)
@@ -479,7 +437,7 @@ local function fillView(frame, record)
     local data = Model.Debrief(record, Model.Snapshot(bgStore()))
     local settings = statsSettings()
     fillHeader(frame, record)
-    local y = D_HEAD + WASH_HEIGHT + D_PAD
+    local y = D_HEAD + HERO_HEIGHT + D_PAD
     if #data.tug > 0 and sectionOn(settings, "tug") then
         y = place(frame, frame.tug, y, fillTug(frame.tug, record, data.tug))
     else
@@ -503,14 +461,14 @@ local function fillView(frame, record)
     local me = record.me
     frame.me:SetText(me[Model.NAME] or "")
     frame.me:SetTextColor(classColor(me[Model.CLASS]))
-    return y - D_GAP + D_PAD + D_FOOT, record.map or ""
+    return y - D_GAP + D_PAD + D_FOOT, DK.when(record.at)
 end
 
 local function stamp()
     return settingsGen
 end
 
-Debrief.Register("bg", { title = "BATTLEGROUND DEBRIEF", Build = buildView, Fill = fillView, Stamp = stamp })
+Debrief.Register("bg", { title = "Battleground debrief", Build = buildView, Fill = fillView, Stamp = stamp })
 
 function UI.OpenDebrief(record, toggle)
     return Debrief.Open("bg", record, toggle)

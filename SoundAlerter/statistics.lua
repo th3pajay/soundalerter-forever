@@ -65,6 +65,9 @@ end
 local STATS_CONSTANTS = {
 	MAX_TOP_SPELLS = 50,
 	MAX_ENEMIES = 100,
+	MAX_SESSION_ENEMIES = 500,
+	SESSION_GAP = 1800,
+	ENCOUNTER_PASS = 1,
 	MAX_SESSION_HISTORY = 50,
 	MAX_PARTY_SENDERS = 20,
 	MAX_DISPLAY_ROWS = 20,
@@ -700,8 +703,21 @@ local function noteMeter()
 	if activeMatch and Debrief.Meter(activeMatch, readMeter()) then matchVersion = matchVersion + 1 end
 end
 
+local function controlsLeft()
+	if not C_LossOfControl then return nil end
+	local ok, count = pcall(C_LossOfControl.GetActiveLossOfControlDataCount)
+	count = ok and Plain(count) or nil
+	return type(count) == "number" and count or nil
+end
+
 function Statistics:OnMeterCombatEnded()
-	if activeMatch then SA_FightTotals.AfterFight(self, noteMeter) end
+	local match = activeMatch
+	if not match then return end
+	if match.cc.openAt and (controlsLeft() or 0) == 0 then
+		Debrief.CloseHidden(match, GetTime())
+		matchVersion = matchVersion + 1
+	end
+	SA_FightTotals.AfterFight(self, noteMeter)
 end
 
 local SCORE_FIELDS = { "killingBlows", "honorableKills", "deaths", "honorGained", "damageDone", "healingDone" }
@@ -881,7 +897,12 @@ function Statistics:OnControlAdded(_, first, second)
 	if not match or not C_LossOfControl then return end
 	local slot = SA_LossOfControl.PlayerIndex(Plain(first), Plain(second))
 	if not slot then return end
-	local data = hardControlEntry(slot)
+	local data, hidden = hardControlEntry(slot)
+	if hidden then
+		Debrief.OpenHidden(match, GetTime(), (controlsLeft() or 0) > 0)
+		matchVersion = matchVersion + 1
+		return
+	end
 	if not data then return end
 	Debrief.Control(match, GetTime(), Plain(data.timeRemaining), Plain(data.duration))
 	matchVersion = matchVersion + 1
@@ -891,10 +912,15 @@ function Statistics:OnControlUpdate(_, unit)
 	local match = activeMatch
 	if not match or not C_LossOfControl or not SA_LossOfControl.ForPlayer(Plain(unit)) then return end
 	local clock = GetTime()
-	if match.cc.untilAt <= clock then return end
-	local ok, count = pcall(C_LossOfControl.GetActiveLossOfControlDataCount)
-	count = ok and Plain(count) or nil
-	if type(count) ~= "number" then return end
+	local cc = match.cc
+	if not cc.openAt and cc.untilAt <= clock then return end
+	local count = controlsLeft()
+	if not count then return end
+	if cc.openAt and count == 0 then
+		Debrief.CloseHidden(match, clock)
+		matchVersion = matchVersion + 1
+	end
+	if cc.untilAt <= clock then return end
 	local latest = clock
 	for slot = 1, count do
 		local data, unknown = hardControlEntry(slot)
@@ -910,6 +936,8 @@ end
 
 local function newSession(number)
 	return {
+		owner = Plain(UnitGUID("player")),
+		metCount = 0,
 		totalAlerts = 0,
 		startTime = GetTime(),
 		sessionNumber = number,
@@ -962,6 +990,7 @@ local function newAllTime()
 		classByZone = { arena = {}, battleground = {}, worldPvP = {} },
 		party = { sent = 0, received = 0, bySender = {} },
 		activity = Format.NewActivity(),
+		encounterPass = STATS_CONSTANTS.ENCOUNTER_PASS,
 	}
 end
 
@@ -1178,6 +1207,17 @@ local function adoptMain(enemies, met, name, class)
 	if met and met[name] == nil then met[name], met[main] = met[main], nil end
 end
 
+local function roomToMeet(session)
+	local count = session.metCount
+	if not count then
+		count = 0
+		for _ in pairs(session.enemiesEncountered) do count = count + 1 end
+	end
+	if count >= STATS_CONSTANTS.MAX_SESSION_ENEMIES then return false end
+	session.metCount = count + 1
+	return true
+end
+
 function Statistics:TrackEnemyPlayer(sourceGUID, sourceName, spellID, knownClass)
 	local sadb = GetDB()
 	if not sourceGUID or not sourceName then return end
@@ -1197,7 +1237,9 @@ function Statistics:TrackEnemyPlayer(sourceGUID, sourceName, spellID, knownClass
 
 	local sourceClass = knownClass or resolveClass(sourceGUID, sourceName) or "UNKNOWN"
 	local firstInZone = zoneType ~= nil
-	local met = sadb.statistics.session and sadb.statistics.session.enemiesEncountered
+	local session = sadb.statistics.session
+	local met = session and session.enemiesEncountered
+	local created = false
 
 	if not enemies[sourceName] then adoptMain(enemies, met, sourceName, sourceClass) end
 	if enemies[sourceName] then
@@ -1214,10 +1256,8 @@ function Statistics:TrackEnemyPlayer(sourceGUID, sourceName, spellID, knownClass
 			firstInZone = enemy.byZone[zoneType] == nil
 			enemy.byZone[zoneType] = (enemy.byZone[zoneType] or 0) + 1
 		end
-
-		enemy.dangerRating = enemy.totalAlerts / math.max(1, enemy.encounterCount)
-
 	else
+		created = true
 		enemies[sourceName] = {
 			totalAlerts = 1,
 			class = sourceClass,
@@ -1264,11 +1304,12 @@ function Statistics:TrackEnemyPlayer(sourceGUID, sourceName, spellID, knownClass
 	end
 
 	local before = met and met[sourceName]
-	if met then met[sourceName] = (type(before) == "number" and before or (before and 1 or 0)) + 1 end
-	if met and not before then
-		if enemies[sourceName] then
-			enemies[sourceName].encounterCount = enemies[sourceName].encounterCount + 1
-		end
+	local newlyMet = met and not before and roomToMeet(session)
+	if before or newlyMet then met[sourceName] = (type(before) == "number" and before or (before and 1 or 0)) + 1 end
+	local record = enemies[sourceName]
+	if newlyMet and not created then record.encounterCount = record.encounterCount + 1 end
+	record.dangerRating = record.totalAlerts / math.max(1, record.encounterCount)
+	if newlyMet then
 
 		if sourceClass and sourceClass ~= "UNKNOWN" and playerTracking.classSummary[sourceClass] then
 			playerTracking.classSummary[sourceClass].uniquePlayers = playerTracking.classSummary[sourceClass].uniquePlayers + 1
@@ -1325,6 +1366,30 @@ function Statistics:PruneEnemyTracking(maxEnemies, keepName)
 	end
 end
 
+function Statistics:SuspendSession()
+	local sadb = GetDB()
+	local stats = sadb and sadb.statistics
+	if not stats or not stats.enabled or not stats.session then return end
+	stats.session.endedAt = time()
+	stats.session.elapsed = math.max(0, GetTime() - (stats.session.startTime or 0))
+end
+
+local function resumable(session)
+	if not session or not session.endedAt or not session.owner then return false end
+	if session.owner ~= Plain(UnitGUID("player")) then return false end
+	local away = time() - session.endedAt
+	return away >= 0 and away <= STATS_CONSTANTS.SESSION_GAP
+end
+
+local function correctEncounters(allTime)
+	if allTime.encounterPass == STATS_CONSTANTS.ENCOUNTER_PASS then return end
+	allTime.encounterPass = STATS_CONSTANTS.ENCOUNTER_PASS
+	for _, enemy in pairs(allTime.playerTracking.enemies) do
+		enemy.encounterCount = math.max(1, (enemy.encounterCount or 1) - 1)
+		enemy.dangerRating = (enemy.totalAlerts or 0) / enemy.encounterCount
+	end
+end
+
 function Statistics:SaveSessionHistory()
 	local sadb = GetDB()
 	if not sadb or not sadb.statistics or not sadb.statistics.enabled then return end
@@ -1333,7 +1398,7 @@ function Statistics:SaveSessionHistory()
 	local session = sadb.statistics.session
 	local topSpells = sadb.statistics.allTime.topSpells
 	local sessionNum = session.sessionNumber or 1
-	local currentTime = time()
+	local currentTime = session.endedAt or time()
 
 	dataVersion = dataVersion + 1
 
@@ -1391,15 +1456,22 @@ function Statistics:SaveSessionHistory()
 	end
 end
 
-function Statistics:InitializeStatistics()
+function Statistics:InitializeStatistics(startNew)
 	local sadb = GetDB()
 	if sadb and sadb.statistics and sadb.statistics.enabled then
+		local session = sadb.statistics.session
+		if not startNew and resumable(session) then
+			session.startTime = GetTime() - (session.elapsed or 0)
+			session.endedAt, session.elapsed = nil, nil
+		else
+			if session and session.endedAt then self:SaveSessionHistory() end
 
-		sadb.statistics.allTime.totalSessions = (sadb.statistics.allTime.totalSessions or 0) + 1
+			sadb.statistics.allTime.totalSessions = (sadb.statistics.allTime.totalSessions or 0) + 1
 
-		sadb.statistics.session = newSession(sadb.statistics.allTime.totalSessions)
-		for _, spell in pairs(sadb.statistics.allTime.topSpells or {}) do
-			if spell.trend then spell.trend.currentSessionCount = 0 end
+			sadb.statistics.session = newSession(sadb.statistics.allTime.totalSessions)
+			for _, spell in pairs(sadb.statistics.allTime.topSpells or {}) do
+				if spell.trend then spell.trend.currentSessionCount = 0 end
+			end
 		end
 		dataVersion = dataVersion + 1
 
@@ -1409,6 +1481,8 @@ function Statistics:InitializeStatistics()
 				classSummary = {}
 			}
 		end
+
+		correctEncounters(sadb.statistics.allTime)
 
 		if not sadb.statistics.trackingStartTime or sadb.statistics.trackingStartTime == 0 then
 			sadb.statistics.trackingStartTime = time()
@@ -1538,7 +1612,7 @@ local function StartStatistics(module)
 end
 
 local function SwitchProfile(module)
-	if module:GetSettings().enabled then module:InitializeStatistics() end
+	if module:GetSettings().enabled then module:InitializeStatistics(true) end
 end
 
 SA_Modules.Register({ key = "Statistics", module = Statistics, db = "statistics", title = "Statistics", nav = { section = "Tools", order = 31 }, options = "BuildStatisticsOptions", enabled = { "enabled" }, start = StartStatistics, profile = SwitchProfile })

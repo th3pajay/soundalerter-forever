@@ -2,6 +2,17 @@ local SoundAlerter = SoundAlerter
 
 local VOLUME_CVARS = { "Sound_MasterVolume", "Sound_AmbienceVolume", "Sound_SFXVolume", "Sound_MusicVolume" }
 
+local EFFECTS = {
+    { "CastingBars", "castingBars", "animQuality" },
+    { "CastingBars", "castingBars", "barTextureQuality" },
+    { "ResourceBar", "resourceBar", "comboAnimQuality" },
+    { "ResourceBar", "resourceBar", "barTextureQuality" },
+    { "SpellTracker", "spellTracker", "animQuality" },
+    { "CastFeed", "castFeed", "animQuality" },
+}
+local EFFECT_LEVELS = { { "low", "Low" }, { "normal", "Normal" }, { "high", "High" } }
+local effectsBefore
+
 local function profile()
     return SoundAlerter.db1 and SoundAlerter.db1.profile
 end
@@ -10,12 +21,49 @@ local function tracking()
     return SoundAlerter.MinimapTracking
 end
 
+local function effectsLevel(current)
+    local level
+    for _, entry in ipairs(EFFECTS) do
+        local value = current[entry[2]] and current[entry[2]][entry[3]]
+        if level and value ~= level then return "custom" end
+        level = value
+    end
+    return level or "custom"
+end
+
+local function writeEffects(current, wanted)
+    for index, entry in ipairs(EFFECTS) do
+        local module, settings = SoundAlerter[entry[1]], current[entry[2]]
+        local value = type(wanted) == "table" and wanted[index] or wanted
+        if module and settings and settings[entry[3]] ~= value then module:SetSetting(entry[3], value) end
+    end
+end
+
+local function setEffects(current, level)
+    if effectsLevel(current) == level then return end
+    local before = { profile = current }
+    for index, entry in ipairs(EFFECTS) do before[index] = current[entry[2]] and current[entry[2]][entry[3]] end
+    effectsBefore = before
+    writeEffects(current, level)
+end
+
+local function canUndoEffects()
+    return effectsBefore ~= nil and effectsBefore.profile == profile()
+end
+
+local function undoEffects()
+    if not canUndoEffects() then return false end
+    local before = effectsBefore
+    effectsBefore = nil
+    writeEffects(before.profile, before)
+end
+
 local function view()
     local current = profile()
     if not current then return nil end
     local active = tracking()
     local volume = GetCVar and tonumber(GetCVar("Sound_MasterVolume")) or nil
-    return { p = current, m = active and active:GetSettings(), sound = { master = volume } }
+    return { p = current, m = active and active:GetSettings(), sound = { master = volume }, fx = { level = effectsLevel(current) } }
 end
 
 local function write(key, value)
@@ -30,6 +78,8 @@ local function write(key, value)
     elseif scope == "m" then
         local active = tracking()
         if active then active:SetSetting(name, value) end
+    elseif scope == "fx" then
+        setEffects(current, value)
     elseif scope == "sound" and name == "master" then
         SetCVar("Sound_MasterVolume", tostring(value))
     end
@@ -73,6 +123,7 @@ local function summary(settings)
     local volume = settings.sound.master
     local text = Page.Summary(settings,
         settings.p.all and "alerts in every zone" or "alerts in the zones you picked",
+        settings.fx.level == "custom" and "effects mixed" or "effects " .. settings.fx.level,
         volume and ("volume " .. math.floor(volume * 100 + 0.5) .. "%") or nil,
         settings.m and ("minimap tracking " .. (settings.m.enabled and "on" or "off")) or nil)
     if SoundAlerter.BlizzardAudioAlertsEnabled and SoundAlerter:BlizzardAudioAlertsEnabled() then
@@ -87,26 +138,33 @@ end
 function SoundAlerter:BuildGeneralOptions()
     local Page = SoundAlerter.Page
     local import = Page.Action("Import custom sound alerts", "Replace your custom sound alerts with the export text below. This removes your current ones.", importAlerts, true, "Import and export")
-    import.confirm = "Click again to confirm"
+    import.confirm = "Click again to import"
     local spec = Page.Spec({
         title = "General",
         icon = "Interface\\Icons\\INV_Misc_Gear_01",
-        blurb = "Where alerts play, the volume and the minimap tracking.",
+        blurb = "Where alerts play, volume, effects and minimap tracking.",
         master = false,
         get = view,
         set = write,
         defaults = function()
-            return { p = dbDefaults.profile, m = dbDefaults.profile.minimapTracking }
+            return { p = dbDefaults.profile, m = dbDefaults.profile.minimapTracking, fx = { level = "normal" } }
         end,
         summary = summary,
+        tabs = {
+            { key = "alerts", label = "Alerts", groups = { "Zones", "Volume", "Minimap tracking" } },
+            { key = "look", label = "Look", groups = { "Effects", "Hidden spells", "Window" } },
+            { key = "advanced", label = "Advanced", groups = { "Updates", "Debug", "Import and export" } },
+        },
         rows = {
             Page.Toggle("p.all", "Alert in every zone", "Overrides the zones picked on the Quick Start page. Off: alerts play only in those zones.", false, "Zones"),
-            Page.Range("sound.master", "Master volume", "Sets the game's master volume so sound alerts can be louder or softer.", 0, 1, 0.1, false, "Volume"),
+            Page.Shown(100, Page.Range("sound.master", "Master volume", "Sets the game's master volume so sound alerts can be louder or softer.", 0, 1, 0.1, false, "Volume", "%")),
             Page.Action("Addon sounds only", "Sets the other game sounds to minimum so you only hear the addon.", addonSoundsOnly, false, "Volume"),
             Page.Action("Reset volume options", "Resets the game's sound volumes to full.", resetVolume, false, "Volume"),
+            Page.Select("fx.level", "Effects", "One switch for the animations and textures of Casting Bars, Resource Bars, Spell Tracker and Cast Feed. Nothing is picked while those pages differ from each other.", EFFECT_LEVELS, false, "Effects"),
+            Page.Visible(canUndoEffects, Page.Action("Undo", "Puts the animation and texture quality of each page back as it was.", undoEffects, false, "Effects")),
             Page.Toggle("m.enabled", "Track target and focus on the minimap", "Keeps target and focus on the minimap after every loading screen.", false, "Minimap tracking"),
-            Page.When("m.enabled", Page.Toggle("m.target", "Track target", "", true, "Minimap tracking")),
-            Page.When("m.enabled", Page.Toggle("m.focus", "Track focus", "", true, "Minimap tracking")),
+            Page.When("m.enabled", Page.Toggle("m.target", "Track target", "Mark your target on the minimap.", true, "Minimap tracking")),
+            Page.When("m.enabled", Page.Toggle("m.focus", "Track focus", "Mark your focus on the minimap.", true, "Minimap tracking")),
             Page.Visible(SA_Secret.Supported, Page.Toggle("p.hiddenSpells", "Show hidden enemy spells", "Draws the real name and icon of casts the client hides, in the cast feed, toasts and aura display. /sa secrets shows the state.", false, "Hidden spells")),
             Page.Toggle("p.welcomeLine", "Show the login line", "One chat line at login with the version and /sa. After an update you still get a short summary once, even with this off.", false, "Updates"),
             Page.Toggle("p.updateNotice", "Tell me when a newer version is out", "Prints one chat line when another SoundAlerter user's copy proves a newer release exists. Your copy also shares that it knows of a release with your guild, group and, if Global sightings is on, its channel. Turning this off stops both.", false, "Updates"),

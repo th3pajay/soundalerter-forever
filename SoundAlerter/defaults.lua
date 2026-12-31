@@ -203,6 +203,7 @@ dbDefaults = {
 		lossOfControlDisarm = true,
 		lossOfControlIncapacitate = true,
 		lossOfControlInterrupt = true,
+		lossOfControlHidden = true,
 
 		proximityToasts = {
 			enabled = false,
@@ -213,6 +214,7 @@ dbDefaults = {
 			maxConcurrent = 3,
 			positionX = 0,
 			positionY = -200,
+			locked = true,
 
 			clickEnabled = true,
 			enableClickToTarget = true,
@@ -387,6 +389,7 @@ dbDefaults = {
 			spacing = 3,
 			numbers = true,
 			tags = true,
+			levels = true,
 			locked = true,
 			say = { player = false, target = true, focus = true },
 			cats = {
@@ -659,6 +662,7 @@ dbDefaults = {
 		flagToasts = {
 			positionX = 0,
 			positionY = -300,
+			locked = true,
 			maxConcurrent = 3,
 		},
 

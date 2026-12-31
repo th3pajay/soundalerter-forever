@@ -663,7 +663,7 @@ function SpeedMeter:Build()
     if self.frame then return end
     self.frame = BarUtils:CreateContainerFrame("SoundAlerterSpeedMeter", self.db.fontSize * 4, self.db.fontSize + GRAB_PADDING * 2, DEFAULT_Y)
     self.screen = BarUtils:Anchors()
-    self.screen:Add(self.frame, { name = "Speed meter", store = BarUtils.Keys(function() return SpeedMeter.db end, ""), x = 0, y = DEFAULT_Y })
+    self.screen:Add(self.frame, { name = "Speed Meter", store = BarUtils.Keys(function() return SpeedMeter.db end, ""), x = 0, y = DEFAULT_Y })
 
     self.fader = CreateFrame("Frame", nil, self.frame)
     self.fader:SetAllPoints()
@@ -814,7 +814,8 @@ function SoundAlerter:BuildSpeedMeterOptions()
         title = "Speed Meter",
         icon = "Interface\\Icons\\Ability_Rogue_Sprint",
         desc = "Your movement speed as a percent of base run speed.",
-        blurb = "Your real speed while you move, the speed you would move at while you stand. In combat the game hides it, so the meter measures how fast you move; a dimmed ~ number is the last one it could read. In dungeon combat and battlegrounds the game hides your position too, so it shows --, or your exact speed in yd/s if you turn that on. Out of combat, hover the meter for details and right-click it for a menu.",
+        blurb = "Your real speed while you move.",
+        about = "Your real speed while you move, the speed you would move at while you stand. In combat the game hides it, so the meter measures how fast you move; a dimmed ~ number is the last one it could read. In dungeon combat and battlegrounds the game hides your position too, so it shows --, or your exact speed in yd/s if you turn that on. Out of combat, hover the meter for details and right-click it for a menu.",
         order = 2.89,
         module = meter,
         defaults = function() return dbDefaults.profile.speedMeter end,
@@ -845,10 +846,10 @@ function SoundAlerter:BuildSpeedMeterOptions()
             Page.Toggle("modeIcon", "Mode icon", "A small icon left of the number: on foot, swimming, mounted, flying or on a flight path.", false, "Look"),
             Page.Range("fontSize", "Font size", "Size of the number.", 8, 40, 1, false, "Look", " px"),
             Page.Toggle("bold", "Bold number", "Draw the number and the % sign twice, one screen pixel apart, so they read thicker and stay sharp at every size.", false, "Look"),
-            Page.Color("boostColor", "Boosted color", "Above 100% on foot or swimming.", false, "Look"),
-            Page.Color("slowColor", "Slowed color", "Below 100% on foot or swimming, walking included.", false, "Look"),
+            Page.Color("boostColor", "Boosted colour", "Above 100% on foot or swimming.", false, "Look"),
+            Page.Color("slowColor", "Slowed colour", "Below 100% on foot or swimming, walking included.", false, "Look"),
             Page.Range("scale", "Scale", "Overall size.", 0.5, 3, 0.05, true, "Look", "x"),
-            Page.Color("baseColor", "Normal color", "Exactly 100%, mounted, flying, on a flight path, or no reading.", true, "Look"),
+            Page.Color("baseColor", "Normal colour", "Exactly 100%, mounted, flying, on a flight path, or no reading.", true, "Look"),
             Page.Toggle("bump", "Bump on change", "Give the number a short pop when your speed changes by 5 points or more: a form, a mount, a sprint or a slow. Small changes and the dimmed combat value never bump.", false, "Behaviour"),
             Page.Toggle("controlled", "Lock while you lost control", "While you are stunned, rooted, feared or otherwise lose control, show 0% with a lock instead of your last speed. The game does not say which kind of control it is or how long it lasts.", false, "Behaviour"),
             Page.Toggle("flagCarrier", "Show while you carry the flag", "In a battleground, keep the meter on screen with a flag icon while you carry a flag, whatever the Show setting says. Needs Battleground Alerts on.", false, "Behaviour"),
@@ -858,4 +859,4 @@ function SoundAlerter:BuildSpeedMeterOptions()
 end
 
 SoundAlerter.SpeedMeter = SpeedMeter
-SA_Modules.Register({ key = "SpeedMeter", module = SpeedMeter, db = "speedMeter", title = "Speed meter", nav = { section = "Displays", order = 25 }, options = "BuildSpeedMeterOptions", enabled = { "enabled" } })
+SA_Modules.Register({ key = "SpeedMeter", module = SpeedMeter, db = "speedMeter", title = "Speed Meter", nav = { section = "Displays", order = 25 }, options = "BuildSpeedMeterOptions", enabled = { "enabled" } })

@@ -66,6 +66,12 @@ local function AuraUp(name)
     return data ~= nil
 end
 
+local function AurasHidden()
+    if not (C_Secrets and C_Secrets.ShouldAurasBeSecret) then return false end
+    local ok, hidden = pcall(C_Secrets.ShouldAurasBeSecret)
+    return ok and Plain(hidden) ~= false
+end
+
 function CustomAlerts:NewElement()
     local root = CreateFrame("Frame", nil, self.layer)
     root:SetAllPoints(self.layer)
@@ -522,9 +528,23 @@ function CustomAlerts:RefreshState()
     state.combat = InCombatLockdown() and true or false
     state.zone = SA_ZoneKind.Kind()
     state.form = self.needs.form and CurrentForm() or 0
-    for name in pairs(state.auras) do state.auras[name] = nil end
+    local auras, names = state.auras, self.auraNames
+    for name in pairs(auras) do
+        if not names[name] then auras[name] = nil end
+    end
     if self.needs.aura then
-        for name in pairs(self.auraNames) do state.auras[name] = AuraUp(name) end
+        local hidden
+        for name in pairs(names) do
+            local up = AuraUp(name)
+            if up == false then
+                if hidden == nil then hidden = AurasHidden() end
+                if hidden then
+                    up = auras[name]
+                    if up == nil then up = Model.HIDDEN end
+                end
+            end
+            auras[name] = up
+        end
     end
 end
 
@@ -731,7 +751,7 @@ function CustomAlerts:Initialize()
     self.holder = holder
     local BarUtils = self.addon.BarUtils
     self.screen = BarUtils:Anchors()
-    self.anchor = self.screen:Add(holder, { name = "Custom alerts", tint = ANCHOR_TINT, store = BarUtils.Keys(function() return self.db end, "anchor"), x = 0, y = 200 })
+    self.anchor = self.screen:Add(holder, { name = "Custom Alerts", tint = ANCHOR_TINT, store = BarUtils.Keys(function() return self.db end, "anchor"), x = 0, y = 200 })
     self.coalesce = SA_Coalesce.New(function(flush) After(0, flush) end, function(key) self:Flush(key) end)
     SA_ZoneKind.OnChange(function() if #self.active > 0 or #self.sounders > 0 then self:Request(ROOTS) end end)
     self.frame = CreateFrame("Frame")
@@ -744,4 +764,4 @@ function CustomAlerts:Initialize()
 end
 
 SoundAlerter.CustomAlerts = CustomAlerts
-SA_Modules.Register({ key = "CustomAlerts", module = CustomAlerts, db = "customAlerts", whole = true, title = "Custom alerts", nav = { section = "Tools", order = 33 }, options = "BuildCustomAlertOptions" })
+SA_Modules.Register({ key = "CustomAlerts", module = CustomAlerts, db = "customAlerts", whole = true, title = "Custom Alerts", nav = { section = "Tools", order = 33 }, options = "BuildCustomAlertOptions" })

@@ -1,7 +1,7 @@
 local SoundAlerter = SoundAlerter
 local FX = SA_MenuFX
-local Kit = SoundAlerter.Page.Kit
-local COLOR, Outline = Kit.COLOR, Kit.Outline
+local Meter = SoundAlerter.DamageMeterKit
+local COLOR, Paint, flat, tint, ink, refont = Meter.COLOR, Meter.Paint, Meter.Flat, Meter.Tint, Meter.Ink, Meter.Refont
 
 local Frame = {}
 
@@ -10,74 +10,23 @@ Frame.WIDTH, Frame.PAD, Frame.HEAD, Frame.FOOT, Frame.GAP, Frame.LABEL = 480, 12
 Frame.INNER = Frame.WIDTH - 2 * Frame.PAD
 Frame.TEXT_SCALE = 1.18
 Frame.TITLE_FONT = "Fonts\\MORPHEUS.TTF"
-Frame.DIM = { 0.42, 0.455, 0.525 }
-Frame.GREY = { 0.6, 0.63, 0.7 }
-Frame.CELL_FILL = { 0.106, 0.122, 0.153 }
+Frame.ACCENT = { 1, 0.49, 0.039 }
+Frame.INK = Meter.INK
+Frame.DIAMOND, Frame.BAR, Frame.ROW, Frame.TAB_H, Frame.TAB_GAP = 6, 3, 24, 20, 3
 Frame.UNKNOWN_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 
 local GROW_TIME, GROW_FROM = 0.45, 0.001
-local SHADOWS = { { 3, 0.32 }, { 6, 0.18 }, { 10, 0.09 }, { 15, 0.04 } }
-local SHADOW_DROP = 4
-local BODY_TOP, BODY_BOTTOM = { 0.102, 0.122, 0.157 }, { 0.059, 0.071, 0.094 }
-local HEAD_TOP, HEAD_BOTTOM = { 0.137, 0.165, 0.216 }, { 0.090, 0.110, 0.145 }
-local EDGE_COLOR = { 0.227, 0.267, 0.337 }
-local TRACK_FILL = { 0.075, 0.086, 0.11 }
+local EDGE_ALPHA, TOP_LINE = 0.22, 94
 local CLASS_ICONS = "Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES"
 
 local views, shell = {}, nil
 
 local function crisp(owner, parent, units, color, justify, font)
-    local label = parent:CreateFontString(nil, "OVERLAY")
-    label.crispUnits, label.crispFont = units * Frame.TEXT_SCALE, font
-    SoundAlerter.BarUtils:CrispFont(label, label.crispUnits, owner.ppu, font)
-    label:SetShadowColor(0, 0, 0, 0.95)
-    label:SetTextColor(color[1], color[2], color[3])
-    label:SetJustifyH(justify or "LEFT")
-    if label.SetWordWrap then label:SetWordWrap(false) end
-    owner.texts[#owner.texts + 1] = label
-    return label
+    return Meter.OwnText(owner, parent, units * Frame.TEXT_SCALE, color, justify, font)
 end
 
-local function refont(owner, ppu)
-    if owner.ppu == ppu then return end
-    owner.ppu = ppu
-    local BarUtils = SoundAlerter.BarUtils
-    local texts = owner.texts
-    for index = 1, #texts do
-        local label = texts[index]
-        BarUtils:CrispFont(label, label.crispUnits, ppu, label.crispFont)
-    end
-end
-
-local function flat(parent, layer, sublevel)
-    local texture = parent:CreateTexture(nil, layer or "ARTWORK", nil, sublevel)
-    texture:SetTexture(Kit.FLAT)
-    return texture
-end
-
-local canShade = nil
-
-local function shade(texture, orientation, low, high, alpha)
-    if texture.shadeLow == low and texture.shadeHigh == high then return end
-    texture.shadeLow, texture.shadeHigh = low, high
-    if canShade == nil then canShade = texture.SetGradient ~= nil and CreateColor ~= nil end
-    if not canShade then
-        texture:SetVertexColor(high[1], high[2], high[3], alpha or 1)
-        return
-    end
-    texture:SetVertexColor(1, 1, 1, 1)
-    texture:SetGradient(orientation, CreateColor(low[1], low[2], low[3], alpha or 1), CreateColor(high[1], high[2], high[3], alpha or 1))
-end
-
-local barShades = {}
-
-local function barShade(color)
-    local entry = barShades[color]
-    if not entry then
-        entry = { { color[1] * 0.62, color[2] * 0.62, color[3] * 0.62 }, { math.min(1, color[1] * 1.25), math.min(1, color[2] * 1.25), math.min(1, color[3] * 1.25) } }
-        barShades[color] = entry
-    end
-    return entry[1], entry[2]
+local function diamond(parent)
+    return Meter.Diamond(parent, Frame.DIAMOND)
 end
 
 local function grow(owner, texture, origin)
@@ -94,20 +43,81 @@ local function grow(owner, texture, origin)
 end
 
 local function sectionLabel(owner, section)
-    section.label = crisp(owner, section, 9.5, Frame.DIM)
+    section.label = crisp(owner, section, 10, COLOR.muted)
     section.label:SetPoint("TOPLEFT", section, "TOPLEFT", 0, 0)
 end
 
-local function recessed(parent, width, height)
-    local track = flat(parent, "ARTWORK")
-    track:SetVertexColor(TRACK_FILL[1], TRACK_FILL[2], TRACK_FILL[3], 1)
-    track:SetSize(width, height)
-    local lip = flat(parent, "ARTWORK", 1)
-    lip:SetVertexColor(0, 0, 0, 0.55)
-    lip:SetHeight(1)
-    lip:SetPoint("TOPLEFT", track, "TOPLEFT", 0, 0)
-    lip:SetPoint("TOPRIGHT", track, "TOPRIGHT", 0, 0)
-    return track
+local function track(parent, width, height)
+    local back = Paint(parent, COLOR.line, "ARTWORK")
+    back:SetSize(width, height or Frame.BAR)
+    return back
+end
+
+local function meterRow(owner, parent, width, iconSize)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetSize(width, Frame.ROW)
+    local x = 0
+    if iconSize then
+        row.ring = Paint(row, COLOR.black, "ARTWORK")
+        row.ring:SetSize(iconSize + 2, iconSize + 2)
+        row.ring:SetPoint("LEFT", row, "LEFT", 0, 0)
+        row.icon = row:CreateTexture(nil, "OVERLAY")
+        row.icon:SetSize(iconSize, iconSize)
+        row.icon:SetPoint("CENTER", row.ring, "CENTER", 0, 0)
+        row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+        x = iconSize + 8
+    end
+    row.barW = width - x
+    row.value = crisp(owner, row, 10.5, COLOR.white, "RIGHT")
+    row.value:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, -2)
+    row.name = crisp(owner, row, 10.5, COLOR.text)
+    row.name:SetPoint("TOPLEFT", row, "TOPLEFT", x, -2)
+    row.name:SetPoint("RIGHT", row.value, "LEFT", -6, 0)
+    row.track = track(row, row.barW)
+    row.track:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", x, 3)
+    row.bar = flat(row, "OVERLAY")
+    row.bar:SetHeight(Frame.BAR)
+    row.bar:SetPoint("LEFT", row.track, "LEFT", 0, 0)
+    tint(row.bar, Frame.ACCENT, 1)
+    grow(owner, row.bar, "LEFT")
+    return row
+end
+
+local function setBar(row, share)
+    row.bar:SetWidth(math.max(1, share * row.barW))
+end
+
+local function lit(button, on)
+    button.on = on
+    tint(button.back, on and Frame.ACCENT or COLOR.row, on and 1 or nil)
+    ink(button.label, on and Frame.INK or COLOR.muted)
+end
+
+local function buttonEnter(button)
+    if not button.on then ink(button.label, COLOR.white) end
+end
+
+local function buttonLeave(button)
+    lit(button, button.on)
+end
+
+local function newButton(owner, parent, width, height, units, text, click)
+    local button = CreateFrame("Button", nil, parent)
+    button:SetSize(width, height)
+    button.back = Paint(button, COLOR.row)
+    button.back:SetAllPoints(button)
+    button.label = crisp(owner, button, units, COLOR.muted, "CENTER")
+    button.label:SetAllPoints(button)
+    button.label:SetText(text)
+    button.on = false
+    button:SetScript("OnEnter", buttonEnter)
+    button:SetScript("OnLeave", buttonLeave)
+    button:SetScript("OnClick", click)
+    return button
+end
+
+local function when(at)
+    return type(at) == "number" and date and date("%b %d, %H:%M", at) or ""
 end
 
 local function classColor(class)
@@ -151,8 +161,7 @@ local function place(content, section, y, height)
 end
 
 local function footRule(content)
-    local rule = flat(content, "BORDER", 1)
-    rule:SetVertexColor(1, 1, 1, 0.06)
+    local rule = Paint(content, COLOR.line, "BORDER")
     rule:SetHeight(1)
     rule:SetPoint("BOTTOMLEFT", content, "BOTTOMLEFT", 1, Frame.FOOT)
     rule:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", -1, Frame.FOOT)
@@ -160,8 +169,9 @@ local function footRule(content)
 end
 
 Frame.Kit = {
-    crisp = crisp, flat = flat, shade = shade, barShade = barShade, grow = grow, sectionLabel = sectionLabel,
-    recessed = recessed, classColor = classColor, setClassIcon = setClassIcon, spellIcon = spellIcon,
+    crisp = crisp, flat = flat, tint = tint, ink = ink, diamond = diamond, grow = grow, sectionLabel = sectionLabel,
+    track = track, meterRow = meterRow, setBar = setBar, button = newButton, lit = lit, when = when,
+    classColor = classColor, setClassIcon = setClassIcon, spellIcon = spellIcon,
     refont = refont, ordinal = ordinal, place = place, footRule = footRule,
 }
 
@@ -198,23 +208,11 @@ local function settle(frame)
 end
 
 local function buildChrome(frame)
-    for index = 1, #SHADOWS do
-        local spec = SHADOWS[index]
-        local size = spec[1]
-        local layer = flat(frame, "BACKGROUND", -8 + index - 1)
-        layer:SetVertexColor(0, 0, 0, spec[2])
-        layer:SetPoint("TOPLEFT", frame, "TOPLEFT", -size, size - SHADOW_DROP)
-        layer:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", size, -size - SHADOW_DROP)
-    end
-    local body = flat(frame, "BACKGROUND", 0)
-    body:SetAllPoints(frame)
-    shade(body, "VERTICAL", BODY_BOTTOM, BODY_TOP, 0.98)
-    Outline(frame, EDGE_COLOR)
-    local lit = flat(frame, "BORDER", 2)
-    lit:SetVertexColor(1, 1, 1, 0.07)
-    lit:SetHeight(1)
-    lit:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
-    lit:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -1, -1)
+    local accent = Frame.ACCENT
+    accent[1], accent[2], accent[3] = Meter.PlayerColor()
+    Paint(frame, COLOR.window):SetAllPoints(frame)
+    frame.edges = Meter.Edges(frame)
+    for index = 1, #frame.edges do tint(frame.edges[index], accent, EDGE_ALPHA) end
 end
 
 local function buildShell()
@@ -238,21 +236,23 @@ local function buildShell()
     head:SetScript("OnDragStart", startDrag)
     head:SetScript("OnDragStop", stopDrag)
     frame.head = head
-    local band = flat(head, "ARTWORK")
-    band:SetAllPoints(head)
-    shade(band, "VERTICAL", HEAD_BOTTOM, HEAD_TOP)
-    frame.title = crisp(frame, head, 10, COLOR.muted)
-    frame.title:SetPoint("LEFT", head, "LEFT", Frame.PAD, 0)
-    frame.map = crisp(frame, head, 11, Frame.DIM, "RIGHT")
-    frame.map:SetPoint("RIGHT", head, "RIGHT", -28, 0)
-    local close = CreateFrame("Button", nil, head)
+    Paint(head, { 1, 1, 1, 0.025 }):SetAllPoints(head)
+    local under = Paint(head, COLOR.line, "BORDER")
+    under:SetHeight(1)
+    under:SetPoint("BOTTOMLEFT", head, "BOTTOMLEFT", 0, 0)
+    under:SetPoint("BOTTOMRIGHT", head, "BOTTOMRIGHT", 0, 0)
+    local top = Paint(head, COLOR.accent, "OVERLAY")
+    top:SetSize(TOP_LINE, 2)
+    top:SetPoint("TOPLEFT", head, "TOPLEFT", 0, 0)
+    Meter.Shade(top, Frame.ACCENT[1], Frame.ACCENT[2], Frame.ACCENT[3], 1, 0)
+    frame.topLine = top
+    frame.title = crisp(frame, head, 11, COLOR.white)
+    frame.title:SetPoint("LEFT", head, "LEFT", Frame.PAD - 1, 0)
+    frame.map = crisp(frame, head, 10, COLOR.muted)
+    frame.map:SetPoint("LEFT", frame.title, "RIGHT", 8, 0)
+    local close = newButton(frame, head, 20, 18, 12, "x", hideFrame)
     close.owner = frame
-    close:SetSize(20, 20)
     close:SetPoint("RIGHT", head, "RIGHT", -4, 0)
-    local cross = crisp(frame, close, 13, COLOR.muted, "CENTER")
-    cross:SetAllPoints(close)
-    cross:SetText("x")
-    close:SetScript("OnClick", hideFrame)
     frame.close = close
 
     local store = charStore()

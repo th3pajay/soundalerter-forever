@@ -32,6 +32,7 @@ function Post.Clean(text)
 end
 
 local function Place(view, session)
+    if session.pull then return (session.title or "Fight") .. " in " .. view.kindText(session.kind, session.name) .. " " .. Model.Clock(session.seconds) end
     return view.kindText(session.kind, session.name) .. " " .. Model.Clock(session.kind == "run" and math.max(0, session.lastAt - session.start) or session.seconds)
 end
 
@@ -70,25 +71,25 @@ local function Members(stat)
 end
 
 local function Pulls(view, rows)
-    local pulls = view.graph == "pull"
-    local metric = pulls and view.metric or "damage"
-    local list = Model.Pulls(view.run or view.session, pullPool, metric)
+    local metric = RATE[view.stat] and view.stat or "damage"
+    local list = Model.Pulls(view.whole, pullPool, metric, view.tab ~= "group")
     for i = #list, math.max(1, #list - Post.MAX_ROWS + 1), -1 do
         local pull = list[i]
-        local value = pulls and pull.v or pull.d
-        rows[#rows + 1] = string.format("%s %s in %s, %s %s", pull.name or pull.boss or ("Pull " .. i), Model.ShortNumber(value), Model.Clock(pull.s), Model.ShortNumber(value / math.max(1, pull.s)), RATE[metric])
+        rows[#rows + 1] = string.format("%s %s in %s, %s %s", pull.name or ("Pull " .. i), Model.ShortNumber(pull.v), Model.Clock(pull.s), Model.ShortNumber(pull.v / math.max(1, pull.s)), RATE[metric])
     end
 end
 
 local function CompareValue(item, value)
     if item.percent then return math.floor(value * 100 + 0.5) .. "%" end
-    if item.label == "Run time" then return Model.Clock(value) end
+    if item.clock then return Model.Clock(value) end
     if item.lower and value ~= math.floor(value) then return string.format("%.1f", value) end
     return Model.ShortNumber(value)
 end
 
 local function Compare(view, rows)
-    for i, item in ipairs((Model.CompareRows(view.store, view.session, comparePool))) do
+    local list
+    if view.session ~= view.whole then list = Model.PullCompare(view.whole, view.session, comparePool) else list = Model.CompareRows(view.store, view.whole, comparePool) end
+    for i, item in ipairs(list) do
         local text = item.label .. " " .. CompareValue(item, item.now)
         if item.average then
             text = text .. " (average " .. CompareValue(item, item.average) .. (item.best and ", best " .. CompareValue(item, item.best) or "") .. ")"
@@ -126,27 +127,27 @@ local function GoldList(kind, cap, share)
     end
 end
 
-local ZoneTotals = GoldList("zones", 2, true)
+local ZoneTotals = GoldList("zones", 6, true)
 
 local function Zones(view, rows)
     if view.zoneList ~= "rates" then return ZoneTotals(view, rows) end
-    local list = Gold.Ranked(view.book.zones, "rates", 2, goldPool)
+    local list = Gold.Ranked(view.book.zones, "rates", 6, goldPool)
     for i = 1, #list do rows[i] = list[i][1] .. " " .. (list[i][2] < 0 and "-" or Coins(list[i][2])) end
 end
 
 local function Entries(view, rows)
     for i = 1, #view.entries do
         local entry = view.entries[i]
-        rows[i] = string.format("%s %d left, next at about %s", entry.name, entry.left, SoundAlerter.DamageMeterRuns.At(entry.free))
+        rows[i] = string.format("%s %d left, next at about %s", entry.name, entry.left, SoundAlerter.DamageMeterEarned.At(entry.free))
     end
 end
 
 local LISTS = {
-    abilities = { label = "Damage by ability", fill = Spells("spells", nil, 8) },
-    targets = { label = "Targets", fill = Spells("targets", nil, 3) },
+    abilities = { label = "Damage by ability", fill = Spells("spells", "damage", 8) },
+    targets = { label = "Targets", fill = Spells("targets", nil, 6) },
     hits = { label = "Hit table", fill = Slots("hits") },
-    taken = { label = "Damage taken", fill = Spells("takenSpells", "taken", 5) },
-    heals = { label = "Healing done", fill = Spells("healSpells", "healing", 3) },
+    taken = { label = "Damage taken", fill = Spells("takenSpells", "taken", 6) },
+    heals = { label = "Healing done", fill = Spells("healSpells", "healing", 6) },
     avoid = { label = "Incoming attacks", fill = Slots("avoid") },
     stat = { label = function(view) return STAT[view.stat] end, fill = Members() },
     interrupts = { label = STAT.interrupts, fill = Members("interrupts") },
@@ -154,39 +155,43 @@ local LISTS = {
     deaths = { label = STAT.deaths, fill = Members("deaths") },
     member = {
         label = function(view) return view.member .. ": " .. MEMBER[view.stat] end,
-        place = function(view) if view.memberScope ~= "session" then return "last fight" end end,
-        fill = function(view, rows) return Amounts(view.memberSpells, 4, rows) end,
+        place = function(view) if view.memberScope == "fight" then return "last fight" end end,
+        fill = function(view, rows) return Amounts(view.memberSpells, 5, rows) end,
     },
     pulls = {
         label = function(view)
-            if view.graph ~= "pull" then return "Last fights" end
-            return "Last pulls, " .. MEMBER[view.metric]
+            local what = view.whole.kind == "run" and "Last pulls" or "Last fights"
+            return view.stat == "damage" and what or what .. ", " .. MEMBER[view.stat]
         end,
-        place = function(view) return Place(view, view.run or view.session) end,
+        place = function(view) return Place(view, view.whole) end,
         fill = Pulls,
     },
-    compare = { label = "Against my average", fill = Compare, plain = true },
+    compare = {
+        label = function(view) return view.session ~= view.whole and "Against my average fight" or "Against my average" end,
+        fill = Compare, plain = true,
+    },
     income = { label = "Income", fill = Income, gold = true },
-    items = { label = "Top items", fill = GoldList("items", 3), gold = true },
-    quests = { label = "Quests", fill = GoldList("rewards", 3), gold = true },
+    items = { label = "Top items", fill = GoldList("items", 6), gold = true },
+    quests = { label = "Quests", fill = GoldList("rewards", 6), gold = true },
     zones = { label = function(view) return view.zoneList == "rates" and "Gold per hour by zone" or "Zones" end, fill = Zones, gold = true },
     entries = { label = "Dungeon entries this hour", fill = Entries, free = true },
 }
 
 local TABS = {
-    DAM = { "abilities", "targets", "hits" },
-    DEF = { "taken", "heals", "avoid" },
-    PARTY = { "stat", "interrupts", "dispels", "deaths" },
-    MEMBER = { "member", "stat", "interrupts", "dispels", "deaths" },
-    GRAPH = { "pulls", "compare" },
-    COMPARE = { "compare", "pulls" },
-    GOLD = { "income", "items", "quests", "zones" },
-    RUNS = { "entries" },
+    dealt = { "abilities", "targets", "hits", "compare", "pulls" },
+    taken = { "taken", "heals", "avoid", "pulls" },
+    group = { "stat", "interrupts", "dispels", "deaths" },
+    member = { "member", "stat", "interrupts", "dispels", "deaths" },
+    earned = { "income", "items", "quests", "zones", "entries" },
+}
+local PAGES = {
+    dealtspells = "abilities", dealttargets = "targets", dealthits = "hits",
+    takentaken = "taken", takenhealing = "heals", takenavoid = "avoid", groupother = "interrupts",
+    earnedincome = "income", earneditems = "items", earnedquests = "quests", earnedzones = "zones", earnedruns = "entries",
 }
 
 local function Keys(view)
-    if view.tab == "PARTY" and view.member then return TABS.MEMBER end
-    if view.tab == "GRAPH" and view.graph == "cmp" then return TABS.COMPARE end
+    if view.tab == "group" and view.member then return TABS.member end
     return TABS[view.tab]
 end
 
@@ -210,6 +215,7 @@ local function Fill(view, list, rows)
 end
 
 function Post.Lists(view, wanted, out)
+    wanted = wanted or PAGES[view.page]
     out = Wipe(out)
     local pool = out.pool or {}
     out.pool = pool
@@ -220,7 +226,7 @@ function Post.Lists(view, wanted, out)
         local entry = pool[i] or {}
         pool[i], out[i] = entry, entry
         entry.key, entry.has = key, #probe > 0
-        entry.label = type(list.label) == "function" and list.label(view) or list.label
+        entry.label = type(list.label) == "function" and (list.free or list.gold or view.session) and list.label(view) or type(list.label) == "string" and list.label or ""
         if entry.has then
             first = first or key
             if key == wanted then chosen = key end
@@ -357,10 +363,10 @@ local function Feedback(text)
 end
 
 function View.Build(window, content, body, right)
-    View.window, View.content, View.body = window, content, body
+    View.window, View.content = window, content
     local arrow = Button(body, 18, 18)
-    arrow:SetPoint("RIGHT", right, "LEFT", -6, 0)
-    arrow.label:SetText("^")
+    arrow:SetPoint("RIGHT", right, "LEFT", -3, 0)
+    arrow.label:SetText("v")
     arrow:SetScript("OnClick", function() View.Toggle() end)
     local button = Button(body, 118, 18)
     button:SetPoint("RIGHT", arrow, "LEFT", -1, 0)
@@ -374,7 +380,7 @@ end
 local function BuildMenu()
     local menu = CreateFrame("Frame", nil, View.content)
     menu:SetFrameLevel(View.LEVEL)
-    menu:SetPoint("BOTTOMRIGHT", View.body, "BOTTOMRIGHT", 0, 22)
+    menu:SetPoint("TOPRIGHT", View.arrow, "BOTTOMRIGHT", 0, -3)
     menu:SetWidth(View.MENU_W)
     menu:EnableMouse(true)
     Kit.Paint(menu, { 0.02, 0.024, 0.032, 0.98 }):SetAllPoints()
@@ -392,7 +398,7 @@ local function BuildMenu()
         local button = Button(menu, (inner - View.GAP) / 2, View.CELL)
         button:SetScript("OnClick", function()
             if button.off then return end
-            picks[source.tab] = button.key
+            picks[source.page] = button.key
             View.Refresh()
         end)
         menu.lists[i] = button
@@ -438,7 +444,7 @@ end
 local function DrawMenu()
     local menu, settings = View.menu, Settings()
     local view = View.window:Shown(source)
-    local _, key = Post.Lists(view, picks[view.tab], lists)
+    local _, key = Post.Lists(view, picks[view.page], lists)
     Post.Lines(view, key, settings.postRows, lines)
     for i, entry in ipairs(lists) do
         local button = menu.lists[i]
@@ -541,13 +547,12 @@ function View.Toggle()
     if not View.menu then BuildMenu() end
     View.menu:Show()
     View.Refresh()
-    Kit.CrispNew()
     return true
 end
 
 local function Send(channel)
     local view = View.window:Shown(source)
-    local _, key = Post.Lists(view, picks[view.tab], lists)
+    local _, key = Post.Lists(view, picks[view.page], lists)
     Post.Lines(view, key, Settings().postRows, lines)
     if #lines == 0 then
         Feedback(View.RESULT.empty)

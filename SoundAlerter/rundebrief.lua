@@ -1,39 +1,28 @@
 local SoundAlerter = SoundAlerter
 local Meter = SA_MeterModel
 local Run = SA_RunDebrief
-local Kit = SoundAlerter.Page.Kit
-local COLOR = Kit.COLOR
+local Tape = SoundAlerter.DamageMeterTape
+local COLOR = SoundAlerter.DamageMeterKit.COLOR
 local Debrief = SoundAlerter.DebriefFrame
 local DK = Debrief.Kit
-local crisp, flat, shade, grow, sectionLabel, recessed, place, refont = DK.crisp, DK.flat, DK.shade, DK.grow, DK.sectionLabel, DK.recessed, DK.place, DK.refont
+local crisp, flat, tint, ink, grow, sectionLabel, place, refont = DK.crisp, DK.flat, DK.tint, DK.ink, DK.grow, DK.sectionLabel, DK.place, DK.refont
+local track, diamond, meterRow, setBar = DK.track, DK.diamond, DK.meterRow, DK.setBar
 local Clock, Short = Meter.Clock, Meter.ShortNumber
 
 local View = {}
 
 local PAD, HEAD, LABEL, INNER = Debrief.PAD, Debrief.HEAD, Debrief.LABEL, Debrief.INNER
-local DIM, GREY = Debrief.DIM, Debrief.GREY
-local TITLE_FONT = Debrief.TITLE_FONT
-local HERO_H, TABS_H, BODY_H = 84, 26, 420
-local TAB_W, TAB_GAP = 64, 12
+local ACCENT = Debrief.ACCENT
+local HERO_H, TABS_H, BODY_H = 88, 32, 420
 View.HEIGHT = HEAD + HERO_H + TABS_H + BODY_H + PAD
 View.BODY_TOP = HEAD + HERO_H + TABS_H
 
-local COLS_H, COL_GAP, LEN_H, DOT, AXIS_H = 70, 2, 3, 4, 14
-local LINE_H = LABEL + COLS_H + LEN_H + 3 + AXIS_H
+local COLS_H, MARKS_H, COLS_Y = 64, 12, 19
+local LINE_H = LABEL + MARKS_H + COLS_H + COLS_Y
 local BOSS_ROW, MAX_BOSSES = 18, 8
-local HIST_ROW, HIST_BAR = 26, 6
-local DPS_W, TIME_W, CHIP_W = 64, 40, 48
-
-local GOLD = { 1, 0.82, 0 }
-local GOOD = { 0.24, 0.86, 0.52 }
-local LOSS = { 1, 0.36, 0.36 }
-local WHITE = { 1, 1, 1 }
-local GOOD_FILL, LOSS_FILL, PLAIN_FILL = { 0.09, 0.22, 0.15 }, { 0.25, 0.09, 0.09 }, { 0.14, 0.16, 0.2 }
-local COL_TOP, COL_BOTTOM = { 1, 0.70, 0.36 }, { 0.66, 0.29, 0 }
-local BOSS_TOP, BOSS_BOTTOM = { 1, 0.886, 0.478 }, { 0.659, 0.463, 0 }
-local BAR_TOP, BAR_BOTTOM = { 1, 0.69, 0.4 }, { 0.78, 0.35, 0 }
-local OLD_TOP, OLD_BOTTOM = { 0.56, 0.85, 1 }, { 0.16, 0.5, 0.72 }
-local LEN_FILL = { 0.6, 0.63, 0.7 }
+local DPS_W, TIME_W, CHANGE_W = 64, 40, 48
+local STATS, STAT_W = 5, 52
+local GOLD, GOOD, LOSS, WHITE, MUTED, DIM = COLOR.gold, COLOR.good, COLOR.bad, COLOR.white, COLOR.muted, COLOR.dim
 
 View.TABS = {
     { key = "run", label = "Run", sections = { "Timeline", "Bosses", "History" } },
@@ -65,70 +54,56 @@ local function signed(seconds)
     return (seconds < 0 and "-" or "+") .. Clock(math.abs(seconds))
 end
 
-local function chip(owner, parent, units, color)
-    local text = crisp(owner, parent, units, color)
-    local fill = flat(parent, "ARTWORK")
-    fill:SetPoint("TOPLEFT", text, "TOPLEFT", -4, 2)
-    fill:SetPoint("BOTTOMRIGHT", text, "BOTTOMRIGHT", 4, -2)
-    text.fill = fill
-    return text
-end
-
-local function paintChip(text, color, fill)
-    text:SetTextColor(color[1], color[2], color[3])
-    text.fill:SetVertexColor(fill[1], fill[2], fill[3], 0.9)
+local function changeText(head)
+    local change = head.change
+    if not change then return "First run here", MUTED end
+    if change == 0 then return "Same as your best", MUTED end
+    if change < 0 then return "New best: " .. Clock(-change) .. " faster", GOOD end
+    return Clock(change) .. " slower than your best", LOSS
 end
 
 local function buildHero(content)
-    local top = HEAD + 8
-    content.place = crisp(content, content, 9.5, DIM)
-    content.place:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, -top)
-    content.time = crisp(content, content, 30, WHITE, "LEFT", TITLE_FONT)
-    content.time:SetPoint("TOPLEFT", content.place, "BOTTOMLEFT", 0, -4)
-    content.change = chip(content, content, 12, GOOD)
-    content.change:SetPoint("LEFT", content.time, "RIGHT", 12, 0)
-    content.new = crisp(content, content, 9.5, GOLD)
-    content.new:SetPoint("LEFT", content.change, "RIGHT", 10, 0)
-    content.new:SetText("NEW")
-    local chips = {}
-    local anchor
-    for index = 1, 5 do
-        local item = chip(content, content, 10.5, COLOR.text)
-        if anchor then
-            item:SetPoint("LEFT", anchor, "RIGHT", 13, 0)
-        else
-            item:SetPoint("TOPLEFT", content.time, "BOTTOMLEFT", 4, -9)
-        end
-        paintChip(item, COLOR.text, PLAIN_FILL)
-        chips[index] = item
-        anchor = item
+    content.place = crisp(content, content, 13, GOLD)
+    content.place:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, -(HEAD + 9))
+    content.place:SetWidth(INNER)
+    content.time = crisp(content, content, 25, WHITE)
+    content.time:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, -(HEAD + 27))
+    content.change = crisp(content, content, 10.5, GOOD)
+    content.change:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, -(HEAD + 63))
+    content.stats = {}
+    for index = 1, STATS do
+        local x = INNER - (STATS - index + 1) * STAT_W
+        local stat = { value = crisp(content, content, 14, WHITE, "RIGHT"), label = crisp(content, content, 10, MUTED, "RIGHT") }
+        stat.value:SetWidth(STAT_W)
+        stat.value:SetPoint("TOPLEFT", content, "TOPLEFT", PAD + x, -(HEAD + 38))
+        stat.label:SetWidth(STAT_W)
+        stat.label:SetPoint("TOPLEFT", content, "TOPLEFT", PAD + x, -(HEAD + 63))
+        content.stats[index] = stat
     end
-    content.chips = chips
+end
+
+local function setStat(stat, value, label, color)
+    stat.value:SetText(value)
+    stat.label:SetText(label)
+    ink(stat.value, color or WHITE)
+end
+
+local function plural(n, word)
+    return n == 1 and word or word .. (word == "boss" and "es" or "s")
 end
 
 local function fillHero(content, head)
-    local when = head.finish and date and date("%b %d, %H:%M", head.finish) or nil
-    content.place:SetText(string.upper(head.name or "Dungeon") .. (when and ("  ·  " .. when) or ""))
+    content.place:SetText(head.name or "Dungeon")
     content.time:SetText(Clock(head.time))
-    if head.change then
-        content.change:SetText(signed(head.change) .. " vs best")
-        if head.change <= 0 then paintChip(content.change, GOOD, GOOD_FILL) else paintChip(content.change, LOSS, LOSS_FILL) end
-    else
-        content.change:SetText("first run")
-        paintChip(content.change, GREY, PLAIN_FILL)
-    end
-    content.new:SetShown(head.isNew == true)
-    local chips = content.chips
-    chips[1]:SetText(head.pulls .. (head.pulls == 1 and " pull" or " pulls"))
-    chips[2]:SetText(head.bosses .. (head.bosses == 1 and " boss" or " bosses"))
-    paintChip(chips[2], GOLD, PLAIN_FILL)
-    chips[3]:SetText(head.deaths .. (head.deaths == 1 and " death" or " deaths"))
-    if head.deaths > 0 then paintChip(chips[3], LOSS, PLAIN_FILL) else paintChip(chips[3], COLOR.text, PLAIN_FILL) end
-    chips[4]:SetText(Short(head.dps) .. " DPS")
-    local xp = head.xp > 0
-    chips[5]:SetText(xp and Short(head.xp) .. " XP" or "")
-    chips[5]:SetShown(xp)
-    chips[5].fill:SetShown(xp)
+    local text, color = changeText(head)
+    content.change:SetText(text)
+    ink(content.change, color)
+    local stats, xp = content.stats, head.xp > 0
+    setStat(stats[1], xp and Short(head.xp) or "", xp and "XP" or "")
+    setStat(stats[2], tostring(head.pulls), plural(head.pulls, "pull"))
+    setStat(stats[3], tostring(head.bosses), plural(head.bosses, "boss"))
+    setStat(stats[4], tostring(head.deaths), plural(head.deaths, "death"), head.deaths > 0 and LOSS or WHITE)
+    setStat(stats[5], Short(head.dps), "DPS")
 end
 
 local function selectTab(button)
@@ -140,24 +115,10 @@ local function buildTabs(content)
     bar:SetPoint("TOPLEFT", content, "TOPLEFT", 1, -(HEAD + HERO_H))
     bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -1, -(HEAD + HERO_H))
     bar:SetHeight(TABS_H)
-    local rule = flat(bar, "BORDER")
-    rule:SetVertexColor(1, 1, 1, 0.08)
-    rule:SetHeight(1)
-    rule:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 0)
-    rule:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 0)
-    local underline = flat(bar, "OVERLAY")
-    underline:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 1)
-    underline:SetHeight(2)
-    bar.underline = underline
     bar.buttons = {}
     for index, tab in ipairs(View.TABS) do
-        local button = CreateFrame("Button", nil, bar)
-        button:SetSize(TAB_W, TABS_H)
+        local button = DK.button(content, bar, INNER, Debrief.TAB_H, 11, tab.label, selectTab)
         button.key, button.content = tab.key, content
-        button.label = crisp(content, button, 12.5, GREY, "CENTER")
-        button.label:SetAllPoints(button)
-        button.label:SetText(tab.label)
-        button:SetScript("OnClick", selectTab)
         bar.buttons[index] = button
     end
     content.tabs = bar
@@ -171,18 +132,25 @@ local function visibleTab(tab)
 end
 
 local function layoutTabs(content)
-    local x, first, current = PAD - 1, nil, nil
-    for index, tab in ipairs(View.TABS) do
-        local button = content.tabs.buttons[index]
-        if visibleTab(tab) then
-            button:ClearAllPoints()
-            button:SetPoint("BOTTOMLEFT", content.tabs, "BOTTOMLEFT", x, 0)
-            button:Show()
-            x = x + TAB_W + TAB_GAP
+    local shown, first, current = 0, nil, nil
+    for index = 1, #View.TABS do
+        local tab, button = View.TABS[index], content.tabs.buttons[index]
+        local on = visibleTab(tab)
+        button:SetShown(on)
+        if on then
+            shown = shown + 1
             first = first or tab.key
             if tab.key == content.tab then current = tab.key end
-        else
-            button:Hide()
+        end
+    end
+    local width, x = (INNER - (shown - 1) * Debrief.TAB_GAP) / math.max(1, shown), PAD - 1
+    for index = 1, #View.TABS do
+        local button = content.tabs.buttons[index]
+        if button:IsShown() then
+            button:ClearAllPoints()
+            button:SetPoint("TOPLEFT", content.tabs, "TOPLEFT", x, 0)
+            button:SetWidth(width)
+            x = x + width + Debrief.TAB_GAP
         end
     end
     return current or first
@@ -191,112 +159,54 @@ end
 local function buildTimeline(owner, pane)
     local line = CreateFrame("Frame", nil, pane)
     sectionLabel(owner, line)
-    line.label:SetText("PULLS")
-    line.cols, line.dots, line.lens, line.tracks = {}, {}, {}, {}
-    line.first = crisp(owner, line, 9.5, DIM)
-    line.first:SetPoint("BOTTOMLEFT", line, "BOTTOMLEFT", 0, 0)
-    line.legend = crisp(owner, line, 9.5, GOLD, "CENTER")
-    line.legend:SetPoint("BOTTOM", line, "BOTTOM", 0, 0)
-    line.legend:SetText("gold = boss  ·  red dot = death")
-    line.last = crisp(owner, line, 9.5, DIM, "RIGHT")
-    line.last:SetPoint("BOTTOMRIGHT", line, "BOTTOMRIGHT", 0, 0)
+    line.label:SetText("Pulls")
+    line.blocks = Tape.Plot(line, {
+        color = { ACCENT[1], ACCENT[2], ACCENT[3], 0.78 }, track = COLOR.line, base = COLS_Y, barHeight = COLS_H, height = COLS_Y + COLS_H + MARKS_H,
+        numberSize = 9.5, numberY = 0, deathSize = 10, boss = Debrief.DIAMOND,
+        Text = function(...) return crisp(owner, ...) end,
+        Made = function(_, column) grow(owner, column.bar, "BOTTOM") end,
+    })
+    line.cols = line.blocks.columns
+    line.legend = crisp(owner, line, 9.5, DIM, "RIGHT")
+    line.legend:SetPoint("TOPRIGHT", line, "TOPRIGHT", 0, 0)
     return line
 end
 
-local function column(owner, line, index)
-    local col = line.cols[index]
-    if col then return col end
-    col = flat(line, "ARTWORK")
-    grow(owner, col, "BOTTOM")
-    line.cols[index] = col
-    local dot = flat(line, "OVERLAY")
-    dot:SetVertexColor(LOSS[1], LOSS[2], LOSS[3], 1)
-    dot:SetSize(DOT, DOT)
-    line.dots[index] = dot
-    local track = flat(line, "ARTWORK")
-    track:SetVertexColor(1, 1, 1, 0.1)
-    track:SetHeight(LEN_H)
-    line.tracks[index] = track
-    local len = flat(line, "OVERLAY")
-    len:SetVertexColor(LEN_FILL[1], LEN_FILL[2], LEN_FILL[3], 1)
-    len:SetHeight(LEN_H)
-    line.lens[index] = len
-    return col
-end
-
-local function fillTimeline(owner, line, pulls)
-    local n = #pulls
-    local _, top = Meter.PullLayout(pulls, INNER, COL_GAP)
-    local base = AXIS_H + 3 + LEN_H
-    local longest = 0
-    for i = 1, n do
-        local pull = pulls[i]
-        if pull.s > longest then longest = pull.s end
-        local col = column(owner, line, i)
-        local value = pull.v or pull.d
-        local height = math.max(1, top > 0 and value / top * COLS_H or 1)
-        col:ClearAllPoints()
-        col:SetPoint("BOTTOMLEFT", line, "BOTTOMLEFT", pull.x, base)
-        col:SetSize(pull.w, height)
-        if pull.boss then shade(col, "VERTICAL", BOSS_BOTTOM, BOSS_TOP) else shade(col, "VERTICAL", COL_BOTTOM, COL_TOP) end
-        col:Show()
-        local dot = line.dots[i]
-        if (pull.deaths or 0) > 0 then
-            dot:ClearAllPoints()
-            dot:SetPoint("BOTTOM", col, "TOP", 0, 2)
-            dot:Show()
-        else
-            dot:Hide()
-        end
-        local track, len = line.tracks[i], line.lens[i]
-        track:ClearAllPoints()
-        track:SetPoint("BOTTOMLEFT", line, "BOTTOMLEFT", pull.x, AXIS_H + 3)
-        track:SetWidth(pull.w)
-        track:Show()
-        len:ClearAllPoints()
-        len:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", 0, 0)
-        len:SetWidth(pull.lw)
-        len:Show()
-    end
-    for i = n + 1, #line.cols do
-        line.cols[i]:Hide()
-        line.dots[i]:Hide()
-        line.tracks[i]:Hide()
-        line.lens[i]:Hide()
-    end
-    line.first:SetText(n > 0 and "Pull 1" or "")
-    line.last:SetText(n > 0 and ("Pull " .. n .. " / " .. Clock(longest)) or "")
+local function fillTimeline(line, pulls)
+    local longest = Tape.Fill(line.blocks, pulls, INNER, 0)
+    line.legend:SetText(#pulls > 0 and "gold diamond: boss,  x: death,  thin line: length, longest " .. Clock(longest) or "")
     return LINE_H
 end
 
 local function buildBosses(owner, pane)
     local bosses = CreateFrame("Frame", nil, pane)
     sectionLabel(owner, bosses)
-    bosses.label:SetText("BOSSES")
+    bosses.label:SetText("Bosses")
     bosses.rows = {}
     for index = 1, MAX_BOSSES do
         local row = CreateFrame("Frame", nil, bosses)
         row:SetSize(INNER, BOSS_ROW)
         row:SetPoint("TOPLEFT", bosses, "TOPLEFT", 0, -(LABEL + (index - 1) * BOSS_ROW))
         local rule = flat(row, "BACKGROUND")
-        rule:SetVertexColor(1, 1, 1, 0.05)
+        tint(rule, COLOR.line)
         rule:SetHeight(1)
-        rule:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
-        rule:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
-        row.change = chip(owner, row, 10.5, GOOD)
-        row.change:SetJustifyH("CENTER")
-        row.change:SetWidth(CHIP_W - 8)
-        row.change:SetPoint("RIGHT", row, "RIGHT", -4, 0)
-        row.time = crisp(owner, row, 11, COLOR.text, "RIGHT")
+        rule:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
+        rule:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
+        row.change = crisp(owner, row, 10.5, GOOD, "RIGHT")
+        row.change:SetWidth(CHANGE_W)
+        row.change:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+        row.time = crisp(owner, row, 10.5, WHITE, "RIGHT")
         row.time:SetWidth(TIME_W)
-        row.time:SetPoint("RIGHT", row, "RIGHT", -(CHIP_W + 6), 0)
-        row.dps = crisp(owner, row, 10.5, GREY, "RIGHT")
+        row.time:SetPoint("RIGHT", row.change, "LEFT", -2, 0)
+        row.dps = crisp(owner, row, 10.5, MUTED, "RIGHT")
         row.dps:SetWidth(DPS_W)
         row.dps:SetPoint("RIGHT", row.time, "LEFT", -6, 0)
-        row.name = crisp(owner, row, 11.5, GOLD)
-        row.name:SetPoint("LEFT", row, "LEFT", 0, 0)
-        row.note = crisp(owner, row, 9.5, LOSS)
-        row.note:SetPoint("LEFT", row.name, "RIGHT", 6, 0)
+        row.mark = diamond(row)
+        row.mark:SetPoint("CENTER", row, "LEFT", 5, 0)
+        row.name = crisp(owner, row, 11, WHITE)
+        row.name:SetPoint("LEFT", row, "LEFT", 14, 0)
+        row.note = crisp(owner, row, 10, LOSS)
+        row.note:SetPoint("LEFT", row.name, "RIGHT", 7, 0)
         row.note:SetPoint("RIGHT", row.dps, "LEFT", -4, 0)
         bosses.rows[index] = row
     end
@@ -306,7 +216,7 @@ end
 local function bossNote(row)
     local parts = ""
     if row.wipes > 0 then parts = row.wipes .. (row.wipes == 1 and " wipe" or " wipes") end
-    if row.deaths > 0 then parts = parts .. (parts ~= "" and " · " or "") .. row.deaths .. (row.deaths == 1 and " death" or " deaths") end
+    if row.deaths > 0 then parts = parts .. (parts ~= "" and ", " or "") .. row.deaths .. (row.deaths == 1 and " death" or " deaths") end
     return parts
 end
 
@@ -321,10 +231,10 @@ local function fillBosses(bosses, list)
             row.time:SetText(Clock(data.seconds))
             if data.change then
                 row.change:SetText(signed(data.change))
-                if data.change <= 0 then paintChip(row.change, GOOD, GOOD_FILL) else paintChip(row.change, LOSS, LOSS_FILL) end
+                ink(row.change, data.change < 0 and GOOD or data.change > 0 and LOSS or MUTED)
             else
                 row.change:SetText("first")
-                paintChip(row.change, GREY, PLAIN_FILL)
+                ink(row.change, MUTED)
             end
             row:Show()
         else
@@ -344,54 +254,46 @@ local HIST_FORMAT = {
 local function buildHistory(owner, pane)
     local hist = CreateFrame("Frame", nil, pane)
     sectionLabel(owner, hist)
+    hist.label:SetText("Against your best run here")
     hist.rows = {}
     for index = 1, #Run.HISTORY do
-        local row = CreateFrame("Frame", nil, hist)
-        row:SetSize(INNER, HIST_ROW)
-        row:SetPoint("TOPLEFT", hist, "TOPLEFT", 0, -(LABEL + (index - 1) * HIST_ROW))
-        row.label = crisp(owner, row, 10.5, GREY)
-        row.label:SetWidth(76)
-        row.label:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -1)
-        row.value = crisp(owner, row, 12, COLOR.text)
-        row.value:SetPoint("LEFT", row.label, "RIGHT", 4, 0)
-        row.new = crisp(owner, row, 9, GOLD)
-        row.new:SetPoint("LEFT", row.value, "RIGHT", 8, 0)
-        row.new:SetText("NEW")
-        row.best = crisp(owner, row, 9.5, DIM, "RIGHT")
-        row.best:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, -2)
-        local track = recessed(row, INNER, HIST_BAR)
-        track:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 4)
-        row.bar = flat(row, "OVERLAY")
-        row.bar:SetHeight(HIST_BAR)
-        row.bar:SetPoint("LEFT", track, "LEFT", 0, 0)
-        grow(owner, row.bar, "LEFT")
+        local row = meterRow(owner, hist, INNER)
+        row:SetPoint("TOPLEFT", hist, "TOPLEFT", 0, -(LABEL + (index - 1) * Debrief.ROW))
+        ink(row.name, MUTED)
+        row.name:ClearAllPoints()
+        row.name:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -2)
+        row.name:SetWidth(70)
+        row.now = crisp(owner, row, 11, WHITE)
+        row.now:SetPoint("LEFT", row.name, "RIGHT", 4, 0)
+        row.new = crisp(owner, row, 10, GOLD)
+        row.new:SetPoint("LEFT", row.now, "RIGHT", 8, 0)
+        row.new:SetText("new best")
+        ink(row.value, MUTED)
         hist.rows[index] = row
     end
     return hist
 end
 
-local function fillHistory(hist, list, dungeon)
-    hist.label:SetText("VS YOUR " .. string.upper(dungeon or "DUNGEON") .. " RUNS")
+local function fillHistory(hist, list)
     for index = 1, #hist.rows do
         local row, data = hist.rows[index], list[index]
         if data then
             local format = HIST_FORMAT[data.label] or Short
-            row.label:SetText(data.label)
-            row.value:SetText(format(data.now))
+            row.name:SetText(data.label)
+            row.now:SetText(format(data.now))
             row.new:SetShown(data.isNew == true)
             if data.best then
-                row.best:SetText("best " .. format(data.best) .. " · " .. math.floor(data.ratio * 100 + 0.5) .. "%")
+                row.value:SetText((data.isNew and "was " or "best ") .. format(data.best))
             else
-                row.best:SetText("first run")
+                row.value:SetText("first run")
             end
-            row.bar:SetWidth(math.max(1, data.ratio * INNER))
-            if data.isNew or not data.best then shade(row.bar, "VERTICAL", BAR_BOTTOM, BAR_TOP) else shade(row.bar, "VERTICAL", OLD_BOTTOM, OLD_TOP) end
+            setBar(row, data.ratio)
             row:Show()
         else
             row:Hide()
         end
     end
-    return LABEL + #list * HIST_ROW
+    return LABEL + #list * Debrief.ROW
 end
 
 local function buildRun(content, pane)
@@ -402,9 +304,9 @@ end
 
 local function fillRun(content, pane, data)
     local y = 0
-    if View.SectionOn("Timeline") then y = place(pane, pane.line, y, fillTimeline(content, pane.line, data.pulls)) else pane.line:Hide() end
+    if View.SectionOn("Timeline") then y = place(pane, pane.line, y, fillTimeline(pane.line, data.pulls)) else pane.line:Hide() end
     if View.SectionOn("Bosses") then y = place(pane, pane.bosses, y, fillBosses(pane.bosses, data.bosses)) else pane.bosses:Hide() end
-    if View.SectionOn("History") then place(pane, pane.hist, y, fillHistory(pane.hist, data.history, data.head.name)) else pane.hist:Hide() end
+    if View.SectionOn("History") then place(pane, pane.hist, y, fillHistory(pane.hist, data.history)) else pane.hist:Hide() end
 end
 
 local ROLE_TEXTURE = "Interface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES"
@@ -415,31 +317,24 @@ local ROLE_COORDS = {
 }
 local PARTY_ROW, PARTY_HEAD, MAX_PARTY, NAME_W, ROLE_ICON = 20, 16, 8, 132, 14
 local PARTY_COLUMNS = {
-    { field = "damage", label = "DMG", width = 62 },
-    { field = "healing", label = "HEAL", width = 62 },
-    { field = "taken", label = "TAKEN", width = 62 },
-    { field = "interrupts", label = "KICKS", width = 44, count = true },
-    { field = "dispels", label = "DISP", width = 44, count = true },
-    { field = "deaths", label = "DTH", width = 40, count = true },
+    { field = "damage", label = "Damage", width = 60 },
+    { field = "healing", label = "Healing", width = 60 },
+    { field = "taken", label = "Taken", width = 60 },
+    { field = "interrupts", label = "Kicks", width = 46, count = true },
+    { field = "dispels", label = "Dispels", width = 50, count = true },
+    { field = "deaths", label = "Deaths", width = 48, count = true },
 }
-local ME_WASH = { 1, 0.82, 0 }
 local AWARD_H, AWARD_ICON = 72, 24
-local AWARD_COLORS = {
-    damage = { 1, 0.49, 0.04 }, interrupts = { 0.31, 0.76, 0.97 }, healing = { 0.24, 0.86, 0.52 },
-    taken = { 0.78, 0.61, 0.43 }, dispels = { 0.71, 0.55, 1 },
-}
 local AWARD_UNITS = { interrupts = " kicks", dispels = " dispels", taken = " taken" }
 local DONUT, RING_SEGMENTS = 92, 120
 local WEDGE = "Interface\\AddOns\\SoundAlerter\\Textures\\debrief_wedge"
-local SLICE_COLORS = { { 1, 0.49, 0.04 }, { 0.31, 0.76, 0.97 }, { 0.24, 0.86, 0.52 }, { 1, 0.82, 0 }, { 0.71, 0.55, 1 } }
+local SLICE_COLORS = { ACCENT, { 0.224, 0.529, 0.898 }, GOOD, GOLD, COLOR.taken }
 local OTHER_RING = { 0.2, 0.22, 0.27 }
 local LEGEND_ROW, SWATCH = 17, 8
-local MOB_ROW, MOB_BAR, MOB_GAP = 24, 5, 14
+local MOB_ROW, MOB_GAP = Debrief.ROW, 14
 local MOB_W = (INNER - MOB_GAP) / 2
-local DEALT_TOP, DEALT_BOTTOM = { 1, 0.69, 0.4 }, { 0.78, 0.35, 0 }
-local TAKEN_TOP, TAKEN_BOTTOM = { 1, 0.6, 0.6 }, { 0.7, 0.19, 0.19 }
-local LOOT_BAR, LOOT_ROW = 10, 16
-local LOOT_PARTS = { { "coins", "Coins", { 1, 0.82, 0 } }, { "quest", "Quest", { 0.24, 0.86, 0.52 } }, { "itemValue", "Items", { 0.31, 0.76, 0.97 } }, { "other", "Other", { 0.6, 0.63, 0.7 } } }
+local LOOT_BAR, LOOT_ROW = 6, 16
+local LOOT_PARTS = { { "coins", "Coins", GOLD }, { "quest", "Quests", GOOD }, { "itemValue", "Items", { 0.224, 0.529, 0.898 } }, { "other", "Other", MUTED } }
 
 local function count(value)
     return tostring(math.floor((value or 0) + 0.5))
@@ -448,11 +343,11 @@ end
 local function buildParty(owner, pane)
     local party = CreateFrame("Frame", nil, pane)
     sectionLabel(owner, party)
-    party.label:SetText("PARTY  ·  RANKED BY ROLE")
+    party.label:SetText("Party by role, gold is the highest")
     party.heads = {}
     local x = NAME_W
     for index, col in ipairs(PARTY_COLUMNS) do
-        local head = crisp(owner, party, 9, DIM, "RIGHT")
+        local head = crisp(owner, party, 9.5, DIM, "RIGHT")
         head:SetWidth(col.width)
         head:SetPoint("TOPLEFT", party, "TOPLEFT", x, -LABEL)
         head:SetText(col.label)
@@ -466,9 +361,9 @@ local function buildParty(owner, pane)
         row:SetPoint("TOPLEFT", party, "TOPLEFT", 0, -(LABEL + PARTY_HEAD + (index - 1) * PARTY_ROW))
         row.wash = flat(row, "BACKGROUND")
         row.wash:SetAllPoints(row)
-        row.wash:SetVertexColor(ME_WASH[1], ME_WASH[2], ME_WASH[3], 0.08)
+        tint(row.wash, ACCENT, 0.12)
         local rule = flat(row, "BORDER")
-        rule:SetVertexColor(1, 1, 1, 0.05)
+        tint(rule, COLOR.line)
         rule:SetHeight(1)
         rule:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
         rule:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
@@ -476,7 +371,7 @@ local function buildParty(owner, pane)
         row.role:SetTexture(ROLE_TEXTURE)
         row.role:SetSize(ROLE_ICON, ROLE_ICON)
         row.role:SetPoint("LEFT", row, "LEFT", 2, 0)
-        row.name = crisp(owner, row, 11.5, COLOR.text)
+        row.name = crisp(owner, row, 11, COLOR.text)
         row.name:SetPoint("LEFT", row.role, "RIGHT", 5, 0)
         row.name:SetWidth(NAME_W - ROLE_ICON - 10)
         row.cells = {}
@@ -532,7 +427,7 @@ end
 local function buildAwards(owner, pane)
     local awards = CreateFrame("Frame", nil, pane)
     sectionLabel(owner, awards)
-    awards.label:SetText("AWARDS")
+    awards.label:SetText("Awards")
     awards.badges = {}
     local width = INNER / #Run.AWARDS
     for index = 1, #Run.AWARDS do
@@ -540,19 +435,20 @@ local function buildAwards(owner, pane)
         badge:SetSize(width, AWARD_H)
         badge:SetPoint("TOPLEFT", awards, "TOPLEFT", (index - 1) * width, -LABEL)
         badge.edge = flat(badge, "ARTWORK")
-        badge.edge:SetSize(AWARD_ICON + 4, AWARD_ICON + 4)
+        tint(badge.edge, COLOR.black)
+        badge.edge:SetSize(AWARD_ICON + 2, AWARD_ICON + 2)
         badge.edge:SetPoint("TOP", badge, "TOP", 0, 0)
         badge.icon = badge:CreateTexture(nil, "OVERLAY")
         badge.icon:SetSize(AWARD_ICON, AWARD_ICON)
         badge.icon:SetPoint("CENTER", badge.edge, "CENTER", 0, 0)
         badge.icon.class = false
-        badge.title = crisp(owner, badge, 9, DIM, "CENTER")
+        badge.title = crisp(owner, badge, 9.5, MUTED, "CENTER")
         badge.title:SetPoint("TOP", badge.edge, "BOTTOM", 0, -4)
         badge.title:SetWidth(width - 4)
         badge.who = crisp(owner, badge, 11, COLOR.text, "CENTER")
         badge.who:SetPoint("TOP", badge.title, "BOTTOM", 0, -2)
         badge.who:SetWidth(width - 4)
-        badge.value = crisp(owner, badge, 9.5, GREY, "CENTER")
+        badge.value = crisp(owner, badge, 10, WHITE, "CENTER")
         badge.value:SetPoint("TOP", badge.who, "BOTTOM", 0, -2)
         badge.value:SetWidth(width - 4)
         awards.badges[index] = badge
@@ -564,8 +460,6 @@ local function fillAwards(awards, list)
     for index, badge in ipairs(awards.badges) do
         local award = list[index]
         if award then
-            local color = AWARD_COLORS[award.field] or GOLD
-            badge.edge:SetVertexColor(color[1], color[2], color[3], 1)
             DK.setClassIcon(badge.icon, award.class)
             badge.title:SetText(award.label)
             badge.who:SetText(award.name)
@@ -600,7 +494,7 @@ end
 local function buildSpells(owner, pane)
     local spells = CreateFrame("Frame", nil, pane)
     sectionLabel(owner, spells)
-    spells.label:SetText("YOUR TOP SPELLS  ·  DAMAGE")
+    spells.label:SetText("Your top spells, damage")
     local donut = CreateFrame("Frame", nil, spells)
     donut:SetSize(DONUT, DONUT)
     donut:SetPoint("TOPLEFT", spells, "TOPLEFT", 0, -LABEL)
@@ -620,14 +514,15 @@ local function buildSpells(owner, pane)
         row.swatch:SetPoint("LEFT", row, "LEFT", 0, 0)
         local color = SLICE_COLORS[index]
         row.swatch:SetVertexColor(color[1], color[2], color[3], 1)
-        row.value = crisp(owner, row, 10.5, GREY, "RIGHT")
-        row.value:SetPoint("RIGHT", row, "RIGHT", 0, 0)
-        row.share = crisp(owner, row, 11, COLOR.text, "RIGHT")
-        row.share:SetWidth(40)
-        row.share:SetPoint("RIGHT", row, "RIGHT", -64, 0)
+        row.share = crisp(owner, row, 10.5, MUTED, "RIGHT")
+        row.share:SetWidth(36)
+        row.share:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+        row.value = crisp(owner, row, 11, WHITE, "RIGHT")
+        row.value:SetWidth(64)
+        row.value:SetPoint("RIGHT", row.share, "LEFT", -2, 0)
         row.name = crisp(owner, row, 11, COLOR.text)
         row.name:SetPoint("LEFT", row.swatch, "RIGHT", 6, 0)
-        row.name:SetPoint("RIGHT", row.share, "LEFT", -6, 0)
+        row.name:SetPoint("RIGHT", row.value, "LEFT", -6, 0)
         spells.rows[index] = row
     end
     return spells
@@ -666,27 +561,15 @@ local function fillSpells(spells, list, total)
     return LABEL + DONUT
 end
 
-local function buildMobColumn(owner, parent, x, title, low, high)
+local function buildMobColumn(owner, parent, x, title, color)
     local column = { rows = {} }
-    column.label = crisp(owner, parent, 9.5, DIM)
+    column.label = crisp(owner, parent, 10, MUTED)
     column.label:SetPoint("TOPLEFT", parent, "TOPLEFT", x, 0)
     column.label:SetText(title)
     for index = 1, Run.MOBS do
-        local row = CreateFrame("Frame", nil, parent)
-        row:SetSize(MOB_W, MOB_ROW)
+        local row = meterRow(owner, parent, MOB_W)
         row:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -(LABEL + (index - 1) * MOB_ROW))
-        row.value = crisp(owner, row, 10.5, COLOR.text, "RIGHT")
-        row.value:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
-        row.name = crisp(owner, row, 10.5, COLOR.text)
-        row.name:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
-        row.name:SetPoint("RIGHT", row.value, "LEFT", -6, 0)
-        local track = recessed(row, MOB_W, MOB_BAR)
-        track:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 4)
-        row.bar = flat(row, "OVERLAY")
-        row.bar:SetHeight(MOB_BAR)
-        row.bar:SetPoint("LEFT", track, "LEFT", 0, 0)
-        shade(row.bar, "VERTICAL", low, high)
-        grow(owner, row.bar, "LEFT")
+        tint(row.bar, color, 1)
         column.rows[index] = row
     end
     return column
@@ -694,8 +577,8 @@ end
 
 local function buildMobs(owner, pane)
     local mobs = CreateFrame("Frame", nil, pane)
-    mobs.dealt = buildMobColumn(owner, mobs, 0, "YOU HIT HARDEST", DEALT_BOTTOM, DEALT_TOP)
-    mobs.taken = buildMobColumn(owner, mobs, MOB_W + MOB_GAP, "HIT YOU HARDEST", TAKEN_BOTTOM, TAKEN_TOP)
+    mobs.dealt = buildMobColumn(owner, mobs, 0, "You hit hardest", ACCENT)
+    mobs.taken = buildMobColumn(owner, mobs, MOB_W + MOB_GAP, "Hit you hardest", COLOR.taken)
     return mobs
 end
 
@@ -706,7 +589,7 @@ local function fillMobColumn(column, list)
         if entry then
             row.name:SetText(entry[1])
             row.value:SetText(Short(entry[2]))
-            row.bar:SetWidth(math.max(1, top > 0 and entry[2] / top * MOB_W or 1))
+            setBar(row, top > 0 and entry[2] / top or 0)
             row:Show()
         else
             row:Hide()
@@ -729,8 +612,8 @@ end
 local function buildLoot(owner, pane)
     local loot = CreateFrame("Frame", nil, pane)
     sectionLabel(owner, loot)
-    loot.label:SetText("LOOT & GOLD")
-    loot.track = recessed(loot, INNER, LOOT_BAR)
+    loot.label:SetText("Loot and gold")
+    loot.track = track(loot, INNER, LOOT_BAR)
     loot.track:SetPoint("TOPLEFT", loot, "TOPLEFT", 0, -LABEL)
     loot.parts, loot.keys = {}, {}
     local anchor
@@ -739,7 +622,7 @@ local function buildLoot(owner, pane)
         piece:SetHeight(LOOT_BAR)
         piece:SetVertexColor(part[3][1], part[3][2], part[3][3], 1)
         loot.parts[index] = piece
-        local key = crisp(owner, loot, 9.5, part[3])
+        local key = crisp(owner, loot, 10, part[3])
         if anchor then key:SetPoint("LEFT", anchor, "RIGHT", 12, 0) else key:SetPoint("TOPLEFT", loot.track, "BOTTOMLEFT", 0, -5) end
         key:SetText(part[2])
         loot.keys[index] = key
@@ -747,7 +630,7 @@ local function buildLoot(owner, pane)
     end
     loot.total = crisp(owner, loot, 11, COLOR.text, "RIGHT")
     loot.total:SetPoint("TOPRIGHT", loot.track, "BOTTOMRIGHT", 0, -4)
-    loot.empty = crisp(owner, loot, 11, GREY)
+    loot.empty = crisp(owner, loot, 11, MUTED)
     loot.empty:SetPoint("TOPLEFT", loot, "TOPLEFT", 0, -LABEL)
     loot.empty:SetText("No gold or loot this run.")
     loot.items = {}
@@ -785,7 +668,7 @@ local function fillLoot(loot, data)
     for index, line in ipairs(loot.items) do
         local item = has and items[index]
         if item then
-            line:SetText("[" .. item[1] .. "]" .. ((item[4] or 1) > 1 and ("  x" .. item[4]) or ""))
+            line:SetText(item[1] .. ((item[4] or 1) > 1 and ("  x" .. item[4]) or ""))
             line:SetTextColor(qualityColor(item[3]))
             line:Show()
         else
@@ -851,18 +734,8 @@ function View.Show(content, key)
         PANES[key].fill(content, pane, content.data)
     end
     pane:Show()
-    local underline, buttons = content.tabs.underline, content.tabs.buttons
-    for index, tab in ipairs(View.TABS) do
-        local button = buttons[index]
-        local on = tab.key == key
-        local color = on and GOLD or GREY
-        button.label:SetTextColor(color[1], color[2], color[3])
-        if on then
-            underline:ClearAllPoints()
-            underline:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", 0, 0)
-            underline:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 0, 0)
-        end
-    end
+    local buttons = content.tabs.buttons
+    for index = 1, #View.TABS do DK.lit(buttons[index], View.TABS[index].key == key) end
     return pane
 end
 
@@ -878,7 +751,7 @@ function View.Fill(content, session)
     content.fillId = content.fillId + 1
     fillHero(content, data.head)
     View.Show(content, layoutTabs(content))
-    return View.HEIGHT, data.head.name or ""
+    return View.HEIGHT, DK.when(data.head.finish)
 end
 
 local settingsGen = 0
@@ -887,11 +760,10 @@ function View.Stamp(session)
     return settingsGen * 65536 + Run.Build(session, store()).version
 end
 
-Debrief.Register("run", { title = "DUNGEON DEBRIEF", Build = View.Build, Fill = View.Fill, Stamp = View.Stamp })
+Debrief.Register("run", { title = "Dungeon debrief", Build = View.Build, Fill = View.Fill, Stamp = View.Stamp })
 
 local PILL_H, PILL_CREST, PILL_PIP, PILL_PIP_GAP, PILL_SECONDS = 24, 20, 6, 3, 120
 local CIRCLE = "Interface\\AddOns\\SoundAlerter\\Textures\\circle"
-local CREST_INK = { 0.16, 0.11, 0 }
 
 local MinimapPill = SoundAlerter.MinimapPill
 local Pill = { frame = nil, session = nil }
@@ -933,9 +805,9 @@ local function buildPill()
     crest:SetTexture(CIRCLE)
     crest:SetSize(PILL_CREST, PILL_CREST)
     crest:SetPoint("LEFT", frame, "LEFT", 3, 0)
-    shade(crest, "VERTICAL", BOSS_BOTTOM, BOSS_TOP)
+    tint(crest, GOLD)
     frame.crest = crest
-    frame.letter = crisp(frame, frame, 10, CREST_INK, "CENTER", TITLE_FONT)
+    frame.letter = crisp(frame, frame, 10, Debrief.INK, "CENTER", Debrief.TITLE_FONT)
     frame.letter:SetPoint("CENTER", crest, "CENTER", 0, 0)
     frame.time = crisp(frame, frame, 12, COLOR.text)
     frame.time:SetPoint("LEFT", crest, "RIGHT", 7, 0)

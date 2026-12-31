@@ -1,5 +1,4 @@
 local SoundAlerter = SoundAlerter
-local AceGUI = LibStub("AceGUI-3.0")
 
 local Page = {}
 
@@ -9,6 +8,8 @@ local FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 local PAGE_HEIGHT = 560
 local HEADER_HEIGHT = 84
 local RIGHT_WIDTH = 280
+local INFO_HEIGHT = 130
+local LINK_WIDTH = 112
 local ROW_WITH_HINT = 40
 local ROW_PLAIN = 28
 local SCROLL_STEP = 48
@@ -32,9 +33,6 @@ local COLOR = {
     white = { 1, 1, 1 },
 }
 
-local cache = setmetatable({}, { __mode = "k" })
-
-local CONFIRM_SECONDS = 5
 
 local function Paint(frame, color, alpha, layer)
     local texture = frame:CreateTexture(nil, layer or "BACKGROUND")
@@ -114,9 +112,14 @@ local function Digits(step)
     return fraction and #fraction or 0
 end
 
+local function Number(row, value)
+    local factor = row.factor or 1
+    return string.format("%." .. Digits(row.step * factor) .. "f", value * factor)
+end
+
 local function Format(row, value)
     if row.zero and value == 0 then return row.zero end
-    return string.format("%." .. Digits(row.step) .. "f", value) .. (row.unit or "")
+    return Number(row, value) .. (row.unit or "")
 end
 
 local function Snap(row, value)
@@ -149,6 +152,11 @@ function Page.Range(key, label, hint, min, max, step, advanced, group, unit)
     return row
 end
 
+function Page.Shown(factor, row)
+    row.factor = factor
+    return row
+end
+
 function Page.Color(key, label, hint, advanced, group)
     return Row("color", key, label, hint, advanced, group)
 end
@@ -175,9 +183,19 @@ function Page.Danger(row)
     return row
 end
 
+function Page.Confirm(question, row)
+    row.confirm = question
+    return Page.Danger(row)
+end
+
 function Page.Text(key, label, hint, advanced, group, lines)
     local row = Row("text", key, label, hint, advanced, group)
     row.lines = lines or 1
+    return row
+end
+
+function Page.Linked(onLink, row)
+    row.onLink = onLink
     return row
 end
 
@@ -278,6 +296,7 @@ function Page.Module(config)
         title = config.title,
         icon = config.icon,
         blurb = config.blurb,
+        about = config.about,
         get = function()
             local active = config.module()
             return active and active:GetSettings()
@@ -293,6 +312,7 @@ function Page.Module(config)
         preview = config.preview,
         rows = config.rows,
         tabs = config.tabs,
+        tabSetting = config.tabSetting,
         lock = config.lock,
     })
     local options = Page.Options(spec, config.title, config.icon, config.desc, config.order)
@@ -381,7 +401,7 @@ end
 local RING_ALPHA, FILL_ALPHA, FILL_HELD = 0.22, 0.55, 1
 
 local function ParseNumber(text)
-    local cleaned = tostring(text or ""):lower():gsub(",", "."):gsub("^%s+", ""):gsub("[%a%s]+$", "")
+    local cleaned = tostring(text or ""):lower():gsub(",", "."):gsub("^%s+", ""):gsub("[%a%s%%]+$", "")
     if not cleaned:find("^%-?%d*%.?%d+$") then return nil end
     return tonumber(cleaned)
 end
@@ -488,11 +508,11 @@ local function MakeRange(parent, row, onChange)
         local number = ParseNumber(box:GetText())
         if number == nil then
             SA_MenuFX.Shake(box)
-            box:SetText(string.format("%." .. Digits(row.step) .. "f", control.current or row.min))
+            box:SetText(Number(row, control.current or row.min))
             box:HighlightText()
             return false
         end
-        local snapped = Snap(row, number)
+        local snapped = Snap(row, number / (row.factor or 1))
         local changed = snapped ~= control.current
         closeBox()
         control:Set(snapped)
@@ -504,7 +524,7 @@ local function MakeRange(parent, row, onChange)
         if button and button ~= "LeftButton" then return end
         value:Hide()
         box:Show()
-        box:SetText(string.format("%." .. Digits(row.step) .. "f", control.current or row.min))
+        box:SetText(Number(row, control.current or row.min))
         box:SetFocus()
         box:HighlightText()
     end)
@@ -572,7 +592,39 @@ end
 local TEXT_LINE = 15
 local TEXT_BAR = 12
 
-local function MakeMultiText(parent, lines, onChange)
+local focus = {}
+
+local function TakeFocus(box, row)
+    focus.box, focus.link = box, row.onLink
+end
+
+local function DropFocus(box)
+    if focus.box == box then focus.box, focus.link = nil, nil end
+end
+
+local function LeaveBox()
+    if focus.box then focus.box:ClearFocus() end
+end
+
+local function InsertLink(link)
+    local box, onLink = focus.box, focus.link
+    if not onLink or issecretvalue and issecretvalue(link) or type(link) ~= "string" or not box:HasFocus() then return end
+    local kind, id = link:match("|H(%a+):(%d+)")
+    if not id then return end
+    local text = onLink(box:GetText() or "", kind, tonumber(id), link:match("|h%[(.-)%]|h"))
+    if text then box:SetText(text) end
+end
+
+if hooksecurefunc then
+    if ChatFrameUtil and ChatFrameUtil.InsertLink then
+        hooksecurefunc(ChatFrameUtil, "InsertLink", InsertLink)
+    elseif ChatEdit_InsertLink then
+        hooksecurefunc("ChatEdit_InsertLink", InsertLink)
+    end
+end
+
+local function MakeMultiText(parent, row, onChange)
+    local lines = row.lines
     local viewHeight = lines * TEXT_LINE + 10
     local holder = CreateFrame("Frame", nil, parent)
     holder:SetSize(380, viewHeight)
@@ -640,7 +692,11 @@ local function MakeMultiText(parent, lines, onChange)
         sync()
     end)
     box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    box:SetScript("OnEditFocusLost", function(self) onChange(self:GetText()) end)
+    box:SetScript("OnEditFocusGained", function(self) TakeFocus(self, row) end)
+    box:SetScript("OnEditFocusLost", function(self)
+        DropFocus(self)
+        onChange(self:GetText())
+    end)
 
     local control = { frame = holder, box = box, bar = bar }
     function control:Set(value)
@@ -653,7 +709,7 @@ local function MakeMultiText(parent, lines, onChange)
 end
 
 local function MakeText(parent, row, onChange)
-    if (row.lines or 1) > 1 then return MakeMultiText(parent, row.lines, onChange) end
+    if (row.lines or 1) > 1 then return MakeMultiText(parent, row, onChange) end
     local box = CreateFrame("EditBox", nil, parent)
     box:SetAutoFocus(false)
     FamilyFont(box, 12, "")
@@ -672,9 +728,13 @@ local function MakeText(parent, row, onChange)
         self:ClearFocus()
     end)
     box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    box:SetScript("OnEditFocusGained", function() EdgeColor(edges, COLOR.accent) end)
+    box:SetScript("OnEditFocusGained", function(self)
+        EdgeColor(edges, COLOR.accent)
+        TakeFocus(self, row)
+    end)
     box:SetScript("OnEditFocusLost", function(self)
         EdgeColor(edges, BOX.EDGE)
+        DropFocus(self)
         onChange(self:GetText())
     end)
     return control
@@ -915,10 +975,15 @@ end
 
 local Methods = {}
 
+function Methods:FitInfo()
+    self.infoCard:SetHeight(math.max(INFO_HEIGHT, 10 + self.infoTitle:GetStringHeight() + 6 + self.infoBody:GetStringHeight() + 10))
+end
+
 function Methods:SetInfo(row)
     if not row then
-        self.infoTitle:SetText("Hover or focus a setting")
-        self.infoBody:SetText("Its description shows here, next to the preview, so you never have to leave the page to understand it.")
+        self.infoTitle:SetText(self.spec.title)
+        self.infoBody:SetText(self.spec.about or self.spec.blurb or "")
+        self:FitInfo()
         return
     end
     local title = row.label
@@ -927,6 +992,7 @@ function Methods:SetInfo(row)
     local body = row.hint ~= "" and row.hint or "No extra description for this one."
     if row.advanced then body = body .. "\n\n|cff96a0b2Advanced setting|r" end
     self.infoBody:SetText(body)
+    self:FitInfo()
 end
 
 function Methods:Change(key, value)
@@ -975,6 +1041,49 @@ function Methods:Reset()
     self:Refresh()
 end
 
+local function TabBar(parent, tabs, pad, onPick)
+    local track = CreateFrame("Frame", nil, parent)
+    track:SetHeight(TAB_HEIGHT - 6)
+    local base = Paint(track, COLOR.line, 1, "BORDER")
+    base:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", 0, 0)
+    base:SetPoint("BOTTOMRIGHT", track, "BOTTOMRIGHT", 0, 0)
+    base:SetHeight(1)
+    local rail = CreateFrame("Frame", nil, track)
+    rail:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", 0, 0)
+    rail:SetPoint("BOTTOMRIGHT", track, "BOTTOMRIGHT", 0, 0)
+    rail:SetHeight(2)
+    local line = Paint(rail, COLOR.accent, 1, "ARTWORK")
+    line:SetHeight(2)
+    local bar = { frame = track, rail = rail, line = line, buttons = {} }
+    local x = 0
+    for _, tab in ipairs(tabs) do
+        local key = tab.key
+        local button = CreateFrame("Button", nil, track)
+        local label = Text(button, 12, COLOR.muted, "CENTER")
+        label:SetPoint("CENTER", button, "CENTER", 0, 1)
+        label:SetText(tab.label)
+        local width = math.floor(label:GetStringWidth() + pad + 0.5)
+        button:SetSize(width, TAB_HEIGHT - 8)
+        button:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", x, 2)
+        button:SetScript("OnClick", function() onPick(key) end)
+        local tint = Paint(button, COLOR.line, 0.5)
+        tint:SetAllPoints(button)
+        tint:Hide()
+        SA_MenuFX.Hover(button, tint)
+        bar.buttons[key] = { frame = button, label = label, text = tab.label, x = x, width = width }
+        x = x + width + 2
+    end
+    function bar:Select(key, animate)
+        local previous, button = self.buttons[self.selected], self.buttons[key]
+        if previous then previous.label:SetTextColor(COLOR.muted[1], COLOR.muted[2], COLOR.muted[3]) end
+        self.selected = key
+        button.label:SetTextColor(COLOR.text[1], COLOR.text[2], COLOR.text[3])
+        line:SetWidth(button.width)
+        SA_MenuFX.Glide(line, rail, button.x, animate)
+    end
+    return bar
+end
+
 local function TabStore()
     local global = SoundAlerter.db1 and SoundAlerter.db1.global
     if not global then return nil end
@@ -996,21 +1105,21 @@ function Methods:SelectTab(key, animate)
             if item.accent then item.accent:Hide() end
         end
     end
-    local previous = self.tabButtons[self.tab]
-    if previous then previous.label:SetTextColor(COLOR.muted[1], COLOR.muted[2], COLOR.muted[3]) end
     self.tab = key
-    local button = self.tabButtons[key]
-    button.label:SetTextColor(COLOR.text[1], COLOR.text[2], COLOR.text[3])
-    self.tabLine:SetWidth(button.width)
-    SA_MenuFX.Glide(self.tabLine, self.tabTrack, button.x, animate)
-    local store = TabStore()
+    self.tabBar:Select(key, animate)
+    local store = not self.spec.tabSetting and TabStore()
     if store then store[self.spec.title] = key end
-    self:Populate(key)
+    self:Populate(not self.spec.tabSetting and key or nil)
     self:PlacePreview()
     self.layoutSignature = nil
     self.scroll:SetVerticalScroll(0)
     if self.settings then self:Refresh() end
     if animate then SA_MenuFX.Appear(self.child) end
+end
+
+function Methods:PickTab(key)
+    if self.spec.tabSetting and key ~= self.tab then self.spec.set(self.spec.tabSetting, key) end
+    self:SelectTab(key, true)
 end
 
 function Methods:PlaceScroll()
@@ -1053,6 +1162,8 @@ function Methods:Layout(settings)
     self.layoutSignature = signature
 
     local y = 0
+    local open = self.tab and self.tabButtons[self.tab]
+    local repeated, first = open and open.text, true
     local panel, panelTop
     local function closePanel()
         if not panel then return end
@@ -1071,9 +1182,11 @@ function Methods:Layout(settings)
             for _, entry in ipairs(item.members) do
                 if entry.visible then show = true break end
             end
-            item.frame:SetShown(show)
+            local quiet = show and first and item.text == repeated
+            if show then first = false end
+            item.frame:SetShown(show and not quiet)
             if item.accent and not show then item.accent:Hide() end
-            if show then
+            if show and not quiet then
                 if y > 0 then y = y + 10 end
                 if item.accent then
                     panel, panelTop = item.accent, y
@@ -1100,6 +1213,7 @@ function Methods:Layout(settings)
                 item.caption:ClearAllPoints()
                 item.caption:SetPoint("TOPLEFT", self.child, "TOPLEFT", 4, -y)
                 y = y + 20
+                first = true
             end
         else
             local entry = item.entry
@@ -1123,6 +1237,13 @@ function Methods:Refresh()
     local settings = self.spec.get()
     if not settings then return end
     self.settings = settings
+    if self.spec.tabSetting then
+        local wanted = Resolve(settings, self.spec.tabSetting)
+        if wanted ~= self.tab and self.tabButtons[wanted] then
+            self:SelectTab(wanted, false)
+            return
+        end
+    end
 
     local hasMaster = self.spec.master ~= false
     local enabled = true
@@ -1252,6 +1373,7 @@ function Methods:AddRow(row, advanced)
             return row.label
         end
         control = MakeButton(frame, type(row.label) == "function" and "" or row.label, function()
+            LeaveBox()
             question = row.confirm
             if type(question) == "function" then question = question(page.settings or {}) end
             if question then
@@ -1262,7 +1384,7 @@ function Methods:AddRow(row, advanced)
             if row.onClick and row.onClick() == false then SA_MenuFX.Shake(control.frame) end
             page:Refresh()
         end)
-        confirm = row.confirm and SA_ConfirmClick.New(CONFIRM_SECONDS, function(armed)
+        confirm = row.confirm and SA_ConfirmClick.New(function(armed)
             control.armed = armed or false
             control.label:SetText(armed and question or labelNow())
             if armed then control.frame:SetWidth(math.max(control.frame:GetWidth(), control.label:GetStringWidth() + 24)) end
@@ -1318,8 +1440,13 @@ function Methods:AddRow(row, advanced)
     end
 
     local function hover() page:SetInfo(row) end
+    local function leave()
+        if not frame:IsMouseOver() then page:SetInfo(nil) end
+    end
     frame:SetScript("OnEnter", hover)
+    frame:SetScript("OnLeave", leave)
     control.frame:HookScript("OnEnter", hover)
+    control.frame:HookScript("OnLeave", leave)
     if row.kind ~= "custom" then SA_MenuFX.Hover(frame, tint, control.frame) end
     if row.onSelect then
         frame:SetScript("OnMouseUp", function()
@@ -1364,7 +1491,7 @@ function Methods:Populate(tab)
             local heading = Text(self.child, 11, COLOR.accent)
             local accent = order[index] == self.spec.accent
             heading:SetText(accent and ("+ " .. order[index]:upper()) or order[index])
-            local item = { kind = "heading", frame = heading, members = {}, accent = accent and NewAccent(self.child) or nil }
+            local item = { kind = "heading", text = not accent and order[index] or nil, frame = heading, members = {}, accent = accent and NewAccent(self.child) or nil }
             self.layout[#self.layout + 1] = item
             local list = seen[order[index]]
             for position = 1, #list do
@@ -1419,9 +1546,9 @@ end
 
 local function ConfirmLink(button, label, run)
     local text = label:GetText()
-    local confirm = SA_ConfirmClick.New(CONFIRM_SECONDS, function(armed)
+    local confirm = SA_ConfirmClick.New(function(armed)
         local color = armed and COLOR.accent or COLOR.muted
-        label:SetText(armed and "Click to confirm" or text)
+        label:SetText(armed and "Click again to reset" or text)
         label:SetTextColor(color[1], color[2], color[3])
     end)
     button:SetScript("OnClick", function()
@@ -1490,9 +1617,9 @@ local function BuildPage(spec)
         SA_MenuFX.Press(pill, fill, label)
         page.lockPill = { frame = pill, label = label, edges = Outline(pill, COLOR.on) }
         if lock.screen then
-            reset:SetWidth(resetLabel:GetStringWidth() + 4)
+            reset:SetWidth(LINK_WIDTH)
             local where = CreateFrame("Button", nil, frame)
-            where:SetSize(100, 16)
+            where:SetSize(LINK_WIDTH, 16)
             where:SetPoint("RIGHT", reset, "LEFT", -14, 0)
             local whereLabel = Text(where, 11, COLOR.muted, "RIGHT")
             whereLabel:SetAllPoints(where)
@@ -1570,7 +1697,7 @@ local function BuildPage(spec)
     local info = CreateFrame("Frame", nil, right)
     info:SetPoint("TOPLEFT", right, "TOPLEFT", 0, -(previewHeight > 0 and previewHeight + 42 or 0))
     info:SetPoint("TOPRIGHT", right, "TOPRIGHT", 0, -(previewHeight > 0 and previewHeight + 42 or 0))
-    info:SetHeight(130)
+    info:SetHeight(INFO_HEIGHT)
     page.infoCard = info
     local infoFill = Paint(info, COLOR.card)
     infoFill:SetAllPoints(info)
@@ -1604,46 +1731,18 @@ local function BuildPage(spec)
     end
 
     if spec.tabs then
-        local track = CreateFrame("Frame", nil, frame)
-        track:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -HEADER_HEIGHT)
-        track:SetPoint("RIGHT", crowded and frame or scroll, "RIGHT", 0, 0)
-        track:SetHeight(TAB_HEIGHT - 6)
-        local base = Paint(track, COLOR.line, 1, "BORDER")
-        base:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", 0, 0)
-        base:SetPoint("BOTTOMRIGHT", track, "BOTTOMRIGHT", 0, 0)
-        base:SetHeight(1)
-        local rail = CreateFrame("Frame", nil, track)
-        rail:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", 0, 0)
-        rail:SetPoint("BOTTOMRIGHT", track, "BOTTOMRIGHT", 0, 0)
-        rail:SetHeight(2)
-        page.tabLine = Paint(rail, COLOR.accent, 1, "ARTWORK")
-        page.tabLine:SetHeight(2)
-        page.tabTrack = rail
-        page.tabOfGroup, page.tabButtons, page.groupRank = {}, {}, {}
-        local x = 0
-        local pad = crowded and TAB_PAD_TIGHT or TAB_PAD
+        local bar = TabBar(frame, spec.tabs, crowded and TAB_PAD_TIGHT or TAB_PAD, function(key) page:PickTab(key) end)
+        bar.frame:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -HEADER_HEIGHT)
+        bar.frame:SetPoint("RIGHT", crowded and frame or scroll, "RIGHT", 0, 0)
+        page.tabBar, page.tabButtons, page.tabTrack, page.tabLine = bar, bar.buttons, bar.rail, bar.line
+        page.tabOfGroup, page.groupRank = {}, {}
         for _, tab in ipairs(spec.tabs) do
             for rank, group in ipairs(tab.groups or {}) do
                 page.tabOfGroup[group] = tab.key
                 page.groupRank[group] = rank
             end
-            local button = CreateFrame("Button", nil, track)
-            local label = Text(button, 12, COLOR.muted, "CENTER")
-            label:SetPoint("CENTER", button, "CENTER", 0, 1)
-            label:SetText(tab.label)
-            local width = math.floor(label:GetStringWidth() + pad + 0.5)
-            button:SetSize(width, TAB_HEIGHT - 8)
-            button:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", x, 2)
-            local key = tab.key
-            button:SetScript("OnClick", function() page:SelectTab(key, true) end)
-            local tint = Paint(button, COLOR.line, 0.5)
-            tint:SetAllPoints(button)
-            tint:Hide()
-            SA_MenuFX.Hover(button, tint)
-            page.tabButtons[key] = { frame = button, label = label, x = x, width = width }
-            x = x + width + 2
         end
-        local store = TabStore()
+        local store = not spec.tabSetting and TabStore()
         local saved = store and store[spec.title]
         page:SelectTab(page.tabButtons[saved] and saved or spec.tabs[1].key, false)
     else
@@ -1654,68 +1753,22 @@ local function BuildPage(spec)
     return page
 end
 
-function Page.Get(spec)
-    local page = cache[spec]
-    if not page then
-        page = BuildPage(spec)
-        cache[spec] = page
-    end
-    return page
-end
+local BuiltPage
+Page.Get, BuiltPage = SA_PageHost.Register(WIDGET, {
+    Build = BuildPage,
+    Ready = function(spec) return type(spec) == "table" and spec.get ~= nil end,
+    Shown = function(page)
+        page:Refresh()
+        page:UpdateScroll()
+    end,
+})
 
 function Page.RefreshShown(spec, tabs)
-    local page = cache[spec]
+    local page = BuiltPage(spec)
     if not page or (tabs and not tabs[page.tab]) or not page.frame:IsVisible() then return false end
     page:Refresh()
     return true
 end
-
-local WidgetMethods = {}
-
-function WidgetMethods:OnAcquire()
-    self.frame:SetHeight(PAGE_HEIGHT)
-    self.frame:Show()
-end
-
-function WidgetMethods:OnRelease()
-    local page = self.page
-    if page then
-        page.frame:Hide()
-        page.frame:SetParent(UIParent)
-        page.releasedAt = GetTime and GetTime() or false
-    end
-    self.page = nil
-end
-
-function WidgetMethods:SetText() end
-function WidgetMethods:SetFontObject() end
-
-function WidgetMethods:SetCustomData(spec)
-    if type(spec) ~= "table" or not spec.get then return end
-    local page = Page.Get(spec)
-    self.page = page
-    page.frame:SetParent(self.frame)
-    page.frame:ClearAllPoints()
-    page.frame:SetAllPoints(self.frame)
-    page.frame:Show()
-    page:Refresh()
-    page:UpdateScroll()
-    local again = page.releasedAt and GetTime and page.releasedAt == GetTime()
-    page.releasedAt = false
-    if not again then SA_MenuFX.SlideIn(page.frame, self.frame) end
-    Page.Kit.FitWidget(self)
-end
-
-local function Constructor()
-    local frame = CreateFrame("Frame", nil, UIParent)
-    frame:SetHeight(PAGE_HEIGHT)
-    local widget = { type = WIDGET, frame = frame }
-    frame.obj = widget
-    for name, method in pairs(WidgetMethods) do widget[name] = method end
-    return AceGUI:RegisterAsWidget(widget)
-end
-
-AceGUI:RegisterWidgetType(WIDGET, Constructor, 1)
 
 local function Tint(region, color, alpha)
     if region.SetTextColor then
@@ -2103,6 +2156,7 @@ Page.Kit = {
     MakeRange = MakeRange,
     MakeText = MakeText,
     MakeButton = MakeButton,
+    DangerLook = DangerLook,
     MakeSelect = MakeSelect,
     MakeStepper = MakeStepper,
     AddRow = AddRow,
@@ -2111,6 +2165,8 @@ Page.Kit = {
     MakeChip = MakeChip,
     Tint = Tint,
     Flow = Flow,
+    TabBar = TabBar,
+    TAB_PAD = TAB_PAD,
     CARD_TITLE = CARD_TITLE,
     NewView = NewView,
     NewHeading = NewHeading,

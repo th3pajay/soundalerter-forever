@@ -1,5 +1,4 @@
 local SoundAlerter = SoundAlerter
-local AceGUI = LibStub("AceGUI-3.0")
 local Kit = SoundAlerter.Page.Kit
 local Model = SA_ProfileModel
 local Transfer = SA_ProfileTransfer
@@ -495,8 +494,9 @@ function Profile:BindStage()
     SetIf(stage.summary, "cached", Model.SummaryText(detail))
     stage.use.frame:SetShown(not active)
     stage.copy.frame:SetShown(not active)
-    SetLabel(stage.copy, self.confirm:Is("copy:" .. name) and "Overwrite?" or "Copy here")
-    SetLabel(stage.delete, self.confirm:Is("delete:" .. name) and "Really delete?" or "Delete")
+    SetLabel(stage.copy, self.confirm:Is("copy:" .. name) and "Click again to overwrite" or "Copy here")
+    SetLabel(stage.delete, self.confirm:Is("delete:" .. name) and "Click again to delete" or "Delete")
+    Kit.DangerLook(stage.delete, self.confirm:Is("delete:" .. name))
     Enable(stage.delete, Model.CanDelete(name, self.current))
     if self:PlaceActions() ~= stage.height then self:Layout() end
 end
@@ -633,6 +633,7 @@ function Profile:BindActive()
     SetIf(self.activeCard.title, "cached", "Active profile: " .. (self.current or ""))
     self.newDefaultRow.control:Set(self.newDefault == self.current)
     SetLabel(self.resetRow.button, self.confirm:Is("reset") and "Click again to reset" or "Reset profile")
+    Kit.DangerLook(self.resetRow.button, self.confirm:Is("reset"))
 end
 
 local BLOCK_CLASS_COLORS = {
@@ -955,7 +956,8 @@ function Profile:BindBlocks()
         for _, row in ipairs(self.diffRows) do row.frame:Hide() end
     end
     SetLabel(self.mergeButton, "Merge into " .. (self.current or ""))
-    SetLabel(self.replaceButton, self.confirm:Is("replace") and "Really replace?" or "Replace picked blocks")
+    SetLabel(self.replaceButton, self.confirm:Is("replace") and "Click again to replace" or "Replace picked blocks")
+    Kit.DangerLook(self.replaceButton, self.confirm:Is("replace"))
     local anyIn = next(self.inPicked) ~= nil
     Enable(self.mergeButton, anyIn)
     Enable(self.replaceButton, anyIn)
@@ -1205,7 +1207,7 @@ local function BuildPage(spec)
     local frame = CreateFrame("Frame", nil, UIParent)
     frame:Hide()
     local page = { frame = frame, spec = spec, pills = {}, names = {}, details = {}, chars = {}, stamp = 0 }
-    page.confirm = SA_ConfirmClick.New(Model.ARM_SECONDS, function() page:BindArmed() end)
+    page.confirm = SA_ConfirmClick.New(function() page:BindArmed() end)
     for name, method in pairs(Profile) do page[name] = method end
     page:BuildHeader()
     local body = CreateFrame("Frame", nil, frame)
@@ -1221,60 +1223,13 @@ local function BuildPage(spec)
     return page
 end
 
-local cache = setmetatable({}, { __mode = "k" })
-
-local function GetPage(spec)
-    local page = cache[spec]
-    if not page then
-        page = BuildPage(spec)
-        cache[spec] = page
-    end
-    return page
-end
-
-local WidgetMethods = {}
-
-function WidgetMethods:OnAcquire()
-    self.frame:SetHeight(Kit.PAGE_HEIGHT)
-    self.frame:Show()
-end
-
-function WidgetMethods:OnRelease()
-    local page = self.page
-    if page then
-        page.frame:Hide()
-        page.frame:SetParent(UIParent)
-    end
-    self.page = nil
-end
-
-function WidgetMethods:SetText() end
-function WidgetMethods:SetFontObject() end
-
-function WidgetMethods:SetCustomData(spec)
-    if type(spec) ~= "table" or not spec.db then return end
-    local page = GetPage(spec)
-    self.page = page
-    page.frame:SetParent(self.frame)
-    page.frame:ClearAllPoints()
-    page.frame:SetAllPoints(self.frame)
-    page.frame:Show()
-    page:Reset()
-    page:Refresh(true)
-    FX.SlideIn(page.frame, self.frame)
-    Kit.FitWidget(self)
-end
-
-local function Constructor()
-    local frame = CreateFrame("Frame", nil, UIParent)
-    frame:SetHeight(Kit.PAGE_HEIGHT)
-    local widget = { type = WIDGET, frame = frame }
-    frame.obj = widget
-    for name, method in pairs(WidgetMethods) do widget[name] = method end
-    return AceGUI:RegisterAsWidget(widget)
-end
-
-AceGUI:RegisterWidgetType(WIDGET, Constructor, 1)
+local GetPage = SA_PageHost.Register(WIDGET, {
+    Build = BuildPage, Ready = SA_PageHost.HasDb,
+    Shown = function(page)
+        page:Reset()
+        page:Refresh(true)
+    end,
+})
 
 SoundAlerter.ProfilePage = { Get = GetPage }
 

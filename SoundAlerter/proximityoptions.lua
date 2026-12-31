@@ -113,7 +113,6 @@ local function write(key, value)
         if not active then return end
         active:SetSetting(name, value)
         if name == "enabled" and not value then active:OnDisable() end
-        if name == "positionX" or name == "positionY" then active:UpdateLayout() end
     end
 end
 
@@ -179,7 +178,8 @@ function SoundAlerter:BuildProximityOptions()
     local spec = Page.Spec({
         title = "Proximity Alerts",
         icon = "Interface\\Icons\\Ability_Tracking",
-        blurb = "Detects hostile players nearby, useful for spotting ganks and stealthed Rogues and Druids as soon as they act. Voice alerts are set on the Voice Alerts page.",
+        blurb = "Warns you when enemy players are near.",
+        about = "Detects hostile players nearby, useful for spotting ganks and stealthed Rogues and Druids as soon as they act. Voice alerts are set on the Voice Alerts page.",
         get = view,
         set = write,
         defaults = function()
@@ -187,10 +187,18 @@ function SoundAlerter:BuildProximityOptions()
         end,
         summary = summary,
         preview = ProximityPreview,
+        lock = {
+            key = "t.locked",
+            hint = "Unlocked: drag the sample toasts. They show while toasts are on.",
+            screen = function()
+                local active = toasts()
+                return active and active:Mover().screen
+            end,
+        },
         tabs = {
             { key = "detection", label = "Detection", groups = { "Where it works", "Detection", "Identification", "Stealth" } },
             { key = "alerts", label = "Alerts", groups = { "How it alerts", "Enemy awareness", "Quiet rules" } },
-            { key = "toasts", label = "Toasts", groups = { "Toast look", "Toast position", "Clicks" } },
+            { key = "toasts", label = "Toasts", groups = { "Toast look", "Clicks" } },
             { key = "sharing", label = "Sharing", groups = { "Party sharing", "Global sightings" } },
         },
         rows = {
@@ -229,10 +237,8 @@ function SoundAlerter:BuildProximityOptions()
             Page.When("t.enabled", Page.Toggle("t.showPlayerName", "Show player name", "Display the enemy player's name in the toast.", true, "Toast look")),
             Page.When("t.enabled", Page.Toggle("t.showAuraIcons", "Show buff and debuff icons", "Display up to 3 active buff or debuff icons on the toast (defensive cooldowns, mount, existing debuffs).", true, "Toast look")),
             Page.When("t.enabled", Page.Visible(SA_Secret.Supported, Page.Toggle("t.showLatestSpell", "Enemy's latest spell", "Shows the icon and name of the last spell that enemy cast while the toast is up.", false, "Toast look"))),
-            Page.When("t.enabled", Page.Toggle("t.useClassColors", "Use class colors", "Color the toast background by enemy class (red for Warrior, purple for Warlock).", true, "Toast look")),
-            Page.When("t.enabled", Page.Toggle("t.rainbowBorder", "Rainbow border animation", "Smooth, slow rainbow color transitions on the toast border.", true, "Toast look")),
-            Page.When("t.enabled", Page.Range("t.positionX", "Horizontal position", "0 is the center of the screen, negative is left, positive is right.", -500, 500, 10, true, "Toast position")),
-            Page.When("t.enabled", Page.Range("t.positionY", "Vertical position", "0 is the center, negative is down from the top, positive is up from the bottom.", -500, 500, 10, true, "Toast position")),
+            Page.When("t.enabled", Page.Toggle("t.useClassColors", "Use class colours", "Colour the toast background by enemy class (red for Warrior, purple for Warlock).", true, "Toast look")),
+            Page.When("t.enabled", Page.Toggle("t.rainbowBorder", "Rainbow border animation", "Smooth, slow rainbow colour transitions on the toast border.", true, "Toast look")),
             Page.Action("Open the Hit List", "Watched players and guilds, and the global wanted list your faction votes on, have their own page under Alerts.", function() SA_Actions.OpenPage("HitList") end, false, "Enemy awareness"),
             Page.Playable(Page.Toggle("p.enemyTargetsYou", "Enemy targets you", "Alert when a nearby enemy starts targeting you.", true, "Enemy awareness"), voicePlayer("targetingyou.mp3")),
             Page.When("p.enemyTargetsYou", Page.Stepper(Page.Select("p.enemyTargetsYouCooldown", "Targeting alerts again after", "How long the same enemy stays quiet after a targeting alert, up to 60 minutes. Other enemies still alert at once.", cooldownOptions("enemyTargetsYouCooldown", TARGETING_COOLDOWNS), true, "Enemy awareness"))),

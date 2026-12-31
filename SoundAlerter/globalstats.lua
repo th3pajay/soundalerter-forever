@@ -57,18 +57,9 @@ local function today()
     return SA_GlobalSight.Day(GetServerTime())
 end
 
-local cachedRealmKey, cachedRoot
+local cachedRoot, openStore, openKey
 local entryPool, entryPoolCount = {}, 0
 local MAX_POOLED = 600
-
-local function realmKey()
-    if cachedRealmKey then return cachedRealmKey end
-    local realm = Plain(GetRealmName and GetRealmName())
-    local faction = Plain(UnitFactionGroup and UnitFactionGroup("player"))
-    local key = (realm or "?") .. "|" .. (faction or "?")
-    if realm and faction then cachedRealmKey = key end
-    return key
-end
 
 local function root()
     local global = SoundAlerter.db1 and SoundAlerter.db1.global
@@ -83,7 +74,7 @@ local function root()
     data.realms = type(data.realms) == "table" and data.realms or {}
     data.mine = type(data.mine) == "table" and data.mine or {}
     data.lastExport = type(data.lastExport) == "table" and data.lastExport or {}
-    cachedRoot = data
+    cachedRoot, openStore, openKey = data, nil, nil
     return data
 end
 
@@ -109,15 +100,6 @@ local function adoptEarly(store, key, name)
     if main and main ~= Messaging.FullName(name) then Model.Adopt(store, key, Model.SenderKey(hash, main)) end
 end
 
-local function storeFor(data, key)
-    local store = data.realms[key]
-    if type(store) ~= "table" or type(store.senders) ~= "table" then
-        store = Model.NewStore()
-        data.realms[key] = store
-    end
-    return store
-end
-
 local function mineFor(data, key, day)
     local mine = data.mine[key]
     if type(mine) ~= "table" or mine.day ~= day or type(mine.e) ~= "table" then
@@ -127,14 +109,43 @@ local function mineFor(data, key, day)
     return mine
 end
 
+local early = {}
+
+local function checkStore(store)
+    if type(store) ~= "table" or type(store.senders) ~= "table" then return Model.NewStore() end
+    return store
+end
+
+local function realmStore(data)
+    if openStore then return openStore, openKey end
+    local store, key, from = SA_RealmStore.Open(data.realms, checkStore)
+    if not store then return nil end
+    if from then
+        data.mine[key], data.mine[from] = data.mine[from], nil
+        data.lastExport[key], data.lastExport[from] = data.lastExport[from], nil
+    end
+    openStore, openKey = store, key
+    if next(early) then
+        local mine = mineFor(data, key, today())
+        for pair in pairs(early) do mine.e[pair], early[pair] = true, nil end
+        mine.dirty = true
+    end
+    return store, key
+end
+
 function Stats.Note(spellID, zoneType)
     if not active or type(spellID) ~= "number" then return end
     local bit = Model.ZONE_BITS[zoneType]
     if not bit or not Stats.IsKnown(spellID) then return end
     local data = root()
     if not data then return end
-    local mine = mineFor(data, realmKey(), today())
+    local _, key = realmStore(data)
     local pair = spellID * 8 + bit
+    if not key then
+        early[pair] = true
+        return
+    end
+    local mine = mineFor(data, key, today())
     if not mine.e[pair] then
         mine.e[pair] = true
         mine.dirty = true
@@ -172,12 +183,14 @@ local function report(now)
     if InCombatLockdown() or not Messaging.RealmReady() or queue.parts[queue.at] then return end
     local data = root()
     if not data then return end
-    local key, day = realmKey(), today()
+    local store, key = realmStore(data)
+    if not store then return end
+    local day = today()
     local mine = mineFor(data, key, day)
     if not next(mine.e) then return end
     if not mine.dirty and now - lastSent < Stats.REFRESH then return end
     local spells = Model.Report(mine.e)
-    local store, sender = storeFor(data, key), ownSenderKey()
+    local sender = ownSenderKey()
     if sender then adoptEarly(store, sender, ownName) end
     local parts = {}
     for part = 1, Stats.MAX_PARTS do
@@ -215,7 +228,8 @@ local function onMessage(text, sender)
     local key = senderKey(sender)
     local data = root()
     if not key or not data then return true end
-    local store = storeFor(data, realmKey())
+    local store = realmStore(data)
+    if not store then return true end
     adoptEarly(store, key, sender)
     if Model.Merge(store, key, day, ids, masks, count) then counters.merged = counters.merged + 1 end
     return true
@@ -272,7 +286,8 @@ end
 function SoundAlerter:GetGlobalVennData()
     local data = root()
     if not data then return nil, 0 end
-    local store = storeFor(data, realmKey())
+    local store = realmStore(data)
+    if not store then return nil, 0 end
     local day = today()
     local now = GetTime()
     if cache.entries and cache.store == store and cache.day == day and cache.active == active then
@@ -330,7 +345,7 @@ function SoundAlerter:SaveGlobalExport()
     if not entries or #entries == 0 then return false end
     local faction = Plain(UnitFactionGroup and UnitFactionGroup("player"))
     local line = Model.Export({ day = day, players = players or 0, realm = Plain(GetRealmName and GetRealmName()) or "", faction = faction }, entries)
-    local key = realmKey()
+    local _, key = realmStore(data)
     local saved = data.lastExport[key]
     if saved and saved.line == line then return false end
     data.lastExport[key] = { line = line, day = day, players = players or 0, at = GetServerTime() }
@@ -339,8 +354,9 @@ end
 
 function SoundAlerter:GlobalStatsStatus()
     local data = root()
-    local store = data and storeFor(data, realmKey())
-    local mine = data and data.mine[realmKey()]
+    local store, key
+    if data then store, key = realmStore(data) end
+    local mine = key and data.mine[key]
     local own = 0
     if mine and type(mine.e) == "table" then for _ in pairs(mine.e) do own = own + 1 end end
     local c = Messaging.Counters(Model.PREFIX)

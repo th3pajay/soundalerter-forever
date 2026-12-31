@@ -284,30 +284,3 @@ function Model.SettleHistory(data, now, week, month)
     end
     return adopted
 end
-
-function Model.AdoptRealm(root, key, guid)
-    if root[key] ~= nil then return false end
-    local realm, faction = string_match(key, "^(.*)|([^|]*)$")
-    if not realm then return false end
-    local known, blank, blanks = nil, nil, 0
-    for other, data in pairs(root) do
-        local otherRealm, otherFaction = string_match(tostring(other), "^(.*)|([^|]*)$")
-        if otherFaction == faction and type(data) == "table" then
-            if guid and type(data.chars) == "table" and data.chars[guid] then
-                known = other
-            elseif realm == "" or otherRealm == "" then
-                blank, blanks = other, blanks + 1
-            end
-        end
-    end
-    local from = known or (blanks == 1 and blank) or nil
-    if not from then return false end
-    root[key], root[from] = root[from], nil
-    return true
-end
-
-function Model.StampRealm(data, guid)
-    if not guid then return end
-    if type(data.chars) ~= "table" then data.chars = {} end
-    data.chars[guid] = true
-end

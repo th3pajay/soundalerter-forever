@@ -141,9 +141,11 @@ local GROUP_PER_SECOND = 4
 local THROTTLE_HOLD = 5
 local JOIN_ATTEMPTS = 2
 local JOIN_RETRY, JOIN_RETRY_LONG, JOIN_SETTLE = 10, 300, 15
+local HOME_RETRY, HOME_SPREAD = 600, 120
 local TICK = 1
 local SWEEP = 30
 local MAX_BAD, MAX_MUTED = 200, 200
+local REALM_EVENTS = { "PLAYER_ENTERING_WORLD", "CHANNEL_PASSWORD_REQUEST", "CHAT_MSG_CHANNEL_NOTICE" }
 local PAUSED_TEXT = {
     realm = "Global sightings paused after repeated send failures; they retry every minute.",
     group = "Party sharing paused after repeated send failures; it retries every minute.",
@@ -194,10 +196,13 @@ local function hideChannel()
     end
 end
 
-local function noticeFilter(_, _, _, _, _, channelName, _, _, _, _, channelBaseName)
+local function noticeName(channelName, channelBaseName)
     local base = Plain(channelBaseName) or Plain(channelName)
-    if type(base) ~= "string" then return false end
-    return M.IsChannelName(base:match("([^%s%.]+)$"))
+    return type(base) == "string" and base:match("([^%s%.]+)$") or nil
+end
+
+local function noticeFilter(_, _, _, _, _, channelName, _, _, _, _, channelBaseName)
+    return M.IsChannelName(noticeName(channelName, channelBaseName))
 end
 
 local function setFilter(on)
@@ -214,7 +219,12 @@ local function leave(name)
     if name and channelId(name) and LeaveChannelByName then pcall(LeaveChannelByName, name) end
 end
 
-local wantedName, wantedDay, wantedIndex, wantedFaction
+local function join(name)
+    local request = JoinTemporaryChannel or JoinChannelByName
+    if request then pcall(request, name) end
+end
+
+local wantedName, wantedDay, wantedIndex, wantedFaction, homeName
 
 local function wantedChannel()
     local day = math.floor(GetServerTime() / 86400)
@@ -225,8 +235,41 @@ local function wantedChannel()
     if day ~= wantedDay or realm.index ~= wantedIndex or faction ~= wantedFaction then
         wantedDay, wantedIndex, wantedFaction = day, realm.index, faction
         wantedName = M.ChannelName(faction, day, realm.index)
+        homeName = M.ChannelName(faction, day, 0)
     end
     return wantedName
+end
+
+local function lockHome(name)
+    if type(name) == "string" and homeName and name:lower() == homeName then realm.lockedDay = realm.day end
+end
+
+local function leaveBackups()
+    realm.swept = true
+    for index = 1, M.MAX_FALLBACK do
+        if index ~= realm.index then leave(M.ChannelName(wantedFaction, wantedDay, index)) end
+    end
+end
+
+local function scheduleHome(now)
+    realm.homeAt = now + HOME_RETRY + math.random(0, HOME_SPREAD)
+end
+
+local function goHome(now)
+    if InCombatLockdown() then return end
+    if realm.asked and channelId(realm.asked) then
+        leave(realm.name)
+        realm.index, realm.asked, realm.homeAt = 0, nil, nil
+        realm.name, realm.joined, realm.attempts = wantedChannel(), false, 0
+    elseif realm.lockedDay == realm.day then
+        return
+    elseif not realm.homeAt then
+        scheduleHome(now)
+    elseif now >= realm.homeAt then
+        scheduleHome(now)
+        realm.asked = homeName
+        join(homeName)
+    end
 end
 
 local function ensureChannel(now)
@@ -235,10 +278,14 @@ local function ensureChannel(now)
         if InCombatLockdown() then return false end
         if realm.name then
             leave(realm.name)
+            leave(realm.asked)
             realm.nextJoin = 0
         end
         realm.name, realm.joined, realm.attempts = wanted, false, 0
+        realm.asked, realm.homeAt = nil, nil
     end
+    if not realm.swept and now >= realm.nextJoin and not InCombatLockdown() then leaveBackups() end
+    if realm.index > 0 then goHome(now) end
     if channelId() then
         if not realm.joined then
             realm.joined = true
@@ -256,8 +303,7 @@ local function ensureChannel(now)
     end
     realm.attempts = realm.attempts + 1
     realm.nextJoin = now + (realm.attempts > JOIN_ATTEMPTS and JOIN_RETRY_LONG or JOIN_RETRY)
-    local join = JoinTemporaryChannel or JoinChannelByName
-    if join then pcall(join, realm.name) end
+    join(realm.name)
     return false
 end
 
@@ -402,6 +448,11 @@ frame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_ENTERING_WORLD" then
         realm.nextJoin = GetTime() + JOIN_SETTLE
         realm.joined = false
+    elseif event == "CHANNEL_PASSWORD_REQUEST" then
+        lockHome(Plain((...)))
+    elseif event == "CHAT_MSG_CHANNEL_NOTICE" then
+        local notice, _, _, channelName, _, _, _, _, channelBaseName = ...
+        if Plain(notice) == "WRONG_PASSWORD" then lockHome(noticeName(channelName, channelBaseName)) end
     end
 end)
 
@@ -487,11 +538,13 @@ function M.SetRealmWanted(on)
     if on then
         realm.nextJoin = GetTime() + JOIN_SETTLE
         setFilter(true)
-        frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+        for _, event in ipairs(REALM_EVENTS) do frame:RegisterEvent(event) end
     else
-        frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
+        for _, event in ipairs(REALM_EVENTS) do frame:UnregisterEvent(event) end
         leave(realm.name)
+        leave(realm.asked)
         realm.name, realm.joined, realm.attempts, realm.index = nil, false, 0, 0
+        realm.asked, realm.homeAt = nil, nil
         setFilter(false)
     end
     refreshEvents()

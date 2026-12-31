@@ -41,6 +41,71 @@ QuickStart.STEPS = {
 local CAST_UNITS = { "player", "target", "focus" }
 local RESOURCE_BARS = { "energyEnabled", "rageEnabled", "healthEnabled", "manaEnabled", "comboEnabled" }
 
+local CLASS_BARS = {
+    WARRIOR = { healthEnabled = true, rageEnabled = true },
+    ROGUE = { healthEnabled = true, energyEnabled = true, comboEnabled = true },
+    DRUID = { healthEnabled = true, manaEnabled = true, energyEnabled = true, rageEnabled = true, comboEnabled = true },
+}
+local MANA_BARS = { healthEnabled = true, manaEnabled = true }
+local SHARED_X, SHARED_Y, RAGE_Y = 0, -120, -160
+local WEAK = { __mode = "k" }
+
+local choices = setmetatable({}, WEAK)
+
+local function chosen(profile)
+    local saved = choices[profile]
+    if not saved then
+        saved = {}
+        choices[profile] = saved
+    end
+    return saved
+end
+
+local function classBar(path, class)
+    if not class then return true end
+    return (CLASS_BARS[class] or MANA_BARS)[path] == true
+end
+
+local function partBars(bars, changes)
+    if bars.energyPositionX ~= SHARED_X or bars.ragePositionX ~= SHARED_X then return end
+    if bars.energyPositionY ~= SHARED_Y or bars.ragePositionY ~= SHARED_Y then return end
+    changes[#changes + 1] = { "ragePositionY", RAGE_Y }
+    changes.moved = true
+end
+
+local function readPath(source, path)
+    for key in path:gmatch("[^.]+") do
+        if type(source) ~= "table" then return nil end
+        source = source[key]
+    end
+    return source
+end
+
+function QuickStart.Changes(item, profile, value, class)
+    local source, saved, changes = profile[item.root], chosen(profile), {}
+    local before = saved[item.key]
+    if not value then
+        before = {}
+        saved[item.key] = before
+    end
+    local wanted = {}
+    for _, path in ipairs(item.paths) do
+        local on = readPath(source, path) and true or false
+        local want = value
+        if not value then
+            before[path] = on
+        elseif before then
+            want = before[path]
+        elseif item.fits then
+            want = item.fits(path, class)
+        end
+        wanted[path] = want
+        if want ~= on then changes[#changes + 1] = { path, want } end
+    end
+    if value and wanted.energyEnabled and wanted.rageEnabled then partBars(source, changes) end
+    return changes
+end
+
 local function anyTrue(source, keys)
     for _, key in ipairs(keys) do
         if source[key] then return true end
@@ -67,7 +132,7 @@ QuickStart.ITEMS = {
                 end
                 return false
             end,
-            owner = "CastingBars", paths = { "player.enabled", "target.enabled", "focus.enabled" },
+            owner = "CastingBars", root = "castingBars", paths = { "player.enabled", "target.enabled", "focus.enabled" },
         },
         {
             key = "tracker", label = "Spell Tracker", hint = "Icons for buffs, debuffs and cooldowns", available = hasIcons,
@@ -79,7 +144,21 @@ QuickStart.ITEMS = {
             end,
             owner = "SpellTracker",
             set = function(profile, value)
-                for _, icon in ipairs(profile.spellTracker.icons) do icon.enabled = value end
+                local icons, saved = profile.spellTracker.icons, chosen(profile)
+                if not value then
+                    local before = setmetatable({}, WEAK)
+                    for _, icon in ipairs(icons) do
+                        if icon.enabled then before[icon] = true end
+                        icon.enabled = false
+                    end
+                    saved.tracker = before
+                    return
+                end
+                local before, known = saved.tracker, false
+                for _, icon in ipairs(icons) do
+                    if before and before[icon] then known = true end
+                end
+                for _, icon in ipairs(icons) do icon.enabled = not known or before[icon] == true end
             end,
         },
         {
@@ -88,9 +167,9 @@ QuickStart.ITEMS = {
             owner = "CastFeed", paths = { "enabled" },
         },
         {
-            key = "resource", label = "Resource Bar", hint = "Health, mana, energy, rage and combo points",
+            key = "resource", label = "Resource Bars", hint = "Health and the power your class uses",
             get = function(profile) return anyTrue(profile.resourceBar, RESOURCE_BARS) end,
-            owner = "ResourceBar", paths = RESOURCE_BARS,
+            owner = "ResourceBar", root = "resourceBar", paths = RESOURCE_BARS, fits = classBar,
         },
     },
     aware = {
@@ -320,34 +399,59 @@ local VERSION_COLOR = "|cffffd100"
 local DIM = "|cffa0a0a0"
 
 QuickStart.WHATS_NEW = {
-    version = "0.4.16",
-    headline = "Worth the Trip",
+    version = "0.4.17",
+    headline = "Back in Its Place",
     summary = {
-        "Gold tab: your loot at auction prices, with the Auctionator addon",
-        "Gold tab: see which zone pays best per hour",
-        "New Runs tab: dungeon entries left this hour, XP per hour, time to level",
+        "Damage Meter: a new window with every fight on a tape, pick one to see it",
+        "Displays keep their place when the UI scale changes",
+        "Statistics: a reload no longer ends your session, Threat is right for new enemies",
+        "Custom alerts: a buff you have is no longer called missing in combat",
     },
     items = {
-        "Gold tab: loot at auction prices",
-        "Gold tab: best zones per hour",
-        "Runs tab: dungeon entries left",
-        "Runs tab: XP per hour",
-        "Flask & food: use missing buffs",
-        "Flask & food: travel and group moments",
-        "Shopping list at bank, auction and vendor",
-        "Debuff removal: cards for your party",
-        "Key: use next missing buff",
-        "Trinket Menu: themes",
-        "Camera zoom: save and restore",
-        "Consumables count right in combat",
-        "PulseDown: trinkets pulse once",
-        "Buff reminders: quieter, no fishing pole",
-        "Toasts stay clickable after combat",
-        "Last seen times match on every page",
-        "No false nearby alerts in battlegrounds",
-        "Statistics: spell trends are kept",
-        "Other addons keep their window style",
-        "Less work while nothing changes",
+        "Procs: Clearcasting, Nature's Grace voices",
+        "Control voice in dungeons and BGs",
+        "Darkspear: base alerts by name",
+        "Damage Meter: every fight on a tape",
+        "Damage Meter: five numbers, all buttons",
+        "Debriefs: same look as the meter",
+        "For WoW Forever only",
+        "Options: full page introductions",
+        "Options: one name per page",
+        "Options: matching buttons and units",
+        "Diminishing Returns: live preview",
+        "Options: same tabs on every page",
+        "Toasts: drag them into place",
+        "Options: delete buttons are red",
+        "Cast Feed: lowest quality is Off",
+        "General: one switch for all effects",
+        "Spell Tracker: add spells by name",
+        "Spell Tracker: long timers in minutes",
+        "Diminishing Returns: level as text",
+        "Groups: fewer overlapping voices",
+        "Damage Meter: strip and window agree",
+        "Damage Meter: no old numbers in combat",
+        "Damage Meter: opens without the strip",
+        "Damage Meter: your whole group",
+        "Damage Meter: stays on the screen",
+        "Damage Meter: hits have names",
+        "Your history no longer vanishes",
+        "Displays keep their place",
+        "Bar warnings no longer freeze",
+        "Missing-buff alerts right in combat",
+        "Custom alerts: no hidden-name errors",
+        "Instants heard right after an interrupt",
+        "Your session survives a reload",
+        "First meetings count once",
+        "Match cards: time controlled",
+        "Global statistics survive a realm rename",
+        "Sharing returns to the main channel",
+        "Flag carriers: no broken class icon",
+        "Setup: only your class's bars",
+        "Setup: your choices come back",
+        "Options: long descriptions fit their box",
+        "Options: clearing asks first",
+        "Options: pages slide in once",
+        "Battleground test toasts: right colours",
     },
 }
 

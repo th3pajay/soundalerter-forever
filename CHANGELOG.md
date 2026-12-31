@@ -1,5 +1,105 @@
 # Changelog
 
+## 0.4.17
+
+## Back in Its Place
+
+![Damage meter: the strip with damage, healing, damage taken, net gold and pulls, and the window with 14 pulls as blocks; pull 12 is picked, so the abilities and the comparison are about that boss fight](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/meter-tape.png)
+
+### Added
+
+- **Say my procs speaks for Clearcasting and Nature's Grace.** Both were listened for already, but had no voice.
+- **Control voice in dungeons and battlegrounds.** The game hides there whether you are stunned, feared or rooted, so nothing was said in combat. Now you hear "controlled". It has its own switch under "Speak control effects on you".
+- **Base alerts for Darkspear.** Camp, Ruins, Abandoned Tower and Shipwreck Cove are called by name, like the Arathi Basin bases. Not tested in a match yet: it works if the game words its messages the same way.
+
+![New voices: Clearcasting and Nature's Grace, Controlled in dungeons and battlegrounds, and the four Darkspear bases Camp, Ruins, Abandoned Tower and Shipwreck Cove](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/new-voices.png)
+
+### Changed
+
+- **The damage meter window is new: every fight is a block on a tape.** Click a block and the whole window is about that fight. The first block shows the whole run or session.
+  - Taller means more damage, the thin line is the length, a gold diamond is a boss and an x is a death. In combat the running fight is an outlined block at the end.
+  - Four pages replace the old tabs: Dealt, Taken, Group and Earned. Dungeon entries and XP are on Earned. Posting to chat, saved sessions and the help are buttons at the top.
+  - A picked fight is compared with your average fight, the whole session with your earlier ones. A plus or minus says how much.
+  - Each fight now keeps its top five abilities. Fights saved before this update don't have them, and say so.
+  - The graph that split each pull by group member is gone. On Group, hover a block to see who did what.
+- **The damage meter strip has five numbers, and each one is a button.** Damage, healing, damage taken, net gold and fights. Clicking one opens the window on it. DPS moved to the window.
+- **The dungeon and battleground debriefs look like the new meter.** Same flat dark window in your class colour, same buttons, bars and font.
+  - Dungeon pulls are numbered blocks: a gold diamond is a boss, an x is a death. Beside your clear time it says how much faster or slower than your best you were.
+  - The battleground score names both sides, and your top spells have wider bars.
+
+![The dungeon debrief with numbered pull blocks, bosses and a new best time, and the battleground debrief with your team against the enemy team and the podium](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/debriefs.png)
+
+- **SoundAlerter is now marked for WoW Forever only.** It was never tested on the other game versions it listed.
+- **Every options page shows its full introduction.** It sits in the box beside the settings until you hover one. The line under the title is now one short sentence instead of a long one that was cut off.
+- **Each page has one name everywhere.** Resource Management is now Resource Bars, and the DR tracker is Diminishing Returns in every list. Resource Bars opens on its first tab once.
+- **Buttons, units and spelling match on all pages.** Samples start with "Try it", second clicks say "Click again to ..." and count for 5 seconds, and volume and opacity show as percent.
+- **Diminishing Returns has a live preview.** It shows the green, yellow and red border and a resetting icon, and follows your size, spacing, numbers and tag settings.
+- **Every settings page uses the same tabs.** General, Minimap Button, Footsteps, Diminishing Returns and Statistics had none, and Voice Alerts drew its own.
+  - Diminishing Returns shows the categories for you, your target and your focus without opening a card.
+  - Statistics has its All-time, Session, Battlegrounds and Honor views as tabs.
+  - A tab no longer repeats its own name as the first heading.
+- **Toasts are dragged into place.** Press Locked on Proximity Alerts or Battleground Alerts and drag the sample toasts. The position sliders are gone, and Reset position brings the default back.
+  - Toasts in the lower half of the screen now stack upward. Your saved positions stay.
+- **Delete buttons are red on every page.** That covers Custom Alerts, Profiles and voice presets.
+- **The lowest Cast Feed animation quality is called Off.** It always turned the animations off, but was named Low.
+- **One switch for all effects.** General has Effects: Low, Normal or High for Casting Bars, Resource Bars, Spell Tracker and Cast Feed. Undo brings your own mix back.
+- **Add a tracked spell by name.** Type "Rip" or shift-click it in your spellbook, and press Enter to see which spell it found. Unknown spells and spells you already track are refused.
+  - Shift-click also works in PulseDown's "Never pulse" box.
+- **Long tracker timers show minutes.** A 30-minute buff shows "30m" instead of "1799". Seconds start below 90.
+- **Diminishing Returns shows the level as text.** Each icon says 1/2, 1/4 or 0 (immune) in its corner, so you don't need to tell the border colours apart. "Level as text" turns it off.
+- **Fewer overlapping voices when a group rides in.** You hear the first class, at most one more, and one "detected". A Rogue or Druid goes first. Every enemy still gets a toast.
+
+![Toasts dragged into place, diminishing returns as 1/2, 1/4 and 0, a buff timer that says 30m instead of 1799, one switch for all effects, and adding a tracked spell by typing Rip](https://raw.githubusercontent.com/th3pajay/soundalerter-forever/main/Media/changelog/easier-setup.png)
+
+### Fixed
+
+Damage Meter
+- **The strip and the window always show the same fight or session.** Before, the strip could show your session while the window showed your last fight.
+- **In combat no old number stays beside the live ones.** Some of the cards kept the last fight's numbers, and a page opened for the first time in combat could stay empty.
+- **The window opens while the strip is hidden.** With "Only in combat" on there was no way to open it. Use the button on the Damage Meter page or `/sa meter open`.
+- **Your whole group is listed.** It stopped at five members. Now there is a second page.
+- **The window can't open partly off the screen.**
+- **Hits and avoided attacks have names.** They were a bar of greys without a key.
+
+Saved data
+- **Your history no longer seems to vanish when you add or remove another addon.** Meter history, learned cooldowns, footsteps and the chosen profile were saved under one of two character names, depending on your other addons. Now there is one name, and data under the old one is brought over.
+  - Nothing is overwritten. If two of your characters share a first name, the old data stays in the file, because it can't be told whose it is.
+
+Displays
+- **Displays stay where you put them when the UI scale or window size changes.** Tracker icons, diminishing returns, notices and other displays could shift away from their place until a reload.
+- **Resource bar warnings no longer freeze in combat.** When the game hides your health or power, the "full" glow and the red low border could stay stuck on the bar. Now they end, and come back once the value is readable.
+
+Custom alerts
+- **"Buff is missing" alerts are right in combat.** When the game hid your buffs, an alert could say Thorns is missing while it was up. Now the last known answer is kept until your buffs can be read again.
+  - After a reload in combat there is no last answer, so the alert stays silent until then.
+- **Alerts limited to you, your target, party or arena can't cause an error.** When the game hides who a unit is, the alert now simply doesn't match.
+
+Enemy casts
+- **"Casting on you" hears an instant right after an interrupt.** Before, an enemy's first instant within 12 seconds of being interrupted was skipped.
+
+Statistics
+- **This session survives a reload.** A reload or a short logout ended the session and made spells look as if they were falling. The same character now continues the session within 30 minutes.
+- **Enemies you met once no longer count as met twice.** Their Threat was half of what it should be. Saved counts are corrected once, so the order of your list can change.
+- **Match cards show how long you were controlled.** In dungeons and battlegrounds they said "no CC", because the game hides the kind. They now say "Controlled 12s x3 (any kind)", roots included. Matches already saved stay as they were.
+- **Global statistics keep their data when a realm is renamed.** The Hit List already did. Spells heard before the game knew your faction are no longer lost either.
+
+Global sightings
+- **Sharing returns to the main channel by itself.** After a bad login you could be stuck on a backup channel for up to a day, apart from most other players. Now it tries the main channel again about every 10 minutes, out of combat.
+
+Battlegrounds
+- **A flag carrier of unknown class no longer gets a broken icon.** It happened on their second flag event within a minute, and chat called the class "UNKNOWN". Now the class is simply left out.
+  - After clearing the saved player classes, new ones are saved again at once instead of after a reload.
+
+Setup wizard
+- **The Resource Bar switch turns on only the bars your class uses.** For druids, the rage bar moves to its own place if it still sits on the energy bar.
+- **Switching a helper off and on brings your own choice back.** Before, every casting bar, resource bar or tracked spell came on.
+
+Options
+- **Long descriptions fit their box.** The box beside the settings now grows with its text.
+- **"Clear trail" and "Reset metrics" ask for a second click.** Before, they acted at once.
+- **A page no longer slides in again when it redraws.** Voice Alerts, Custom Alerts, Profiles and the setup wizard still did.
+- **Battleground "Test toasts" shows the enemy and friendly look.** With team colours on, both had a grey border.
+
 ## 0.4.16
 
 ## Worth the Trip

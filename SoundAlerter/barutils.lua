@@ -216,8 +216,41 @@ function Anchor:Reset(quiet)
 	if self.onMoved and not quiet then self.onMoved(self) end
 end
 
+local groups = {}
+local screenWatch, rescaling
+
+local function rescale()
+	rescaling = false
+	for index = 1, #groups do
+		local group = groups[index]
+		if group.onRescale then
+			group.onRescale()
+		else
+			local list = group.list
+			for slot = 1, #list do
+				local anchor = list[slot]
+				if anchor.last.px and not anchor.moving then anchor:Place() end
+			end
+		end
+	end
+end
+
+local function onScreenChanged()
+	if rescaling then return end
+	rescaling = true
+	C_Timer.After(0, rescale)
+end
+
 function BarUtils:Anchors(onReset)
-	return setmetatable({ list = {}, unlocked = false, onReset = onReset }, Group)
+	if not screenWatch then
+		screenWatch = CreateFrame("Frame")
+		screenWatch:SetScript("OnEvent", onScreenChanged)
+		screenWatch:RegisterEvent("UI_SCALE_CHANGED")
+		screenWatch:RegisterEvent("DISPLAY_SIZE_CHANGED")
+	end
+	local group = setmetatable({ list = {}, unlocked = false, onReset = onReset }, Group)
+	groups[#groups + 1] = group
+	return group
 end
 
 function Group:Add(frame, spec)

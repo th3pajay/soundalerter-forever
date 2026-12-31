@@ -1,5 +1,4 @@
 local SoundAlerter = SoundAlerter
-local AceGUI = LibStub("AceGUI-3.0")
 local Kit = SoundAlerter.Page.Kit
 local Model = SA_CustomModel
 local List = SA_FinderList
@@ -23,7 +22,6 @@ local KIND_LABEL = { spell = "Spell", resource = "Resource" }
 
 local Custom = {}
 
-local CONFIRM_SECONDS = 4
 
 local function SetIf(region, key, value)
     if region[key] ~= value then
@@ -36,6 +34,7 @@ local function SetLabel(button, text)
     if button.shownText ~= text then
         button.shownText = text
         button.label:SetText(text)
+        button.frame:SetWidth(math.max(70, button.label:GetStringWidth() + 24))
     end
 end
 
@@ -375,15 +374,15 @@ local function CheckRows(page, card, index)
         set = function(value) page:WriteCheck(index, "res", value) end })
     rows.op = page:AddRow(card, { kind = "select", label = "When it is", options = Model.COMBO_OPS,
         set = function(value) page:WriteCheck(index, "op", value) end })
-    rows.aPct = page:AddRow(card, { kind = "range", label = "Value", min = 0, max = 100, step = 1, unit = " %",
+    rows.aPct = page:AddRow(card, { kind = "range", label = "Value", min = 0, max = 100, step = 1, unit = "%",
         set = function(value) page:WriteCheck(index, "a", value) end })
     rows.aCount = page:AddRow(card, { kind = "range", label = "Points", min = 0, max = Model.COMBO_MAX, step = 1,
         set = function(value) page:WriteCheck(index, "a", value) end })
-    rows.bPct = page:AddRow(card, { kind = "range", label = "Up to", min = 0, max = 100, step = 1, unit = " %",
+    rows.bPct = page:AddRow(card, { kind = "range", label = "Up to", min = 0, max = 100, step = 1, unit = "%",
         set = function(value) page:WriteCheck(index, "b", value) end })
     rows.bCount = page:AddRow(card, { kind = "range", label = "Up to", min = 0, max = Model.COMBO_MAX, step = 1,
         set = function(value) page:WriteCheck(index, "b", value) end })
-    rows.ramp = page:AddRow(card, { kind = "range", label = "Fade in over", hint = "0 switches it on at once. 10 fades it in over 10 percent, so it never flickers at the line.", min = 0, max = Model.MAX_RAMP, step = 1, unit = " %",
+    rows.ramp = page:AddRow(card, { kind = "range", label = "Fade in over", hint = "0 switches it on at once. 10 fades it in over 10 percent, so it never flickers at the line.", min = 0, max = Model.MAX_RAMP, step = 1, unit = "%",
         set = function(value) page:WriteCheck(index, "ramp", value) end })
     return rows
 end
@@ -393,7 +392,7 @@ function Custom:BuildTryControls(card)
     for index = 1, Model.MAX_CHECKS do
         local slot = { value = { pct = 25, count = Model.COMBO_MAX } }
         slot.label = Text(card.frame, 11.5, COLOR.muted)
-        slot.pct = Kit.MakeRange(card.frame, { min = 0, max = 100, step = 1, unit = " %" }, function(value)
+        slot.pct = Kit.MakeRange(card.frame, { min = 0, max = 100, step = 1, unit = "%" }, function(value)
             slot.value.pct = value
             self:BindPreview()
         end)
@@ -452,6 +451,7 @@ function Custom:BuildEditor()
 
     self.ruleCard = NewCard(child, "Rule")
     self.removeButton = Kit.MakeButton(self.ruleCard.frame, "Remove", function() page:RemoveAlert() end)
+    Kit.DangerLook(self.removeButton, false)
     self.removeButton.frame:SetPoint("TOPRIGHT", self.ruleCard.frame, "TOPRIGHT", -10, -5)
     self.nameRow = self:AddRow(self.ruleCard, { kind = "text", label = "Name", width = 210,
         set = function(value) page:Rename(value) end })
@@ -559,7 +559,7 @@ function Custom:BuildEditor()
         set = function(value) page:WriteVisual("badge", value) end })
     self.glowRow = self:AddRow(self.showCard, { kind = "toggle", label = "Edge glow", hint = "Tints the edges of the screen in the alert colour.",
         set = function(value) page:WriteVisual("glow", value) end })
-    self.glowStrengthRow = self:AddRow(self.showCard, { kind = "range", label = "Glow strength", indent = 18, min = 10, max = 100, step = 5, unit = " %",
+    self.glowStrengthRow = self:AddRow(self.showCard, { kind = "range", label = "Glow strength", indent = 18, min = 10, max = 100, step = 5, unit = "%",
         set = function(value) page:Write("glowStrength", value) end })
     self.edgeChips = {}
     for _, side in ipairs(Model.GLOW_SIDES) do
@@ -584,7 +584,7 @@ function Custom:BuildEditor()
         set = function(value) page:Write("duration", value) end })
     self.hideAfterRow = self:AddRow(self.showCard, { kind = "range", label = "Hide after", hint = "Off keeps it up while the rule holds.", min = 0, max = Model.SHOW_FOR_MAX, step = 1, unit = " s", zero = "Off",
         set = function(value) page:Write("showFor", value) end })
-    self.testRow = self:AddRow(self.showCard, { kind = "button", label = "Try it on screen", hint = "Shows the visual for a few seconds and plays the sound.", button = "Test",
+    self.testRow = self:AddRow(self.showCard, { kind = "button", label = "Show it on screen", hint = "Shows the visual for a few seconds and plays the sound.", button = "Try it",
         onClick = function() page:Test() end })
     self:BuildPreview(self.showCard)
     self:BuildTryControls(self.showCard)
@@ -633,7 +633,7 @@ function Custom:BuildEditor()
             if alert then spec.play(Model.SoundPath(alert, spec.soundFolder)) end
         end },
         set = function(value) page:Write("soundfilepath", value) end })
-    self.chatRow = self:AddRow(self.soundCard, { kind = "toggle", label = "Chat alert", hint = "Also say it in chat. Channels: Voice Alerts, Chat Alerts tab, Custom alerts row.",
+    self.chatRow = self:AddRow(self.soundCard, { kind = "toggle", label = "Chat alert", hint = "Also say it in chat. Channels: Voice Alerts, Chat Alerts tab, Custom Alerts row.",
         set = function(value) page:Write("chatAlert", value) end })
     self.chatTextRow = self:AddRow(self.soundCard, { kind = "text", label = "Chat alert text", full = true, tip = "For example #enemy# casted #spell# on me! Use %t when you cast the spell on an enemy.",
         set = function(value) page:Write("chatalerttext", value) end })
@@ -927,7 +927,8 @@ function Custom:BindEditor()
     self:BindShow(alert)
     self:BindSound(alert)
     self:BindPlacement()
-    SetLabel(self.removeButton, self.confirm:Is("remove") and "Really remove?" or "Remove")
+    SetLabel(self.removeButton, self.confirm:Is("remove") and "Click again to remove" or "Remove")
+    Kit.DangerLook(self.removeButton, self.confirm:Is("remove"))
     self:Layout()
 end
 
@@ -939,7 +940,7 @@ function Custom:BuildHeader()
     local frame = self.frame
     self.title = Text(frame, 20, COLOR.accent)
     self.title:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -2)
-    self.title:SetText("Custom alerts")
+    self.title:SetText("Custom Alerts")
     self.sub = Text(frame, 11.5, COLOR.muted)
     self.sub:SetPoint("TOPLEFT", self.title, "BOTTOMLEFT", 0, -4)
     self.sub:SetPoint("RIGHT", frame, "RIGHT", -8, 0)
@@ -963,7 +964,7 @@ local function BuildPage(spec)
     local frame = CreateFrame("Frame", nil, UIParent)
     frame:Hide()
     local page = { frame = frame, spec = spec, keys = {}, top = 1, ctx = {} }
-    page.confirm = SA_ConfirmClick.New(CONFIRM_SECONDS, function() page:BindEditor() end)
+    page.confirm = SA_ConfirmClick.New(function() page:BindEditor() end)
     for name, method in pairs(Custom) do page[name] = method end
     page:BuildHeader()
     local body = CreateFrame("Frame", nil, frame)
@@ -979,59 +980,10 @@ local function BuildPage(spec)
     return page
 end
 
-local cache = setmetatable({}, { __mode = "k" })
-
-local function GetPage(spec)
-    local page = cache[spec]
-    if not page then
-        page = BuildPage(spec)
-        cache[spec] = page
-    end
-    return page
-end
-
-local WidgetMethods = {}
-
-function WidgetMethods:OnAcquire()
-    self.frame:SetHeight(Kit.PAGE_HEIGHT)
-    self.frame:Show()
-end
-
-function WidgetMethods:OnRelease()
-    local page = self.page
-    if page then
-        page.frame:Hide()
-        page.frame:SetParent(UIParent)
-    end
-    self.page = nil
-end
-
-function WidgetMethods:SetText() end
-function WidgetMethods:SetFontObject() end
-
-function WidgetMethods:SetCustomData(spec)
-    if type(spec) ~= "table" or not spec.db then return end
-    local page = GetPage(spec)
-    self.page = page
-    page.frame:SetParent(self.frame)
-    page.frame:ClearAllPoints()
-    page.frame:SetAllPoints(self.frame)
-    page.frame:Show()
-    page:Refresh()
-    FX.SlideIn(page.frame, self.frame)
-    Kit.FitWidget(self)
-end
-
-local function Constructor()
-    local frame = CreateFrame("Frame", nil, UIParent)
-    frame:SetHeight(Kit.PAGE_HEIGHT)
-    local widget = { type = WIDGET, frame = frame }
-    frame.obj = widget
-    for name, method in pairs(WidgetMethods) do widget[name] = method end
-    return AceGUI:RegisterAsWidget(widget)
-end
-
-AceGUI:RegisterWidgetType(WIDGET, Constructor, 1)
+local GetPage = SA_PageHost.Register(WIDGET, {
+    Build = BuildPage, Ready = SA_PageHost.HasDb,
+    Shown = function(page) page:Refresh() end,
+})
 
 SoundAlerter.CustomPage = { Get = GetPage }
 
@@ -1123,14 +1075,14 @@ function SoundAlerter:BuildCustomAlertOptions()
     end
     return {
         type = 'group',
-        name = "Custom alerts",
+        name = "Custom Alerts",
         icon = "Interface\\Icons\\INV_Misc_Wrench_01",
         desc = "Your own alerts: a sound, chat line or visual for any spell event, and a badge, edge glow or icon when health, mana, rage, energy or combo points cross your line.",
         order = 4,
         args = {
             page = {
                 type = 'description',
-                name = "Custom alerts could not draw its page.",
+                name = "Custom Alerts could not draw its page.",
                 dialogControl = "SoundAlerterCustomPage",
                 arg = spec,
                 order = 1,

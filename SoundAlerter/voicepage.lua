@@ -1,5 +1,4 @@
 local SoundAlerter = SoundAlerter
-local AceGUI = LibStub("AceGUI-3.0")
 local Page = SoundAlerter.Page
 local Kit = Page.Kit
 local Model = SA_VoiceModel
@@ -26,7 +25,6 @@ local BOX_SIZE = 14
 local FILTER_STEP = 28
 local CHIP_STEP = 28
 local DRAWER_HEAD = 36
-local ARM_SECONDS = 4
 local PRESET = { PILL = 22, ICON = 16, COUNT = 26, STEP = 26, DETAIL = 44, FOOT = 26, SAVE_WIDTH = 150 }
 local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
 local CHAT_ICON = "Interface\\Icons\\INV_Letter_15"
@@ -53,7 +51,7 @@ local CLASS_ICON = {
     Other = QUESTION,
 }
 
-local TABS = { { "spells", "Spell Alerts" }, { "chat", "Chat Alerts" } }
+local TABS = { { key = "spells", label = "Spell Alerts" }, { key = "chat", label = "Chat Alerts" } }
 
 local Voice = {}
 
@@ -275,6 +273,7 @@ function Voice:BuildPresets(parent)
     self.presetApply = Kit.MakeButton(detail, "Apply", function() self:ApplySelectedPreset() end)
     self.presetApply.frame:SetPoint("RIGHT", detail, "RIGHT", -8, 0)
     self.presetDelete = Kit.MakeButton(detail, "Delete", function() self:DeleteSelectedPreset() end)
+    Kit.DangerLook(self.presetDelete, false)
     self.presetDelete.frame:SetPoint("RIGHT", self.presetApply.frame, "LEFT", -6, 0)
     self.presetUpdate = Kit.MakeButton(detail, "Update", function() self:UpdateSelectedPreset() end)
     self.presetUpdate.frame:SetPoint("RIGHT", self.presetDelete.frame, "LEFT", -6, 0)
@@ -388,9 +387,13 @@ end
 function Voice:PresetConfirm()
     local confirm = self.presetConfirm
     if not confirm then
-        confirm = SA_ConfirmClick.New(ARM_SECONDS, function(armed)
-            self.presetUpdate.label:SetText(armed == "update" and "Confirm" or "Update")
-            self.presetDelete.label:SetText(armed == "delete" and "Confirm" or "Delete")
+        confirm = SA_ConfirmClick.New(function(armed)
+            self.presetUpdate.label:SetText(armed == "update" and "Click again to update" or "Update")
+            self.presetDelete.label:SetText(armed == "delete" and "Click again to delete" or "Delete")
+            for _, button in ipairs({ self.presetUpdate, self.presetDelete }) do
+                button.frame:SetWidth(math.max(70, button.label:GetStringWidth() + 24))
+            end
+            Kit.DangerLook(self.presetDelete, armed == "delete")
         end)
         self.presetConfirm = confirm
     end
@@ -1907,7 +1910,7 @@ function Voice:BuildHeader()
     local resetLabel = Text(reset, 11, COLOR.muted, "RIGHT")
     resetLabel:SetAllPoints(reset)
     resetLabel:SetText("Reset to defaults")
-    local confirm = SA_ConfirmClick.New(ARM_SECONDS, function(armed)
+    local confirm = SA_ConfirmClick.New(function(armed)
         resetLabel:SetText(armed and "Click again to reset" or "Reset to defaults")
         Tint(resetLabel, armed and COLOR.accent or COLOR.muted)
     end)
@@ -1917,42 +1920,14 @@ function Voice:BuildHeader()
     reset:SetScript("OnEnter", function() Tint(resetLabel, COLOR.accent) end)
     reset:SetScript("OnLeave", function() if not confirm:Is() then Tint(resetLabel, COLOR.muted) end end)
 
-    self.tabs = {}
-    local x = 0
-    for _, entry in ipairs(TABS) do
-        local key, name = entry[1], entry[2]
-        local button = CreateFrame("Button", nil, frame)
-        local hover = Paint(button, COLOR.card)
-        hover:SetAllPoints(button)
-        hover:Hide()
-        local label = Text(button, 13, COLOR.muted, "CENTER")
-        label:SetPoint("CENTER", button, "CENTER", 0, 1)
-        label:SetText(name)
-        local underline = Paint(button, COLOR.accent, 1, "ARTWORK")
-        underline:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", 0, 0)
-        underline:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 0, 0)
-        underline:SetHeight(2)
-        underline:Hide()
-        button:SetSize(label:GetStringWidth() + 32, 28)
-        button:SetPoint("TOPLEFT", frame, "TOPLEFT", x, -48)
-        x = x + button:GetWidth() + 2
-        button:SetScript("OnClick", function() self:ShowTab(key, true) end)
-        FX.Hover(button, hover)
-        self.tabs[key] = { button = button, label = label, underline = underline }
-    end
-    local rule = Paint(frame, COLOR.line)
-    rule:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -(HEADER_HEIGHT - 3))
-    rule:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -(HEADER_HEIGHT - 3))
-    rule:SetHeight(1)
+    self.tabBar = Kit.TabBar(frame, TABS, Kit.TAB_PAD, function(key) self:ShowTab(key, true) end)
+    self.tabBar.frame:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -(HEADER_HEIGHT - 27))
+    self.tabBar.frame:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
 end
 
 function Voice:ShowTab(key, animate)
     self.tab = key
-    for name, tab in pairs(self.tabs) do
-        local on = name == key
-        Tint(tab.label, on and COLOR.accent or COLOR.muted)
-        tab.underline:SetShown(on)
-    end
+    self.tabBar:Select(key, animate)
     if key == "chat" and not self.placePicked and self.spec.situation then
         self.place = Model.Place(self.spec.situation())
     end
@@ -2017,47 +1992,8 @@ local function BuildPage(spec)
     return page
 end
 
-local cache = setmetatable({}, { __mode = "k" })
-
-local function GetPage(spec)
-    local page = cache[spec]
-    if not page then
-        page = BuildPage(spec)
-        cache[spec] = page
-    end
-    return page
-end
-
-local WidgetMethods = {}
-
-function WidgetMethods:OnAcquire()
-    self.frame:SetHeight(Kit.PAGE_HEIGHT)
-    self.frame:Show()
-end
-
-function WidgetMethods:OnRelease()
-    local page = self.page
-    if page then
-        HideTip()
-        page.frame:Hide()
-        page.frame:SetParent(UIParent)
-    end
-    self.page = nil
-end
-
-function WidgetMethods:SetText() end
-function WidgetMethods:SetFontObject() end
-
-function WidgetMethods:SetCustomData(spec)
-    if type(spec) ~= "table" or not spec.db then return end
-    local page = GetPage(spec)
-    self.page = page
-    page.frame:SetParent(self.frame)
-    page.frame:ClearAllPoints()
-    page.frame:SetAllPoints(self.frame)
-    page.frame:Show()
-    local wanted = SoundAlerter.voicePageTab
-    local area = SoundAlerter.voicePageArea
+local function Shown(page)
+    local wanted, area = SoundAlerter.voicePageTab, SoundAlerter.voicePageArea
     SoundAlerter.voicePageTab, SoundAlerter.voicePageArea = nil, nil
     if area then page.chatOpen[area] = true end
     if wanted and wanted ~= page.tab then
@@ -2066,20 +2002,9 @@ function WidgetMethods:SetCustomData(spec)
         page:Refresh()
     end
     if area then page:FocusArea(area) end
-    FX.SlideIn(page.frame, self.frame)
-    Kit.FitWidget(self)
 end
 
-local function Constructor()
-    local frame = CreateFrame("Frame", nil, UIParent)
-    frame:SetHeight(Kit.PAGE_HEIGHT)
-    local widget = { type = WIDGET, frame = frame }
-    frame.obj = widget
-    for name, method in pairs(WidgetMethods) do widget[name] = method end
-    return AceGUI:RegisterAsWidget(widget)
-end
-
-AceGUI:RegisterWidgetType(WIDGET, Constructor, 1)
+local GetPage = SA_PageHost.Register(WIDGET, { Build = BuildPage, Ready = SA_PageHost.HasDb, Shown = Shown, Released = HideTip })
 
 SoundAlerter.VoicePage = { Get = GetPage }
 

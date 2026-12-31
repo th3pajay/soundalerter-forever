@@ -142,7 +142,7 @@ end
 function SoundAlerter:BuildCastingBarOptions()
     local Page = SoundAlerter.Page
     local rows = {
-        Page.Action("Apply pyramid layout", "Positions Player, Target, and Focus casting bars into a pyramid: Player centered on top, Target and Focus symmetrically below to the left and right.", function()
+        Page.Action("Apply pyramid layout", "Positions Player, Target, and Focus casting bars into a pyramid: Player centred on top, Target and Focus symmetrically below to the left and right.", function()
             local active = bars()
             if active then
                 active:ApplyPyramidLayout()
@@ -180,7 +180,8 @@ function SoundAlerter:BuildCastingBarOptions()
         title = "Casting Bars",
         icon = "Interface\\Icons\\Spell_Arcane_Blast",
         desc = "Display casting and channeling progress for player, target, and focus with precise timing information.",
-        blurb = "Casting bars for you, your target and your focus, with their own textures, sizes and fill directions.",
+        blurb = "Casting bars for you, your target and your focus.",
+        about = "Casting bars for you, your target and your focus, with their own textures, sizes and fill directions.",
         order = 2.85,
         master = false,
         module = bars,

@@ -9,7 +9,6 @@ Model.MEMORY_WARN_KB = 10240
 Model.MEMORY_SECONDS = 5
 Model.TICK_SECONDS = 1
 Model.LONG_SCAN_SECONDS = 30
-Model.ARM_SECONDS = 5
 
 Model.TIMINGS = {
     { key = "search", label = "Search" },

@@ -27,6 +27,7 @@ local iconFrames = {}
 local throttleTime = 0
 local spellTextureCache = {}
 local trackedSpellsByUnit = { player = {}, target = {} }
+local MINUTES_FROM, HOURS_FROM = 90, 5400
 local trackedByName = { player = {}, target = {} }
 local playerAuraOwners = {}
 local castMemo = {}
@@ -171,6 +172,7 @@ function SpellTracker:CreateIconFrames()
     self.container = container
     self.frames = iconFrames
     self.screen = self.addon.BarUtils:Anchors(function() SpellTracker:ClearIconPositions() end)
+    self.screen.onRescale = function() SpellTracker:ReplaceIcons() end
 
     for i = 1, ICON_POOL_SIZE do
         local icon = self:CreateIcon(i)
@@ -467,6 +469,17 @@ function SpellTracker:ClearIconPositions()
         if frame then frame.lastPosition = nil end
     end
     self:RestoreIconStates()
+end
+
+function SpellTracker:ReplaceIcons()
+    if not self.db then return end
+    for i = 1, #self.db.icons do
+        local frame = iconFrames[i]
+        if frame and frame.trackerIndex and not frame.anchor.moving then
+            frame.lastPosition = nil
+            self:SetFramePosition(frame, i)
+        end
+    end
 end
 
 function SpellTracker:CreateIcon(index)
@@ -1189,6 +1202,11 @@ function SpellTracker:FormatTime(seconds)
     end
     if seconds < 0 then seconds = 0 end
 
+    if seconds >= MINUTES_FROM then
+        local step, unit = 60, "m"
+        if seconds >= HOURS_FROM then step, unit = 3600, "h" end
+        return math.floor(seconds / step + 0.5) .. unit
+    end
     if seconds >= 10 then
         local sec = math.floor(seconds)
         if sec <= 60 then

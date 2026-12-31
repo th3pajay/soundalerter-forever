@@ -8,12 +8,6 @@ SoundAlerter.FlagAlerts = FlagAlerts
 local sadb
 local GetLocale = GetLocale
 local GetTime = GetTime
-local UnitExists = UnitExists
-local UnitName = UnitName
-local UnitClass = UnitClass
-local Plain = SA_COMPAT.Plain
-local GetNumRaidMembers = SA_COMPAT.GetNumRaidMembers
-local GetNumPartyMembers = SA_COMPAT.GetNumPartyMembers
 local debugprofilestop = debugprofilestop
 
 local OBJECTIVE_AUDIO_DELAY = 0.8
@@ -24,12 +18,15 @@ local MEMO_LIMIT = 32
 local BANG = 33
 local BASE_DEDUPE_WINDOW = 2.0
 
-local BASE_NAMES = { stables = 1, ["gold mine"] = 2, mine = 2, ["lumber mill"] = 3, blacksmith = 4, farm = 5 }
-local BASE_VOICE = { "stables", "goldmine", "lumbermill", "blacksmith", "farm" }
-local BASE_LABEL = { "Stables", "Gold Mine", "Lumber Mill", "Blacksmith", "Farm" }
+local BASE_NAMES = {
+    stables = 1, ["gold mine"] = 2, mine = 2, ["lumber mill"] = 3, blacksmith = 4, farm = 5,
+    camp = 6, ruins = 7, ["abandoned tower"] = 8, ["shipwreck cove"] = 9,
+}
+local BASE_VOICE = { "stables", "goldmine", "lumbermill", "blacksmith", "farm", "camp", "ruins", "abandonedtower", "shipwreckcove" }
+local BASE_LABEL = { "Stables", "Gold Mine", "Lumber Mill", "Blacksmith", "Farm", "Camp", "Ruins", "Abandoned Tower", "Shipwreck Cove" }
 local BASE_ACTION_INDEX = { ASSAULT = 1, TAKEN = 2, DEFEND = 3 }
 local BASE_SETTING = { ASSAULT = "baseAssaultAudio", TAKEN = "baseTakenAudio", DEFEND = "baseDefendAudio" }
-local BASE_GAP = { 1.0, 0.9, 0.95, 0.9, 0.65 }
+local BASE_GAP = { 1.0, 0.9, 0.95, 0.9, 0.65, 0.6, 0.75, 1.25, 1.15 }
 local BASE_ACTION_VOICE = {
     ASSAULT = { friendly = "assaulted", enemy = "attacked" },
     TAKEN = { friendly = "captured", enemy = "lost" },
@@ -58,18 +55,6 @@ local BASE_VERBS = {
 local PATTERN_MODE_BY_MAP = { [489] = "flag", [2106] = "flag", [726] = "flag", [529] = "base", [2107] = "base", [1681] = "base", [2177] = "base" }
 local TEAM_BY_WORD = { Alliance = "ALLIANCE_TEAM", Horde = "HORDE_TEAM", alliance = "ALLIANCE_TEAM", horde = "HORDE_TEAM" }
 
-local FIXED_TOKENS = { "target", "focus", "mouseover" }
-local PARTY_TOKENS = {}
-for index = 1, 4 do
-    PARTY_TOKENS[#PARTY_TOKENS + 1] = "party" .. index
-    PARTY_TOKENS[#PARTY_TOKENS + 1] = "party" .. index .. "target"
-end
-local RAID_TOKENS = {}
-for index = 1, 40 do
-    RAID_TOKENS[#RAID_TOKENS + 1] = "raid" .. index
-    RAID_TOKENS[#RAID_TOKENS + 1] = "raid" .. index .. "target"
-end
-
 local string_find = string.find
 local string_byte = string.byte
 local string_match = string.match
@@ -78,13 +63,8 @@ local table_insert = table.insert
 local table_sort = table.sort
 local math_max = math.max
 local math_ceil = math.ceil
-local math_huge = math.huge
-local math_min = math.min
 local pairs = pairs
 local ipairs = ipairs
-
-local CACHE_TTL = 60
-local MAX_RAID_SCAN = 40
 
 local function SanitizeMacroText(text)
     if not text then return "" end
@@ -92,10 +72,6 @@ local function SanitizeMacroText(text)
     return text
 end
 
-local CACHE_SIZE_SMALL = 30
-local CACHE_SIZE_MEDIUM = 50
-local CACHE_SIZE_LARGE = 120
-local PERSISTENT_CACHE_SIZE_DEFAULT = 500
 local MAX_FLAG_TOASTS = 3
 
 
@@ -149,8 +125,7 @@ function FlagAlerts:OnInitialize()
 
     self.inCombat = InCombatLockdown() and true or false
 
-    self.nameToClassCache = {}
-    self.cacheSize = 0
+    self.classes = SA_CarrierClass.New(self.GetSettings)
     self.audioQueue = { slots = {}, head = 1, count = 0, free = {} }
     self.audioInProgress = false
     self.patternMode = "both"
@@ -165,26 +140,12 @@ function FlagAlerts:OnInitialize()
     self.flagEventCache = {}
     self.FLAG_EVENT_DEDUPE_WINDOW = 2.0
 
-    if not sadb.persistentClassCache then
-        sadb.persistentClassCache = {}
-    end
-    self.persistentCache = sadb.persistentClassCache
-
-    self.persistentCacheSize = 0
-    for _ in pairs(self.persistentCache) do
-        self.persistentCacheSize = self.persistentCacheSize + 1
-    end
-
     self.performanceMetrics = {
         eventCount = 0,
         totalProcessingTime = 0,
-        cacheHits = 0,
-        cacheMisses = 0,
-        persistentCacheHits = 0,
         maxProcessingTime = 0,
         processingTimes = {},
         processingTimesIndex = 1,
-        cacheEvictions = 0,
         classesLearned = 0,
         teamFiltered = 0,
         teamFromEvent = 0,
@@ -240,7 +201,7 @@ function FlagAlerts:OnEnable()
     self:RegisterEvent("PLAYER_REGEN_ENABLED")
 
     self:ScheduleRepeatingTimer("CleanupPersistentCache", 300)
-
+    self:ApplyLock()
 end
 
 function FlagAlerts:OnDisable()
@@ -254,12 +215,13 @@ end
 
 function FlagAlerts:Apply(changedKey)
     if changedKey == "battlegroundAlertsEnabled" then self:UpdateEventRegistration() end
+    self:ApplyLock()
 end
 
 local function SwitchProfile(module)
     sadb = SoundAlerter.db1.profile
-    module.persistentCache = sadb.persistentClassCache
     module:UpdateEventRegistration()
+    module:ApplyLock()
 end
 
 local function StartedByAce()
@@ -527,190 +489,17 @@ function FlagAlerts:ProcessFlagEvent(message, eventTeam)
     SoundAlerter:Debug("FlagAlerts", "%s %s (%s) processed in %.2fms%s", eventType, playerName, playerClass or "UNKNOWN", elapsed, self.inCombat and ", in combat" or "")
 end
 
-local function GetOptimalCacheSize()
-    local numRaid = GetNumRaidMembers()
-    local numParty = GetNumPartyMembers()
-
-    if numRaid > 20 then
-        return CACHE_SIZE_LARGE
-    elseif numRaid > 0 then
-        return CACHE_SIZE_MEDIUM
-    elseif numParty > 0 then
-        return CACHE_SIZE_SMALL
-    else
-        return CACHE_SIZE_SMALL
-    end
-end
-
-local function LiveUnitLookup(unitToken)
-    if not UnitExists(unitToken) then
-        return nil, nil
-    end
-    local name, second = UnitName(unitToken)
-    local _, class = UnitClass(unitToken)
-    return Plain(name), Plain(class), Plain(second)
-end
-
-local function SameName(name, second, wanted, wantedMain)
-    if type(name) ~= "string" then return false end
-    local lowered = name:lower()
-    if lowered == wanted or lowered == wantedMain then return true end
-    return type(second) == "string" and second ~= "" and lowered .. " " .. second:lower() == wanted
-end
-
-local function ScanTokens(tokens, last, lookupFn, wanted, wantedMain)
-    for index = 1, last do
-        local name, unitClass, second = lookupFn(tokens[index])
-        if SameName(name, second, wanted, wantedMain) then return unitClass, true end
-    end
-    return nil, false
-end
-
-local function ResolveClassFromUnits(playerName, numParty, numRaid, cache, cacheSize, maxCacheSize, lookupFn)
-    local cached = cache[playerName]
-    if cached then
-        return cached.class, "hit"
-    end
-
-    local wanted = playerName:lower()
-    local wantedMain = wanted:match("^[^%s%-]+") or wanted
-    local class, found = ScanTokens(FIXED_TOKENS, #FIXED_TOKENS, lookupFn, wanted, wantedMain)
-    if not found then class, found = ScanTokens(PARTY_TOKENS, math_min(numParty, 4) * 2, lookupFn, wanted, wantedMain) end
-    if not found then class = ScanTokens(RAID_TOKENS, math_min(numRaid, MAX_RAID_SCAN) * 2, lookupFn, wanted, wantedMain) end
-
-    local evictedName = nil
-    if cacheSize >= maxCacheSize then
-        local oldestName, oldestTime = nil, math_huge
-        for name, data in pairs(cache) do
-            if data.timestamp < oldestTime then
-                oldestName, oldestTime = name, data.timestamp
-            end
-        end
-        evictedName = oldestName
-    end
-
-    return class, "miss", evictedName
-end
-
 function FlagAlerts:GetPlayerClassByName(playerName)
-
-    if sadb.persistentCacheEnabled and self.persistentCache[playerName] then
-        local cached = self.persistentCache[playerName]
-        cached.lastSeen = time()
-        self.performanceMetrics.persistentCacheHits = self.performanceMetrics.persistentCacheHits + 1
-
-
-        return cached.class
-    end
-
-    local scored = SA_Scoreboard.ClassFor(SoundAlerter.scoreboardClasses, playerName)
-    if scored then return scored end
-
-    self:CleanupCacheEntry(playerName)
-
-    local class, outcome, evictedName = ResolveClassFromUnits(
-        playerName,
-        GetNumPartyMembers(),
-        GetNumRaidMembers(),
-        self.nameToClassCache,
-        self.cacheSize,
-        GetOptimalCacheSize(),
-        LiveUnitLookup
-    )
-
-    if outcome == "hit" then
-        self.nameToClassCache[playerName].timestamp = GetTime()
-        self.performanceMetrics.cacheHits = self.performanceMetrics.cacheHits + 1
-        return class
-    end
-
-    self.performanceMetrics.cacheMisses = self.performanceMetrics.cacheMisses + 1
-
-    if evictedName then
-        self.nameToClassCache[evictedName] = nil
-        self.cacheSize = self.cacheSize - 1
-        self.performanceMetrics.cacheEvictions = self.performanceMetrics.cacheEvictions + 1
-    end
-
-    self:CachePlayerClass(playerName, class or "UNKNOWN")
-    return class
-end
-
-function FlagAlerts:CachePlayerClass(playerName, class)
-    if not class then return end
-
-    if class ~= "UNKNOWN" then
-        self:SaveToPersistentCache(playerName, class)
-    end
-
-    if not self.nameToClassCache[playerName] then
-        self.cacheSize = self.cacheSize + 1
-    end
-
-    self.nameToClassCache[playerName] = {
-        class = class,
-        timestamp = GetTime()
-    }
-end
-
-function FlagAlerts:SaveToPersistentCache(playerName, class)
-    if not sadb.persistentCacheEnabled then return end
-    if not playerName or not class or class == "UNKNOWN" then return end
-
-    local maxSize = sadb.persistentCacheMaxSize or PERSISTENT_CACHE_SIZE_DEFAULT
-
-    if self.persistentCacheSize >= maxSize then
-        local oldestName, oldestTime = nil, math_huge
-        for name, data in pairs(self.persistentCache) do
-            if data.lastSeen < oldestTime then
-                oldestName, oldestTime = name, data.lastSeen
-            end
-        end
-        if oldestName then
-            self.persistentCache[oldestName] = nil
-            self.persistentCacheSize = self.persistentCacheSize - 1
-        end
-    end
-
-    if not self.persistentCache[playerName] then
-        self.persistentCacheSize = self.persistentCacheSize + 1
-    end
-    self.persistentCache[playerName] = {
-        class = class,
-        lastSeen = time()
-    }
+    return self.classes:Of(playerName)
 end
 
 function FlagAlerts:CleanupPersistentCache()
     SA_FlagCache.Prune(self.flagEventCache, GetTime(), self.FLAG_EVENT_DEDUPE_WINDOW)
-    if not sadb.persistentCacheEnabled then return end
-
-    local currentTime = time()
-    local maxAge = sadb.persistentCacheMaxAge or 2592000
-
-    local toDelete = {}
-    for playerName, data in pairs(self.persistentCache) do
-        data.lastSeen = SA_FlagCache.Normalize(data.lastSeen, currentTime)
-        if currentTime - data.lastSeen > maxAge then
-            table_insert(toDelete, playerName)
-        end
-    end
-
-    for _, playerName in ipairs(toDelete) do
-        self.persistentCache[playerName] = nil
-        self.persistentCacheSize = self.persistentCacheSize - 1
-    end
-
-end
-
-function FlagAlerts:GetPersistentCacheSize()
-    return self.persistentCacheSize
+    self.classes:Sweep()
 end
 
 function FlagAlerts:ClearPersistentCache()
-    self.persistentCache = {}
-    sadb.persistentClassCache = {}
-    self.persistentCacheSize = 0
+    self.classes:Clear()
     SoundAlerter:Print("[FlagAlerts] Persistent class cache cleared")
 end
 
@@ -891,16 +680,6 @@ function FlagAlerts:SendBaseChatAlert(playerName, action, side, label)
     SA_AlertText.Say(template, values, "battleground", true)
 end
 
-function FlagAlerts:CleanupCacheEntry(playerName)
-    local cached = self.nameToClassCache[playerName]
-    if cached and (GetTime() - cached.timestamp > CACHE_TTL) then
-        self.nameToClassCache[playerName] = nil
-        self.cacheSize = self.cacheSize - 1
-        return true
-    end
-    return false
-end
-
 local function CalculatePercentile(sortedArray, percentile)
     if #sortedArray == 0 then return 0 end
     local index = math_ceil(#sortedArray * percentile)
@@ -917,9 +696,11 @@ function FlagAlerts:PrintMetrics()
     end
 
     local avgTime = self.performanceMetrics.totalProcessingTime / self.performanceMetrics.eventCount
-    local totalLookups = self.performanceMetrics.cacheHits + self.performanceMetrics.cacheMisses
+    local lookups = self.classes.stats
+    local recent, recentMax, saved, savedMax = self.classes:Sizes()
+    local totalLookups = lookups.hits + lookups.misses
     local cacheHitRate = totalLookups > 0 and
-        (self.performanceMetrics.cacheHits / totalLookups) * 100 or 0
+        (lookups.hits / totalLookups) * 100 or 0
 
     local times = {}
     for _, time in pairs(self.performanceMetrics.processingTimes) do
@@ -955,16 +736,16 @@ function FlagAlerts:PrintMetrics()
     DEFAULT_CHAT_FRAME:AddMessage(string_format("  Max: |cffFFFFFF%.2fms|r", self.performanceMetrics.maxProcessingTime))
     DEFAULT_CHAT_FRAME:AddMessage(" ")
     DEFAULT_CHAT_FRAME:AddMessage("|cff00FFFF[Temporary Cache (60s TTL)]|r")
-    DEFAULT_CHAT_FRAME:AddMessage(string_format("  Cache Hits: |cff00FF00%d|r", self.performanceMetrics.cacheHits))
-    DEFAULT_CHAT_FRAME:AddMessage(string_format("  Cache Misses: |cffFFAA00%d|r", self.performanceMetrics.cacheMisses))
+    DEFAULT_CHAT_FRAME:AddMessage(string_format("  Cache Hits: |cff00FF00%d|r", lookups.hits))
+    DEFAULT_CHAT_FRAME:AddMessage(string_format("  Cache Misses: |cffFFAA00%d|r", lookups.misses))
     DEFAULT_CHAT_FRAME:AddMessage(string_format("  Hit Rate: |cffFFFFFF%.1f%%|r", cacheHitRate))
-    DEFAULT_CHAT_FRAME:AddMessage(string_format("  Evictions: |cffFFFFFF%d|r", self.performanceMetrics.cacheEvictions))
-    DEFAULT_CHAT_FRAME:AddMessage(string_format("  Current Size: |cffFFFFFF%d / %d|r entries (dynamic)", self:GetCacheSize(), GetOptimalCacheSize()))
+    DEFAULT_CHAT_FRAME:AddMessage(string_format("  Evictions: |cffFFFFFF%d|r", lookups.evictions))
+    DEFAULT_CHAT_FRAME:AddMessage(string_format("  Current Size: |cffFFFFFF%d / %d|r entries (dynamic)", recent, recentMax))
     DEFAULT_CHAT_FRAME:AddMessage(" ")
     DEFAULT_CHAT_FRAME:AddMessage("|cff00FFFF[Persistent Cache (Disk-Saved)]|r")
-    DEFAULT_CHAT_FRAME:AddMessage(string_format("  Persistent Hits: |cff00FF00%d|r", self.performanceMetrics.persistentCacheHits))
+    DEFAULT_CHAT_FRAME:AddMessage(string_format("  Persistent Hits: |cff00FF00%d|r", lookups.savedHits))
     DEFAULT_CHAT_FRAME:AddMessage(string_format("  Classes Learned: |cff00FF00%d|r (from combat)", self.performanceMetrics.classesLearned))
-    DEFAULT_CHAT_FRAME:AddMessage(string_format("  Total Cached Players: |cffFFFFFF%d / %d|r", self:GetPersistentCacheSize(), sadb.persistentCacheMaxSize or PERSISTENT_CACHE_SIZE_DEFAULT))
+    DEFAULT_CHAT_FRAME:AddMessage(string_format("  Total Cached Players: |cffFFFFFF%d / %d|r", saved, savedMax))
     DEFAULT_CHAT_FRAME:AddMessage(string_format("  Status: %s", sadb.persistentCacheEnabled and "|cff00FF00Enabled|r" or "|cffFF6B6BDisabled|r"))
     DEFAULT_CHAT_FRAME:AddMessage(" ")
     DEFAULT_CHAT_FRAME:AddMessage("|cff00FFFF[Team Assignment]|r")
@@ -987,21 +768,14 @@ function FlagAlerts:PrintMetrics()
     DEFAULT_CHAT_FRAME:AddMessage(string_format("  Flag and event disagreed: |cffFF6B6B%d|r (the event wins; should stay 0)", self.performanceMetrics.teamMismatch))
 end
 
-function FlagAlerts:GetCacheSize()
-    return self.cacheSize
-end
-
 function FlagAlerts:ResetMetrics()
+    self.classes:ResetStats()
     self.performanceMetrics = {
         eventCount = 0,
         totalProcessingTime = 0,
-        cacheHits = 0,
-        cacheMisses = 0,
-        persistentCacheHits = 0,
         maxProcessingTime = 0,
         processingTimes = {},
         processingTimesIndex = 1,
-        cacheEvictions = 0,
         classesLearned = 0,
         teamFiltered = 0,
         teamFromEvent = 0,
@@ -1025,12 +799,11 @@ function SoundAlerter.FlagAlerts:HandleCommand(msg)
     if msg == "metrics" then
         self:PrintMetrics()
     elseif msg == "cache" then
-        local tempSize = self:GetCacheSize()
-        local persistSize = self:GetPersistentCacheSize()
+        local tempSize, _, persistSize = self.classes:Sizes()
         SoundAlerter:Print(string_format("[FlagAlerts] Temporary cache: %d entries | Persistent cache: %d players",
             tempSize, persistSize))
     elseif msg == "cache persist" then
-        local persistSize = self:GetPersistentCacheSize()
+        local _, _, persistSize = self.classes:Sizes()
         SoundAlerter:Print(string_format("[FlagAlerts] Persistent cache: %d players (saved to disk)",
             persistSize))
     elseif msg == "clearcache" then
@@ -1057,7 +830,7 @@ function SoundAlerter.FlagAlerts:HandleCommand(msg)
             eventType = "PICKUP"
         end
 
-        self:ShowFlagToast("TestPlayer", "ROGUE", eventType, "HORDE_TEAM")
+        self:ShowFlagToast("TestPlayer", "ROGUE", eventType, "enemy")
         SoundAlerter:Print(string_format("[FlagAlerts] Test toast shown: %s", eventType))
     elseif msg == "toastmetrics" then
         local m = self.flagToastMetrics
@@ -1170,28 +943,16 @@ function FlagAlerts:ResolveToastAppearance(side)
     return bgFile, bgR, bgG, bgB, bgA, borderR, borderG, borderB, borderA
 end
 
-local function ArmSecureButton(button, unitName)
+local function ArmClick(button, unitName)
     local macroText = SA_ToastClick.TargetMacro(unitName)
     button:SetAttribute("macrotext1", macroText)
     button:SetAttribute("macrotext", macroText)
-    button:SetAlpha(1)
-    button:Show()
 end
 
 local function CopyContent(oldFrame, newFrame)
     newFrame.icon:SetTexture(oldFrame.icon:GetTexture())
     newFrame.titleText:SetText(oldFrame.titleText:GetText() or "")
     newFrame.detailText:SetText(oldFrame.detailText:GetText() or "")
-
-    newFrame:SetAlpha(oldFrame:GetAlpha())
-
-    if newFrame.secureButton and not InCombatLockdown() then
-        local unitName = newFrame.userData.unitName
-        if unitName then
-            ArmSecureButton(newFrame.secureButton, unitName)
-            newFrame.secureButton:SetAlpha(newFrame:GetAlpha())
-        end
-    end
 end
 
 local function CurrentPosition()
@@ -1234,24 +995,14 @@ engine = SA_Toast.New({
     position = CurrentPosition,
     canDismissOnClick = CanDismissOnClick,
     tickBorder = TickBorder,
+    armClick = ArmClick,
     copyContent = CopyContent,
     onExhausted = CountPoolExhaustion,
 })
 FlagAlerts.engine = engine
 
-function FlagAlerts:UpdateFlagToastLayout()
-    engine:UpdateLayout()
-end
-
-function FlagAlerts:ShowFlagToast(playerName, playerClass, eventType, side, titleOverride, detailOverride)
+function FlagAlerts:FillToast(toast, playerName, playerClass, eventType, side, titleOverride, detailOverride)
     local sadb = SoundAlerter.db1.profile
-
-    local toast = engine:Acquire()
-    if not toast then
-        SoundAlerter:Debug("FlagAlerts", "Failed to acquire toast frame")
-        return
-    end
-
     local bgFile, bgR, bgG, bgB, bgA, borderR, borderG, borderB, borderA = self:ResolveToastAppearance(side)
     toast:SetBackdrop({
         bgFile = bgFile,
@@ -1292,16 +1043,64 @@ function FlagAlerts:ShowFlagToast(playerName, playerClass, eventType, side, titl
         detailText = playerClass .. " - " .. playerName
     end
     toast.detailText:SetText(detailText)
+    return borderR, borderG, borderB, borderA
+end
+
+local SAMPLES = {
+    { "Shadowstep", "ROGUE", "PICKUP", "enemy" },
+    { "Dawnshield", "PALADIN", "PICKUP", "friendly" },
+    { "Moonfang", "DRUID", "DROP", "enemy" },
+}
+
+function FlagAlerts:Mover()
+    if not self.mover then
+        self.mover = SA_ToastMover.New({
+            engine = engine,
+            name = "Flag toasts",
+            tint = { 0.3, 0.6, 1 },
+            count = function() return MAX_FLAG_TOASTS end,
+            save = function(x, y)
+                local flagToasts, defaults = sadb.flagToasts, dbDefaults.profile.flagToasts
+                flagToasts.positionX, flagToasts.positionY = x or defaults.positionX, y or defaults.positionY
+            end,
+            fill = function(toast, index)
+                local sample = SAMPLES[index]
+                self:FillToast(toast, sample[1], sample[2], sample[3], sample[4])
+            end,
+        })
+    end
+    return self.mover
+end
+
+function FlagAlerts:IsLocked()
+    return sadb.flagToasts.locked ~= false
+end
+
+function FlagAlerts:SetLocked(locked)
+    if locked or sadb.flagToastsEnabled then self:SetSetting("flagToasts.locked", locked) end
+end
+
+function FlagAlerts:ApplyLock()
+    local unlocked = sadb.battlegroundAlertsEnabled and sadb.flagToastsEnabled and not self:IsLocked()
+    if unlocked or self.mover then self:Mover():SetLocked(not unlocked) end
+end
+
+function FlagAlerts:ShowFlagToast(playerName, playerClass, eventType, side, titleOverride, detailOverride)
+    local sadb = SoundAlerter.db1.profile
+
+    local toast = engine:Acquire()
+    if not toast then
+        SoundAlerter:Debug("FlagAlerts", "Failed to acquire toast frame")
+        return
+    end
+
+    local borderR, borderG, borderB, borderA = self:FillToast(toast, playerName, playerClass, eventType, side, titleOverride, detailOverride)
 
     toast.userData.unitName = playerName
     toast.userData.className = playerClass
     toast.userData.eventType = eventType
     toast.userData.side = side
     toast.userData.timestamp = GetTime()
-
-    if toast.secureButton and playerName and not InCombatLockdown() then
-        ArmSecureButton(toast.secureButton, playerName)
-    end
 
     engine:Start(toast, sadb.flagToastDisplayDuration or FLAG_DISPLAY_DURATION, {borderR, borderG, borderB, borderA})
 
@@ -1324,4 +1123,4 @@ function FlagAlerts:ShowFlagToast(playerName, playerClass, eventType, side, titl
     SoundAlerter:Debug("FlagAlerts", "toast shown: %s (%s) %s, %s pool, %d/%d active", playerName, playerClass or "Unknown", eventType, self.inCombat and "insecure" or "secure", #engine.active, MAX_FLAG_TOASTS)
 end
 
-SA_Modules.Register({ key = "FlagAlerts", module = FlagAlerts, flat = FLAT_SETTINGS, title = "Battlegrounds", enabled = { "battlegroundAlertsEnabled" }, start = StartedByAce, profile = SwitchProfile })
+SA_Modules.Register({ key = "FlagAlerts", module = FlagAlerts, flat = FLAT_SETTINGS, title = "Battleground Alerts", enabled = { "battlegroundAlertsEnabled" }, start = StartedByAce, profile = SwitchProfile })

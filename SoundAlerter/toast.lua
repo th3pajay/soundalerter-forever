@@ -27,6 +27,10 @@ function Toast.RainbowColor(time)
     return r, g, b
 end
 
+function Toast.GrowsUp(y, height, screen)
+    return y - height / 2 < -screen / 2
+end
+
 local function IsLocked(toast)
     return toast.isSecure and InCombatLockdown()
 end
@@ -415,6 +419,15 @@ function Engine:HideToast(toast)
     self:Later()
 end
 
+function Engine:Arm(toast, alpha)
+    local button, unitName = toast.secureButton, toast.userData.unitName
+    if not button or not unitName or InCombatLockdown() then return false end
+    self.config.armClick(button, unitName)
+    button:SetAlpha(alpha or 1)
+    button:Show()
+    return true
+end
+
 function Engine:Disarm(toast)
     local config, button = self.config, toast.secureButton
     toast:SetScale(1.0)
@@ -520,13 +533,14 @@ function Engine:UpdateLayout()
     if #active == 0 then return end
     local config = self.config
     local baseX, baseY = config.position()
+    local up = Toast.GrowsUp(baseY, config.height, UIParent:GetHeight())
     self:Later()
     if #active > 1 then table.sort(active, ByCreationTime) end
 
     if config.slide then
-        local step = config.height + config.spacing
+        local step = (config.height + config.spacing) * (up and 1 or -1)
         for i, toast in ipairs(active) do
-            local targetY = baseY - (i - 1) * step
+            local targetY = baseY + (i - 1) * step
             toast.layoutX = baseX
 
             if toast.currentY == nil then
@@ -551,6 +565,8 @@ function Engine:UpdateLayout()
             toast:ClearAllPoints()
             if i == 1 then
                 toast:SetPoint("TOP", UIParent, "TOP", baseX, baseY)
+            elseif up then
+                toast:SetPoint("BOTTOM", active[i - 1], "TOP", 0, config.spacing)
             else
                 toast:SetPoint("TOP", active[i - 1], "BOTTOM", 0, -config.spacing)
             end
@@ -600,6 +616,7 @@ function Engine:Start(toast, displayDuration, segmentColor)
     toast.segmentsHidden = false
     toast.displayApplied = false
 
+    self:Arm(toast)
     local locked = IsLocked(toast)
     toast:SetAlpha(0)
     if not locked then
@@ -678,6 +695,7 @@ function Engine:CopyToast(oldFrame, newFrame)
     if config.copyContent then
         config.copyContent(oldFrame, newFrame)
     end
+    self:Arm(newFrame, config.mirrorSecureAlpha and newFrame:GetAlpha() or 1)
 
     if config.manageMouse then
         newFrame:EnableMouse(true)

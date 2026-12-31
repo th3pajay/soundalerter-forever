@@ -1,5 +1,4 @@
 local SoundAlerter = SoundAlerter
-local AceGUI = LibStub("AceGUI-3.0")
 local Kit = SoundAlerter.Page.Kit
 local Model = SA_DevModel
 local List = SA_FinderList
@@ -24,7 +23,6 @@ local TILE_ICON = "Interface\\Icons\\INV_Misc_Book_09"
 local ROW_KV = 20
 local ROW_TIMING = 24
 local ROW_LEGEND = 22
-local REDRAW_SECONDS = 0.25
 local HIDDEN_TICKS = 3
 local BAR_TOP = 66
 local BAR_HEIGHT = 10
@@ -628,7 +626,7 @@ end
 
 function Dev:ApplyRebuildButton()
     local building = self.lastInfo and self.lastInfo.isBuilding
-    local text = building and "Rebuilding..." or (self.confirm:Is() and "Confirm rebuild" or "Rebuild database")
+    local text = building and "Rebuilding..." or (self.confirm:Is() and "Click again to rebuild" or "Rebuild database")
     self.rebuild.label:SetText(text)
     self.rebuild.frame:SetWidth(math.max(70, self.rebuild.label:GetStringWidth() + 24))
     self.rebuild.frame:SetAlpha(building and 0.4 or 1)
@@ -735,7 +733,7 @@ local function BuildPage(spec)
     local frame = CreateFrame("Frame", nil, UIParent)
     frame:Hide()
     local page = { frame = frame, spec = spec, settings = {} }
-    page.confirm = SA_ConfirmClick.New(Model.ARM_SECONDS, function(armed) page:BindArmed(armed) end)
+    page.confirm = SA_ConfirmClick.New(function(armed) page:BindArmed(armed) end)
     for name, method in pairs(Dev) do page[name] = method end
     page.body = CreateFrame("Frame", nil, frame)
     page:BuildHeader()
@@ -753,64 +751,13 @@ local function BuildPage(spec)
     return page
 end
 
-local cache = setmetatable({}, { __mode = "k" })
-
-local function GetPage(spec)
-    local page = cache[spec]
-    if not page then
-        page = BuildPage(spec)
-        cache[spec] = page
-    end
-    return page
-end
-
-local WidgetMethods = {}
-
-function WidgetMethods:OnAcquire()
-    self.frame:SetHeight(Kit.PAGE_HEIGHT)
-    self.frame:Show()
-end
-
-function WidgetMethods:OnRelease()
-    local page = self.page
-    if page then
-        page.releasedAt = GetTime()
-        HideTip()
-        page.frame:Hide()
-        page.frame:SetParent(UIParent)
-    end
-    self.page = nil
-end
-
-function WidgetMethods:SetText() end
-function WidgetMethods:SetFontObject() end
-
-function WidgetMethods:SetCustomData(spec)
-    if type(spec) ~= "table" or not spec.db then return end
-    local page = GetPage(spec)
-    self.page = page
-    page.frame:SetParent(self.frame)
-    page.frame:ClearAllPoints()
-    page.frame:SetAllPoints(self.frame)
-    page.frame:Show()
-    page:Tick(true, true)
-    page:StartTicker()
-    if not page.releasedAt or GetTime() - page.releasedAt > REDRAW_SECONDS then
-        FX.SlideIn(page.frame, self.frame)
-    end
-    Kit.FitWidget(self)
-end
-
-local function Constructor()
-    local frame = CreateFrame("Frame", nil, UIParent)
-    frame:SetHeight(Kit.PAGE_HEIGHT)
-    local widget = { type = WIDGET, frame = frame }
-    frame.obj = widget
-    for name, method in pairs(WidgetMethods) do widget[name] = method end
-    return AceGUI:RegisterAsWidget(widget)
-end
-
-AceGUI:RegisterWidgetType(WIDGET, Constructor, 1)
+local GetPage = SA_PageHost.Register(WIDGET, {
+    Build = BuildPage, Ready = SA_PageHost.HasDb, Released = HideTip,
+    Shown = function(page)
+        page:Tick(true, true)
+        page:StartTicker()
+    end,
+})
 
 SoundAlerter.DevPage = { Get = GetPage }
 

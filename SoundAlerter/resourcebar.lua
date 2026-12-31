@@ -287,6 +287,14 @@ function ResourceBar:ApplyOvercapAnimation(bar, percent, color, time)
 	end
 end
 
+function ResourceBar:RestHidden(bar)
+	if bar.hiddenRest then return end
+	bar.hiddenRest = true
+	bar.rested = false
+	bar:SetBackdropBorderColor(0.5, 0.5, 0.5, 1)
+	if bar.glow then bar.glow:SetAlpha(0) end
+end
+
 function ResourceBar:SetFaded(barKey, faded)
 	local previous = self.faded[barKey]
 	if previous == faded then return end
@@ -542,9 +550,11 @@ function ResourceBar:UpdateResourceBar(barKey, config)
 		self.lastValues[barKey] = nil
 		self.lastText[barKey] = nil
 		self:SetAnimating(barKey, false)
+		self:RestHidden(bar)
 		self:ApplyFadeSecret(barKey, config)
 		return
 	end
+	bar.hiddenRest = nil
 
 	if max == 0 then return end
 
@@ -1560,4 +1570,4 @@ function ResourceBar:SetLocked(locked)
 	self:SetSetting("locked", locked)
 end
 
-SA_Modules.Register({ key = "ResourceBar", module = ResourceBar, db = "resourceBar", title = "Resource bars", nav = { section = "Displays", order = 21 }, options = "BuildResourceBarOptions", enabled = { "energyEnabled", "rageEnabled", "healthEnabled", "manaEnabled", "comboEnabled" } })
+SA_Modules.Register({ key = "ResourceBar", module = ResourceBar, db = "resourceBar", title = "Resource Bars", nav = { section = "Displays", order = 21 }, options = "BuildResourceBarOptions", enabled = { "energyEnabled", "rageEnabled", "healthEnabled", "manaEnabled", "comboEnabled" } })

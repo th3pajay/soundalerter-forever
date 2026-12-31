@@ -1,5 +1,4 @@
 local SoundAlerter = SoundAlerter
-local AceGUI = LibStub("AceGUI-3.0")
 local Kit = SoundAlerter.Page.Kit
 local QuickStart = SA_QuickStart
 local FX = SA_MenuFX
@@ -48,6 +47,11 @@ local function writeItem(item, current, value)
     if item.set then
         item.set(current, value)
         owner:Apply(nil)
+    elseif item.root then
+        local _, class = UnitClass("player")
+        local changes = QuickStart.Changes(item, current, value, class)
+        for _, change in ipairs(changes) do owner:SetSetting(change[1], change[2]) end
+        if changes.moved then owner:Apply(nil) end
     else
         for _, path in ipairs(item.paths) do owner:SetSetting(path, value) end
     end
@@ -712,39 +716,16 @@ function SoundAlerter:CheckQuickStartSetup()
     end
 end
 
-local WidgetMethods = {}
-
-function WidgetMethods:OnAcquire()
-    self.frame:SetHeight(Kit.PAGE_HEIGHT)
-    self.frame:Show()
-end
-
-function WidgetMethods:OnRelease()
-    if wizard and wizard.parent == self.frame then wizard:Detach() end
-    self.page = nil
-end
-
-function WidgetMethods:SetText() end
-function WidgetMethods:SetFontObject() end
-
-function WidgetMethods:SetCustomData()
-    if window and window.frame:IsShown() then window.frame:Hide() end
-    local active = Get()
-    self.page = active
-    active:Attach(self.frame, "page")
-    FX.SlideIn(active.root, self.frame)
-    Kit.FitWidget(self)
-end
-
-local function Constructor()
-    local frame = CreateFrame("Frame", nil, UIParent)
-    frame:SetHeight(Kit.PAGE_HEIGHT)
-    local widget = { type = WIDGET, frame = frame }
-    frame.obj = widget
-    for name, method in pairs(WidgetMethods) do widget[name] = method end
-    return AceGUI:RegisterAsWidget(widget)
-end
-
-AceGUI:RegisterWidgetType(WIDGET, Constructor, 1)
+SA_PageHost.Register(WIDGET, {
+    Get = function() return Get() end,
+    Attach = function(active, holder)
+        if window and window.frame:IsShown() then window.frame:Hide() end
+        active:Attach(holder, "page")
+        return active.root
+    end,
+    Detach = function(active, holder)
+        if active.parent == holder then active:Detach() end
+    end,
+})
 
 SoundAlerter.QuickStartWizard = { Widget = WIDGET, Get = Get }

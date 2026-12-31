@@ -19,8 +19,7 @@ never combat-log based. Do not reintroduce combat-log-dependent detection; it wi
 work on this client. A combat-log registration is not a harmless fallback: it registers
 cleanly, never fires, and is rediscovered later as a mystery. Remove the path instead.
 
-The TOC advertises three clients — `## Interface: 110105, 20506, 16001`, where `16001` is Forever —
-so a change that calls a modern-only API has to hold on all three unless th3pajay scopes it.
+The TOC advertises WoW Forever only: `## Interface: 16001`, `## AllowLoadGameType: camelot`.
 
 Tracked paths: `SoundAlerter/` (addon code), `Media/`, `README.md`, `CHANGELOG.md`, `AGENTS.md`,
 `CODING_STANDARDS.md`, `LICENSE`, `.pkgmeta`, `.gitignore`.

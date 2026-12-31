@@ -700,13 +700,17 @@ function SoundAlerter:BuildFootstepsOptions()
         defaults = function() return dbDefaults.profile.footsteps end,
         summary = summary,
         preview = FootstepsPreview,
+        tabs = {
+            { key = "general", label = "General", groups = { "Where", "Minimap", "Trail" } },
+            { key = "look", label = "Look", groups = { "Look" } },
+        },
         rows = {
             Page.Toggle("showMinimap", "Show on minimap", "Draw the trail on the minimap. Turn off to keep recording without drawing.", false, "Where"),
             Page.Toggle("showWorldMap", "Show on world map", "Draw the trail on the world map when it shows the zone you walked in.", false, "Where"),
             Page.Range("dotSize", "Dot size", "Size of each dot in pixels.", 2, 16, 1, false, "Look", " px"),
-            Page.Color("color", "Dot color", "", false, "Look"),
+            Page.Color("color", "Dot colour", "Colour of every dot in the trail.", false, "Look"),
             Page.Toggle("ageFade", "Fade with age", "Older dots are fainter, so the direction you came from is easy to read.", false, "Look"),
-            Page.Danger(Page.Action("Clear trail", "Erase every recorded step.", function()
+            Page.Confirm("Click again to clear", Page.Action("Clear trail", "Erase every recorded step.", function()
                 local active = module()
                 if active then active:ClearTrail() end
             end, false, "Trail")),

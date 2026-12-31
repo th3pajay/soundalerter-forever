@@ -1,11 +1,11 @@
-SA_ConfirmClick = {}
+SA_ConfirmClick = { SECONDS = 5 }
 
 do
     local Click = {}
     Click.__index = Click
 
-    function SA_ConfirmClick.New(seconds, changed)
-        return setmetatable({ seconds = seconds, changed = changed, turn = 0 }, Click)
+    function SA_ConfirmClick.New(changed)
+        return setmetatable({ seconds = SA_ConfirmClick.SECONDS, changed = changed, turn = 0 }, Click)
     end
 
     function Click:Is(key)

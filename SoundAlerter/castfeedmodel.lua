@@ -15,7 +15,7 @@ local EDGE_FADE = 0.18
 Model.STACK_WINDOW = 3
 
 Model.QUALITIES = {
-	{ "low", "Low" },
+	{ "low", "Off" },
 	{ "normal", "Normal" },
 	{ "high", "High" },
 }

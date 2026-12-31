@@ -173,10 +173,11 @@ function SoundAlerter:BuildResourceBarOptions()
     local Page = SoundAlerter.Page
     return Page.Module({
         key = "ResourceBar",
-        title = "Resource Management",
+        title = "Resource Bars",
         icon = "Interface\\Icons\\Spell_Nature_Regeneration",
         desc = "Unified resource tracking for Energy, Rage, Health, and Mana bars with Combo Points. Enable the bars you need and drag them into position.",
-        blurb = "Energy, Rage, Health and Mana bars with combo points. Unlock to drag a bar into position; positions persist through /reload.",
+        blurb = "Energy, rage, health and mana bars, with combo points.",
+        about = "Energy, Rage, Health and Mana bars with combo points. Unlock to drag a bar into position; positions persist through /reload.",
         order = 2.8,
         master = false,
         module = bars,
@@ -203,7 +204,7 @@ function SoundAlerter:BuildResourceBarOptions()
             Page.Toggle("manaEnabled", "Show mana bar", "For casters, and druids in any form.", false, "Mana"),
             Page.Toggle("comboEnabled", "Show combo points", "For rogues and druids in Cat Form.", false, "Combo points"),
             Page.When("comboEnabled", Page.Select("comboStyle", "Shape", "The shape of each combo point.", SHAPES, false, "Combo points")),
-            Page.When("comboEnabled", Page.Range("comboScale", "Size", "How big the combo points are.", 0.5, 2, 0.05, false, "Combo points", "x")),
+            Page.When("comboEnabled", Page.Range("comboScale", "Scale", "How big the combo points are.", 0.5, 2, 0.05, false, "Combo points", "x")),
             Page.When("comboEnabled", Page.Color("comboActiveColor", "Colour (1-4)", "Colour of the points while you build up to five.", true, "Combo points")),
             Page.When("comboEnabled", Page.Color("comboMaxColor", "Colour at 5", "Colour of all five points at maximum.", true, "Combo points")),
             Page.When("comboEnabled", Page.Color("comboInactiveColor", "Empty colour", "Colour of the points you don't have yet.", true, "Combo points")),
@@ -212,8 +213,8 @@ function SoundAlerter:BuildResourceBarOptions()
             Page.When("comboEnabled", Page.Select("comboCelebration", "Celebration", "What plays when points reach 5, are spent with a finisher or are lost when the target changes or dies. Gains light up from a dim core and lost points drain away, for every style.", CELEBRATIONS, false, "Combo animation")),
             Page.When("comboEnabled", Page.Select("comboExit", "Fade out", "How the points leave when you drop from 5. Style's own uses the exit of the celebration style. Sweep out dims them left to right. Collapse to centre slides them into the middle, with a flash when spent and slowly when lost.", EXITS, false, "Combo animation")),
             Page.When("comboEnabled", Page.Select("comboAnimQuality", "Animation quality", "Low keeps scale and fade only. Normal adds rings. High adds sparks, arcs and a second pulse. Everything runs on the game's animation engine, so even High costs almost no script time.", QUALITIES, true, "Combo animation")),
-            Page.When("comboEnabled", Page.Action("Preview spend", "Run 0 to 5 combo points on the live bar, then spend them with a finisher.", function() if bars() then bars():PreviewCelebration("spent") end end, false, "Combo animation")),
-            Page.When("comboEnabled", Page.Action("Preview loss", "Run 0 to 5 combo points on the live bar, then lose them as if the target died.", function() if bars() then bars():PreviewCelebration("lost") end end, false, "Combo animation")),
+            Page.When("comboEnabled", Page.Action("Try spend", "Run 0 to 5 combo points on the live bar, then spend them with a finisher.", function() if bars() then bars():PreviewCelebration("spent") end end, false, "Combo animation")),
+            Page.When("comboEnabled", Page.Action("Try loss", "Run 0 to 5 combo points on the live bar, then lose them as if the target died.", function() if bars() then bars():PreviewCelebration("lost") end end, false, "Combo animation")),
             Page.When("energyEnabled", Page.Color("energyColor", "Colour", "Colour of the energy bar.", false, "Energy")),
             Page.When("energyEnabled", Page.Range("energyScale", "Scale", "How big the energy bar is.", 0.5, 2, 0.05, false, "Energy", "x")),
             Page.Visible(function() return poisedClass() end, Page.When("energyEnabled", Page.Toggle("poisedGlow", "Poised marker", "A gold seal with a P fills up beside the energy bar the moment your energy is full while you are out of combat, in Cat Form or on a rogue, so you know your Poised opener is ready. It empties the moment you spend energy and fades out when combat starts or you leave Cat Form. Its animation follows the combo point animation quality. Rogues from level 18, druids from level 32.", false, "Poised rune"))),
@@ -226,12 +227,12 @@ function SoundAlerter:BuildResourceBarOptions()
             Page.When("manaEnabled", Page.Range("manaScale", "Scale", "How big the mana bar is.", 0.5, 2, 0.05, false, "Mana", "x")),
             Page.When("manaEnabled", Page.Toggle("manaSweep", "Five-second rule", "After a spell that costs mana, a line runs across the mana bar for five seconds: the time until your spirit regen starts again. The next mana spell starts it over.", false, "Five-second rule")),
             Page.Visible(shifter, Page.When("manaEnabled", Page.Toggle("manaShiftMarks", "Shift marks", "Small gold notches on the top and bottom edge of the mana bar, one for each shift your mana pays for. Shifts you cannot afford stay as faint notches and light up as your mana returns. They breathe gently on Normal and glow on High, following the combo point animation quality.", false, "Shift marks"))),
-            Page.When("manaEnabled", Page.When("manaSweep", Page.Action("Preview five-second rule", "Run one sweep on the mana bar.", function()
+            Page.When("manaEnabled", Page.When("manaSweep", Page.Action("Try five-second rule", "Run one sweep on the mana bar.", function()
                 if SoundAlerter.ManaSweep then SoundAlerter.ManaSweep:Preview() end
             end, false, "Five-second rule"))),
             Page.Visible(swingSupported, Page.Toggle("swingSpark", "Swing spark", "A small spark runs along the top border of the bar your form uses and reaches the end as your next swing lands. Off-hand runs along the bottom border. It shows only while you are swinging, and needs an energy, rage, mana or health bar shown.", false, "Swing timer")),
             Page.Visible(swingSupported, Page.When("swingSpark", Page.Toggle("swingSparkFlash", "Flash when the swing lands", "The bar's border flashes briefly each time a swing lands.", false, "Swing timer"))),
-            Page.Visible(swingSupported, Page.When("swingSpark", Page.Action("Preview spark", "Run one pass on the bar your form uses.", function()
+            Page.Visible(swingSupported, Page.When("swingSpark", Page.Action("Try spark", "Run one pass on the bar your form uses.", function()
                 if SoundAlerter.SwingSpark then SoundAlerter.SwingSpark:Preview() end
             end, false, "Swing timer"))),
         },

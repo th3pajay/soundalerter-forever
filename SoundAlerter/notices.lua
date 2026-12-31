@@ -2091,7 +2091,7 @@ function Defense.Rows(rows)
         local active = module()
         if active then active:TryPops() end
     end, false, group))
-    rows[#rows + 1] = Page.When("defense", Page.Range("defenseSize", "Text size", "How big the words are. Unlock the page to drag them where you want.", 14, 34, 1, true, group))
+    rows[#rows + 1] = Page.When("defense", Page.Range("defenseSize", "Text size", "How big the words are. Unlock the page to drag them where you want.", 14, 34, 1, true, group, " px"))
 end
 
 function Buff.Rows(rows)
@@ -2106,7 +2106,7 @@ function Buff.Rows(rows)
         local active = module()
         if active then active:TryBuffs() end
     end, false, group))
-    rows[#rows + 1] = Page.When("buffs", Page.Range("buffSize", "Text size", "How big the words are. Unlock the page to drag them where you want.", 14, 34, 1, true, group))
+    rows[#rows + 1] = Page.When("buffs", Page.Range("buffSize", "Text size", "How big the words are. Unlock the page to drag them where you want.", 14, 34, 1, true, group, " px"))
 end
 
 function Cast.Rows(rows)
@@ -2119,8 +2119,8 @@ function Cast.Rows(rows)
     rows[#rows + 1] = cast(Page.Toggle("enemyCastArena", "Arena enemies", "Watch the three arena enemies. One that is also your target or focus shows once.", false, group))
     rows[#rows + 1] = cast(Page.Toggle("enemyCastPlayers", "Players only", "Leave out enemy creatures and bosses.", false, group))
     rows[#rows + 1] = cast(Page.Toggle("enemyCastWorld", "In the world", "Outdoors, duels included.", false, group))
-    rows[#rows + 1] = cast(Page.Toggle("enemyCastBattleground", "In battlegrounds", "", false, group))
-    rows[#rows + 1] = cast(Page.Toggle("enemyCastArenaZone", "In arenas", "", false, group))
+    rows[#rows + 1] = cast(Page.Toggle("enemyCastBattleground", "In battlegrounds", "Show enemy casts in battlegrounds.", false, group))
+    rows[#rows + 1] = cast(Page.Toggle("enemyCastArenaZone", "In arenas", "Show enemy casts in arena matches.", false, group))
     rows[#rows + 1] = cast(Page.Toggle("enemyCastInstance", "In dungeons and raids", "Turn Players only off too, to see creature casts.", false, group))
     rows[#rows + 1] = cast(Page.Toggle("enemyCastName", "Caster name", "Show who casts the spell, in grey after its name.", false, group))
     rows[#rows + 1] = cast(Page.Toggle("enemyCastTime", "Time left", "Show the seconds left, drawn by the game. The bar drains either way.", false, group))
@@ -2131,7 +2131,7 @@ function Cast.Rows(rows)
         local active = module()
         if active then active:TryCasts() end
     end, false, group))
-    rows[#rows + 1] = cast(Page.Range("enemyCastScale", "Size", "How big the cast line is. Unlock the page to drag it where you want.", 70, 150, 5, true, group, " %"))
+    rows[#rows + 1] = cast(Page.Shown(0.01, Page.Range("enemyCastScale", "Scale", "How big the cast line is. Unlock the page to drag it where you want.", 70, 150, 5, true, group, "x")))
     rows[#rows + 1] = cast(Page.Block("What it cannot do", function() return "The game hides which spell an enemy casts. SoundAlerter can show the icon and name, but cannot read them, so every enemy cast with a cast bar shows, heals included, and no spell can have its own voice. Instant spells never get a card: the game sends nothing for them, and Enemy instants shows only those that leave a buff or debuff. It cannot tell whether a cast is aimed at you." end, false, group))
 end
 
@@ -2144,7 +2144,7 @@ function Swap.Rows(rows)
         local active = module()
         if active then active:TrySwaps() end
     end, false, group))
-    rows[#rows + 1] = swap(Page.Range("gearSwapScale", "Size", "How big the notice is. Unlock the page to drag it where you want.", 70, 150, 5, true, group, " %"))
+    rows[#rows + 1] = swap(Page.Shown(0.01, Page.Range("gearSwapScale", "Scale", "How big the notice is. Unlock the page to drag it where you want.", 70, 150, 5, true, group, "x")))
 end
 
 function SoundAlerter:BuildNoticesOptions()
@@ -2157,7 +2157,7 @@ function SoundAlerter:BuildNoticesOptions()
             return active and active:Preview(notice.key)
         end)
         if notice.key == "durability" then
-            rows[#rows + 1] = Page.When("durability", Page.Range("durabilityThreshold", "Warn below", "Warn once when your most worn item drops below this. It warns again after you repair above this plus 5 percent.", 5, 50, 5, false, notice.group, " %"))
+            rows[#rows + 1] = Page.When("durability", Page.Range("durabilityThreshold", "Warn below", "Warn once when your most worn item drops below this. It warns again after you repair above this plus 5 percent.", 5, 50, 5, false, notice.group, "%"))
         end
         if notice.key == "drowning" then
             rows[#rows + 1] = Page.When("drowning", Page.Range("drowningSeconds", "Warn at", "Warn once per dive when this much breath is left, then count down in a blue ring until you surface. Water Breathing and Aquatic Form have no breath bar, so they never warn.", 5, 30, 1, false, notice.group, " s"))
@@ -2165,7 +2165,7 @@ function SoundAlerter:BuildNoticesOptions()
                 local active = module()
                 if active then active:TryBreath() end
             end, false, notice.group))
-            rows[#rows + 1] = Page.When("drowning", Page.Range("breathSize", "Text size", "How big the seconds are; the ring grows with them. Unlock the page to drag it where you want.", 14, 34, 1, true, notice.group))
+            rows[#rows + 1] = Page.When("drowning", Page.Range("breathSize", "Text size", "How big the seconds are; the ring grows with them. Unlock the page to drag it where you want.", 14, 34, 1, true, notice.group, " px"))
         end
     end
     local group = "How it alerts"
@@ -2186,7 +2186,8 @@ function SoundAlerter:BuildNoticesOptions()
         title = "Notices",
         icon = "Interface\\Icons\\INV_Misc_Note_01",
         desc = "Short cues for things that cost you time when you miss them: duel requests, summons, resurrections, group invites, queue pops, ready checks, low durability and drowning. Defense pops show a gold word above you when an attack misses you, buff reminders show a cyan word when a class buff is missing, enemy casts show a slim red line while an enemy casts a spell with a cast bar, gear swaps flash the Trinket Menu weapons or gear set you just put on, Flask & food lists the flask, elixir, food and weapon buffs you lack and carry an item for, and Debuff removal shows who has a curse, poison, disease or magic debuff you can remove.",
-        blurb = "Short cues for things that cost you time when missed. A notice stays silent until its voice file exists; /sa notices files lists them. Queue pops, ready checks and drowning ignore the quiet rules.",
+        blurb = "Short cues for things that cost you time when missed.",
+        about = "Short cues for things that cost you time when missed. A notice stays silent until its voice file exists; /sa notices files lists them. Queue pops, ready checks and drowning ignore the quiet rules.",
         order = 2.55,
         module = module,
         defaults = function() return dbDefaults.profile.notices end,

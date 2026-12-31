@@ -320,7 +320,8 @@ function SoundAlerter:BuildMinimapButtonOptions()
         title = "Minimap Button",
         icon = "Interface\\Icons\\INV_Misc_Map_01",
         desc = "Choose what each click on the minimap button does and which icon it shows for each proximity and battleground state.",
-        blurb = "Every combination of Shift, Ctrl, Alt and the left, right and middle buttons can run an action. The icon follows proximity and battleground alerts, and the tooltip always lists what is assigned.",
+        blurb = "Choose what each click on the minimap icon does.",
+        about = "Every combination of Shift, Ctrl, Alt and the left, right and middle buttons can run an action. The icon follows proximity and battleground alerts, and the tooltip always lists what is assigned.",
         order = 2.2,
         master = false,
         module = module,
@@ -328,6 +329,10 @@ function SoundAlerter:BuildMinimapButtonOptions()
         defaults = function() return dbDefaults.profile.minimapButton end,
         summary = summary,
         preview = Preview,
+        tabs = {
+            { key = "clicks", label = "Clicks", groups = { GROUPS.none, GROUPS.shift, GROUPS.ctrl, GROUPS.alt } },
+            { key = "icons", label = "Icons", groups = { "Icons" } },
+        },
         rows = rows,
     })
 end
@@ -341,6 +346,6 @@ local function Valid(path, value)
     return Model.IsValidKey(path) and Model.IsValidValue(path, value)
 end
 
-SA_Modules.Register({ key = "MinimapButton", module = MinimapButton, db = "minimapButton", whole = true, title = "Minimap button", nav = { section = "Setup", order = 3 }, options = "BuildMinimapButtonOptions", check = Valid, start = CreatedByCore })
+SA_Modules.Register({ key = "MinimapButton", module = MinimapButton, db = "minimapButton", whole = true, title = "Minimap Button", nav = { section = "Setup", order = 3 }, options = "BuildMinimapButtonOptions", check = Valid, start = CreatedByCore })
 
 SA_Modules.OnEnabledChanged(function() MinimapButton:UpdateIcon() end)

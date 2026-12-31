@@ -6,6 +6,7 @@ local LOCKABLE = {
     { "ResourceBar" }, { "CastingBars" }, { "SpellTracker" }, { "CustomAlerts" },
     { "CastFeed", "enabled" }, { "TrinketMenu", "enabled" }, { "Notices", "enabled" }, { "DRTracker", "enabled" },
     { "PulseDown", "enabled" }, { "DamageMeter", "enabled" }, { "SpeedMeter", "enabled" }, { "HitList", "watchlistEnabled" },
+    { "ProximityToasts", "enabled" }, { "FlagAlerts", "battlegroundAlertsEnabled" },
 }
 
 local function profile()

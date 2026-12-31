@@ -54,28 +54,17 @@ local function Say(text)
     SoundAlerter:Print(text)
 end
 
-local function RealmKey()
-    local realm = Plain(GetRealmName and GetRealmName())
-    local faction = Plain(UnitFactionGroup and UnitFactionGroup("player"))
-    if not realm or not faction then return nil end
-    return realm .. "|" .. faction
-end
-
 local function Store()
     if store then return store end
     local global = SoundAlerter.db1 and SoundAlerter.db1.global
-    local key = RealmKey()
-    if not global or not key then return nil end
+    if not global then return nil end
     local root = global.hitList
     if type(root) ~= "table" then
         root = {}
         global.hitList = root
     end
-    local guid = Plain(UnitGUID and UnitGUID("player"))
-    Model.AdoptRealm(root, key, guid)
-    store = Model.Check(root[key])
-    root[key] = store
-    Model.StampRealm(store, guid)
+    store = SA_RealmStore.Open(root, Model.Check)
+    if not store then return nil end
     Model.Prune(store, Today())
     return store
 end
@@ -83,18 +72,14 @@ end
 function HitList:Local()
     if localData then return localData end
     local global = SoundAlerter.db1 and SoundAlerter.db1.global
-    local key = RealmKey()
-    if not global or not key then return nil end
+    if not global then return nil end
     local root = global.hitListLocal
     if type(root) ~= "table" then
         root = {}
         global.hitListLocal = root
     end
-    local guid = Plain(UnitGUID and UnitGUID("player"))
-    Model.AdoptRealm(root, key, guid)
-    localData = Model.CheckLocal(root[key])
-    root[key] = localData
-    Model.StampRealm(localData, guid)
+    localData = SA_RealmStore.Open(root, Model.CheckLocal)
+    if not localData then return nil end
     Model.AdoptHunter(localData, SA_EnemyUnit.Name("player"), true)
     return localData
 end

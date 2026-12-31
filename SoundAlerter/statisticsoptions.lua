@@ -1056,7 +1056,7 @@ local function selectTab(state, key)
         local active = tab[1] == key
         state.views[tab[1]]:SetShown(active and live)
         local button = state.buttons[tab[1]]
-        local color = active and Kit.COLOR.accent or Kit.COLOR.muted
+        local color = active and Kit.COLOR.text or Kit.COLOR.muted
         button.label:SetTextColor(color[1], color[2], color[3])
         button.underline:SetShown(active)
     end
@@ -2789,13 +2789,20 @@ function SoundAlerter:BuildStatisticsOptions()
     local spec = Page.Spec({
         title = "Statistics",
         icon = "Interface\\Icons\\Spell_Holy_MindVision",
-        blurb = "What triggered your alerts this session and all-time: which fired, from whom and where. Counting costs under 0.02 ms per alert.",
+        blurb = "What triggered your alerts, this session and all-time.",
+        about = "What triggered your alerts this session and all-time: which fired, from whom and where. Counting costs under 0.02 ms per alert.",
         get = view,
         set = write,
         summary = summary,
         preview = Panel,
+        tabSetting = "mode",
+        tabs = {
+            { key = "all", label = "All-time" },
+            { key = "session", label = "Session" },
+            { key = "bg", label = "Battlegrounds" },
+            { key = "honor", label = "Honor" },
+        },
         rows = {
-            Page.Visible(reportOn, Page.Select("mode", "Show", "Session numbers, everything since you started, your battlegrounds, or your honor over time. Spells, enemies and places follow this; totals show both.", { { "all", "All-time" }, { "session", "Session" }, { "bg", "BG" }, { "honor", "Honor" } }, false, "Overview")),
             overview(Page.Visible(reportOn, Page.Custom(DASH_HEIGHT, buildDashboard, updateDashboard, false, "Overview"))),
             Page.Visible(bgOn, Page.Custom(BG_KPI_HEIGHT, buildBG, updateBG, false, "Battlegrounds")),
             Page.Visible(honorOn, Page.Custom(BG_KPI_HEIGHT, SA_Honor.Build, SA_Honor.Update, false, "Honor")),

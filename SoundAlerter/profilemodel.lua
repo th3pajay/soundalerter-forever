@@ -3,7 +3,6 @@ SA_ProfileModel = {}
 local Model = SA_ProfileModel
 
 Model.NAME_LIMIT = 48
-Model.ARM_SECONDS = 4
 
 local function trim(text)
     return ((text or ""):gsub("^%s+", ""):gsub("%s+$", ""))
@@ -295,6 +294,43 @@ function Model.Rename(saved, old, new)
 end
 
 do
+SA_CharacterKey = {}
+
+local function carry(saved, from, to)
+    local keys, chars = saved.profileKeys, saved.char
+    local old = type(chars) == "table" and chars[from]
+    if type(old) == "table" then
+        local current = chars[to]
+        if type(current) ~= "table" then
+            chars[to], chars[from] = old, nil
+        else
+            for field, value in pairs(old) do
+                if current[field] == nil then current[field], old[field] = value, nil end
+            end
+            if not next(old) then chars[from] = nil end
+        end
+    end
+    if type(keys) == "table" and keys[from] then
+        if keys[to] == nil then keys[to] = keys[from] end
+        if not (type(chars) == "table" and chars[from]) then keys[from] = nil end
+    end
+end
+
+function SA_CharacterKey.Shared(saved, main, full)
+    local start = main .. " "
+    for key in pairs(type(saved.profileKeys) == "table" and saved.profileKeys or {}) do
+        if type(key) == "string" and key ~= full and key:sub(1, #start) == start and not key:find(" - ", 1, true) then return true end
+    end
+    return false
+end
+
+function SA_CharacterKey.Move(saved, main, second, realm)
+    if type(saved) ~= "table" or type(main) ~= "string" or type(second) ~= "string" or second == "" or type(realm) ~= "string" then return end
+    local full = main .. " " .. second
+    carry(saved, full .. " - " .. realm, full)
+    if not SA_CharacterKey.Shared(saved, main, full) then carry(saved, main .. " - " .. realm, full) end
+end
+
 SA_ProfileCleanup = {}
 
 SA_ProfileCleanup.PASS = 8

@@ -18,6 +18,10 @@ local INSET = 4
 local TEXT_RATIO = 0.42
 local TAG_HEIGHT = 0.3
 local TAG_WIDTH = 0.55
+local LEVEL_WIDTH = 0.5
+local LEVEL_MIN = 30
+local LEVEL_FONT = "Fonts\\ARIALN.TTF"
+local BADGE_FONT = 10
 local RESET_ALPHA = 0.7
 local RESET_SHADE = 0.75
 local RESET_SWIPE = 0.45
@@ -441,6 +445,21 @@ local function Numbers(cooldown)
     return nil
 end
 
+local function Badge(icon, cooldown, font)
+    local tag = CreateFrame("Frame", nil, icon)
+    tag:SetFrameLevel(cooldown:GetFrameLevel() + 2)
+    tag.edge = tag:CreateTexture(nil, "BACKGROUND")
+    tag.edge:SetPoint("TOPLEFT", tag, "TOPLEFT", -1, 1)
+    tag.edge:SetPoint("BOTTOMRIGHT", tag, "BOTTOMRIGHT", 1, -1)
+    tag.edge:SetColorTexture(0, 0, 0, 1)
+    tag.fill = tag:CreateTexture(nil, "BORDER")
+    tag.fill:SetAllPoints(tag)
+    tag.text = tag:CreateFontString(nil, "OVERLAY")
+    tag.text:SetFont(font, BADGE_FONT, "")
+    tag.text:SetPoint("CENTER", tag, "CENTER", 0, 0)
+    return tag
+end
+
 function DRTracker:CreateIcon(holder)
     local icon = CreateFrame("Frame", nil, holder, "BackdropTemplate")
     self.addon.BarUtils:CreateBackdrop(icon, 0.3, 0.3, 0.3, 1, BG_FILE, 0, 0, 0, 0.8, EDGE_SIZE, INSET)
@@ -456,17 +475,11 @@ function DRTracker:CreateIcon(holder)
     cooldown:SetDrawBling(false)
     icon.cooldown = cooldown
     icon.numbers = Numbers(cooldown)
-    local tag = CreateFrame("Frame", nil, icon)
-    tag:SetFrameLevel(cooldown:GetFrameLevel() + 2)
-    tag.edge = tag:CreateTexture(nil, "BACKGROUND")
-    tag.edge:SetPoint("TOPLEFT", tag, "TOPLEFT", -1, 1)
-    tag.edge:SetPoint("BOTTOMRIGHT", tag, "BOTTOMRIGHT", 1, -1)
-    tag.edge:SetColorTexture(0, 0, 0, 1)
-    tag.fill = tag:CreateTexture(nil, "BORDER")
-    tag.fill:SetAllPoints(tag)
-    tag.text = tag:CreateFontString(nil, "OVERLAY")
-    tag.text:SetPoint("CENTER", tag, "CENTER", 0, 0)
-    icon.tag = tag
+    icon.tag = Badge(icon, cooldown, FONT)
+    icon.level = Badge(icon, cooldown, LEVEL_FONT)
+    icon.level.fill:SetColorTexture(0.08, 0.09, 0.12, 1)
+    icon.level:Hide()
+    icon.levels = false
     icon.visible = false
     icon:Hide()
     return icon
@@ -514,7 +527,33 @@ local function Size(icon, size, text)
     tag:ClearAllPoints()
     tag:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 2, -2)
     tag.text:SetFont(FONT, math.max(6, math.floor(size * TAG_HEIGHT * 0.8)), "")
+    local level = icon.level
+    local height = math.floor(size * TAG_HEIGHT + 0.5)
+    local ppu = DRTracker.addon.BarUtils:PixelsPerUnit(icon)
+    level:SetSize(math.floor(size * LEVEL_WIDTH + 0.5), height)
+    level:ClearAllPoints()
+    level:SetPoint("TOPLEFT", icon, "TOPLEFT", -2, 2)
+    level.text:SetFont(LEVEL_FONT, math.max(1, math.floor(height * ppu + 0.5)) / ppu, "")
+    level.text:SetShadowColor(0, 0, 0, 1)
+    level.text:SetShadowOffset(1 / ppu, -1 / ppu)
     if icon.numbers then icon.numbers:SetFont(FONT, text, "OUTLINE") end
+end
+
+function DRTracker:Dress(icon, db)
+    Size(icon, db.size, math.max(8, math.floor(db.size * TEXT_RATIO)))
+    if icon.tags ~= db.tags then
+        icon.tags = db.tags
+        icon.tag:SetShown(db.tags)
+    end
+    local levels = db.levels and db.size >= LEVEL_MIN or false
+    if icon.levels ~= levels then
+        icon.levels = levels
+        icon.level:SetShown(levels)
+    end
+    if icon.digits ~= db.numbers then
+        icon.digits = db.numbers
+        icon.cooldown:SetHideCountdownNumbers(not db.numbers)
+    end
 end
 
 function DRTracker:Paint(icon, category, record, now)
@@ -526,6 +565,7 @@ function DRTracker:Paint(icon, category, record, now)
     local level = Model.Level(record.count)
     icon:SetBackdropBorderColor(level[1], level[2], level[3], 1)
     icon.texture:SetTexture(record.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+    icon.level.text:SetText(Model.LevelText(record.count))
     local info = Model.CATEGORIES[category]
     icon.tag.fill:SetColorTexture(info.color[1], info.color[2], info.color[3], 1)
     icon.tag.text:SetText(info.tag)
@@ -604,7 +644,6 @@ function DRTracker:Render(unit, now)
     end
     local size, spacing = db.size, db.spacing
     local cats = db.cats[unit] or {}
-    local text = math.max(8, math.floor(size * TEXT_RATIO))
     local count = 0
     if list then
         for _, category in ipairs(Model.ORDER) do
@@ -616,16 +655,8 @@ function DRTracker:Render(unit, now)
                     icon = self:CreateIcon(holder)
                     holder.icons[count] = icon
                 end
-                Size(icon, size, text)
+                self:Dress(icon, db)
                 self:Paint(icon, category, record, now)
-                if icon.tags ~= db.tags then
-                    icon.tags = db.tags
-                    icon.tag:SetShown(db.tags)
-                end
-                if icon.digits ~= db.numbers then
-                    icon.digits = db.numbers
-                    icon.cooldown:SetHideCountdownNumbers(not db.numbers)
-                end
                 if not icon.visible then
                     icon.visible = true
                     icon:Show()
@@ -790,4 +821,4 @@ local function SwitchProfile(module)
     wipe(records)
     module:Apply(nil)
 end
-SA_Modules.Register({ key = "DRTracker", module = DRTracker, db = "drTracker", whole = true, title = "DR tracker", nav = { section = "Displays", order = 29 }, options = "BuildDRTrackerOptions", enabled = { "enabled" }, profile = SwitchProfile })
+SA_Modules.Register({ key = "DRTracker", module = DRTracker, db = "drTracker", whole = true, title = "Diminishing Returns", nav = { section = "Displays", order = 29 }, options = "BuildDRTrackerOptions", enabled = { "enabled" }, profile = SwitchProfile })

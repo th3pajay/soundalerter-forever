@@ -1179,4 +1179,4 @@ local function SwitchProfile(module)
 	module.textureApplied = false
 	module:Apply(nil)
 end
-SA_Modules.Register({ key = "CastingBars", module = CastingBars, db = "castingBars", title = "Casting bars", nav = { section = "Displays", order = 22 }, options = "BuildCastingBarOptions", enabled = { "player.enabled", "target.enabled", "focus.enabled" }, profile = SwitchProfile })
+SA_Modules.Register({ key = "CastingBars", module = CastingBars, db = "castingBars", title = "Casting Bars", nav = { section = "Displays", order = 22 }, options = "BuildCastingBarOptions", enabled = { "player.enabled", "target.enabled", "focus.enabled" }, profile = SwitchProfile })
